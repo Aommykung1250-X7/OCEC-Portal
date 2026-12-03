@@ -28,6 +28,8 @@ if (!databaseUrl) {
 
   test.before(async () => {
     await seed();
+    await getPool().query(`UPDATE exam_rounds SET open_date=(now() AT TIME ZONE 'Asia/Bangkok')::date - 1,
+      close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'`);
     const users = await getPool().query(`INSERT INTO users(google_sub,email,display_name)
       VALUES($1,$2,'Test Coordinator'),($3,$4,'Test Applicant') RETURNING id`,
     [`school-${runId}`, `school-${runId}@example.test`, `applicant-${runId}`, `applicant-${runId}@example.test`]);

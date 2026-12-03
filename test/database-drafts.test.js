@@ -975,13 +975,17 @@ if (!testUrl) {
 
   test('one application receives a separate Heat number on each of its three competition items', async (t) => {
     const roundIds = ['bbb-heat-2569', 'hkiso-heat-2569', 'hkico-heat-2569'];
-    const priorRounds = await getPool().query('SELECT id,final_manually_closed,is_open FROM exam_rounds WHERE id=ANY($1::text[])', [roundIds]);
+    const priorRounds = await getPool().query(`SELECT id,open_date::text,close_date::text,final_manually_closed,is_open
+      FROM exam_rounds WHERE id=ANY($1::text[])`, [roundIds]);
     const labels = ['Primary 1', 'Primary 2', 'Primary 2 — Scratch'];
     const gradeRows = await getPool().query('SELECT id,label FROM grade_catalog WHERE label=ANY($1::text[])', [labels]);
     const gradeIds = Object.fromEntries(gradeRows.rows.map(({ id, label }) => [label, id]));
     assert.equal(priorRounds.rowCount, 3, 'all three seeded Heat rounds are available');
     assert.equal(gradeRows.rowCount, 3, 'each competition has a configured grade');
     try {
+      await getPool().query(`UPDATE exam_rounds SET open_date=(now() AT TIME ZONE 'Asia/Bangkok')::date - 1,
+        close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1,
+        final_manually_closed=false,is_open=true WHERE id=ANY($1::text[])`, [roundIds]);
       const input = candidate('MultiItemNumbers');
       input.items = [
         { roundId: roundIds[0], gradeId: gradeIds['Primary 1'], format: 'paper', centerId: 'center-554' },
@@ -1009,9 +1013,13 @@ if (!testUrl) {
         'every competition item should have an exam number matching its center');
       t.diagnostic(`Verified application item numbers: ${assigned.rows.map(({ short_name, exam_number }) => `${short_name} ${exam_number}`).join(' · ')}`);
     } finally {
-      await getPool().query(`UPDATE exam_rounds AS r SET final_manually_closed=s.final_manually_closed,is_open=s.is_open
-        FROM unnest($1::text[],$2::boolean[],$3::boolean[]) AS s(id,final_manually_closed,is_open) WHERE r.id=s.id`, [
+      await getPool().query(`UPDATE exam_rounds AS r SET open_date=s.open_date,close_date=s.close_date,
+        final_manually_closed=s.final_manually_closed,is_open=s.is_open
+        FROM unnest($1::text[],$2::date[],$3::date[],$4::boolean[],$5::boolean[])
+          AS s(id,open_date,close_date,final_manually_closed,is_open) WHERE r.id=s.id`, [
         priorRounds.rows.map(({ id }) => id),
+        priorRounds.rows.map(({ open_date }) => open_date),
+        priorRounds.rows.map(({ close_date }) => close_date),
         priorRounds.rows.map(({ final_manually_closed }) => final_manually_closed),
         priorRounds.rows.map(({ is_open }) => is_open),
       ]);
