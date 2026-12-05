@@ -6,7 +6,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 test.afterAll(closeFixtures);
 async function openForm(page,competition='bbb'){
   const fixture=await createSchoolFinalFixture();
-  await page.goto('/api/auth/google/start?returnTo=/final/confirm&testPersona=candidate');
+  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   await makeHeatSelfOwned(fixture.heatApplicationId);
   if(competition==='timo'){
     const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
@@ -15,12 +15,12 @@ async function openForm(page,competition='bbb'){
       await db.query("INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date) VALUES($1,'timo','TIMO','2569','HEAT',current_date-20,current_date-10)",[source]);
       await db.query('UPDATE application_items SET exam_round_id=$1 WHERE application_id=$2',[source,fixture.heatApplicationId]);
       await db.query("UPDATE exam_rounds SET competition_id='timo',title='TIMO' WHERE id=$1",[fixture.roundId]);
+      await db.query("UPDATE results SET award='GOLD AWARD' WHERE application_item_id=$1",[fixture.heatApplicationItemId]);
     }finally{await db.end();}
   }
-  await page.reload();
-  await page.getByRole('tab',{name:'สมัครด้วยบัญชีตนเอง'}).click();
-  const choice=page.locator('.final-rights-match').filter({hasText:fixture.name});
-  await choice.getByRole('button',{name:'สมัครรอบ Final',exact:true}).click();
+  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  const card=page.locator('.pc-result-individual-card').filter({hasText:fixture.name});
+  await card.getByRole('button',{name:'สมัครสอบ Final',exact:true}).click();
   await expect(page.getByRole('heading',{name:'สมัครสอบ Final',exact:true})).toBeVisible();
   return fixture;
 }

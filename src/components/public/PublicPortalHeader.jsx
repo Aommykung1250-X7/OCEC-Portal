@@ -1,16 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon, ProfileAvatar } from "../ui/index.jsx";
+import { createPortal } from "react-dom";
+import { BrandMark, Icon, ProfileAvatar } from "../ui/index.jsx";
 import { AuthDialog } from "./AuthDialog.jsx";
 
 // Persist last active mobile tab index across route transitions so the floating cobalt bubble glides smoothly even if the header remounts.
 let lastMobileTabIndex = 0;
+// Track recent popstate events at module level so a remounted header still knows browser scroll restoration may follow.
+let lastPopstateAt = 0;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    lastPopstateAt = performance.now();
+  }, { passive: true });
+}
 
 function resolveNavTabIndex(page) {
   if (page === "home") return 0;
-  if (page === "results") return 1;
-  if (["applications", "application-detail", "school-application-group"].includes(page)) return 2;
-  if (["final-confirm", "apply-final"].includes(page)) return 3;
-  if (["lookup-choice", "check-status", "edit-method", "edit-verify", "edit-application", "slip-upload", "slip-replacement"].includes(page)) return 4;
+  if (["results", "final-confirm", "apply-final"].includes(page)) return 1;
+  if (["check-status", "lookup-choice"].includes(page)) return 2;
+  if (["edit-method", "edit-verify", "edit-application"].includes(page)) return 3;
   return -1;
 }
 
@@ -28,26 +36,181 @@ export function PublicPortalHeader({
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [tabletMenuOpen, setTabletMenuOpen] = useState(false);
+  const [mobileNavHidden, setMobileNavHidden] = useState(false);
 
   const accountRootRef = useRef(null);
   const dialogRef = useRef(null);
   const desktopNavRef = useRef(null);
   const desktopNavRefs = useRef([]);
+  const mobileNavRef = useRef(null);
+  const mobileScrollRef = useRef({
+    lastY: 0,
+    accumulatedDelta: 0,
+    settling: false,
+    scrollRafId: 0,
+    settleTimerId: 0,
+  });
   const [desktopIndicator, setDesktopIndicator] = useState({ left: 0, width: 0, visible: false });
 
   const requiresRegistrationLogin = !authProfile && page === "apply-heat";
   const activeTabIndex = resolveNavTabIndex(page);
-  const [visualMobileTab, setVisualMobileTab] = useState(lastMobileTabIndex);
+  const routeKey = typeof window !== "undefined"
+    ? `${page}:${window.location.pathname}${window.location.search}`
+    : page;
+  if (activeTabIndex >= 0) {
+    lastMobileTabIndex = activeTabIndex;
+  }
+  const visualMobileTab = activeTabIndex >= 0 ? activeTabIndex : lastMobileTabIndex;
 
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      if (activeTabIndex >= 0) {
-        setVisualMobileTab(activeTabIndex);
-        lastMobileTabIndex = activeTabIndex;
+  useLayoutEffect(() => {
+    const state = mobileScrollRef.current;
+    const MOBILE_NAV_MEDIA = "(max-width: 700px)";
+    const TOP_REVEAL_Y = 32;
+    const HIDE_THRESHOLD = 14;
+    const SHOW_THRESHOLD = 8;
+
+    const cancelPending = () => {
+      if (state.scrollRafId) {
+        window.cancelAnimationFrame(state.scrollRafId);
+        state.scrollRafId = 0;
       }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeTabIndex]);
+      if (state.settleTimerId) {
+        window.clearTimeout(state.settleTimerId);
+        state.settleTimerId = 0;
+      }
+    };
+
+    const getClampedScrollY = () => {
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      return Math.max(0, Math.min(window.scrollY || 0, maxScroll));
+    };
+
+    const finishSettling = () => {
+      if (!state.settling) return;
+      if (state.settleTimerId) {
+        window.clearTimeout(state.settleTimerId);
+        state.settleTimerId = 0;
+      }
+      state.settling = false;
+    };
+
+    const resetForRoute = (isPopstate = false) => {
+      cancelPending();
+      state.lastY = getClampedScrollY();
+      state.accumulatedDelta = 0;
+      state.settling = true;
+      setMobileNavHidden(false);
+      // Guard against programmatic scrollTo and async browser popstate scroll restoration
+      // while unlocking immediately on genuine user scroll input.
+      const settleMs = isPopstate || (performance.now() - lastPopstateAt < 500) ? 350 : 220;
+      state.settleTimerId = window.setTimeout(() => {
+        state.settleTimerId = 0;
+        state.lastY = getClampedScrollY();
+        state.accumulatedDelta = 0;
+        state.settling = false;
+      }, settleMs);
+    };
+
+    resetForRoute(false);
+
+    const handleScrollFrame = () => {
+      state.scrollRafId = 0;
+      const currentY = getClampedScrollY();
+
+      if (state.settling) {
+        state.lastY = currentY;
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(false);
+        return;
+      }
+
+      if (!window.matchMedia(MOBILE_NAV_MEDIA).matches || loginDialogOpen || accountMenuOpen) {
+        state.lastY = currentY;
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(false);
+        return;
+      }
+
+      const focusedInsideNav = Boolean(
+        mobileNavRef.current?.contains(document.activeElement)
+        && document.activeElement?.matches?.(":focus-visible"),
+      );
+      if (focusedInsideNav || currentY <= TOP_REVEAL_Y) {
+        state.lastY = currentY;
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(false);
+        return;
+      }
+
+      const delta = currentY - state.lastY;
+      state.lastY = currentY;
+      if (delta === 0) return;
+
+      if ((delta > 0 && state.accumulatedDelta < 0) || (delta < 0 && state.accumulatedDelta > 0)) {
+        state.accumulatedDelta = delta;
+      } else {
+        state.accumulatedDelta += delta;
+      }
+
+      if (state.accumulatedDelta >= HIDE_THRESHOLD) {
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(true);
+      } else if (state.accumulatedDelta <= -SHOW_THRESHOLD) {
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(false);
+      }
+    };
+
+    const onScroll = () => {
+      if (state.settling) {
+        state.lastY = getClampedScrollY();
+        state.accumulatedDelta = 0;
+        setMobileNavHidden(false);
+        return;
+      }
+      if (!state.scrollRafId) {
+        state.scrollRafId = window.requestAnimationFrame(handleScrollFrame);
+      }
+    };
+
+    const onUserScrollIntent = () => {
+      finishSettling();
+    };
+
+    const onKeyDown = (event) => {
+      if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Space", " "].includes(event.key)) {
+        finishSettling();
+      }
+    };
+
+    const onResize = () => {
+      if (!window.matchMedia(MOBILE_NAV_MEDIA).matches) {
+        setMobileNavHidden(false);
+      }
+      state.lastY = getClampedScrollY();
+      state.accumulatedDelta = 0;
+    };
+
+    const onPopstate = () => {
+      resetForRoute(true);
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", onUserScrollIntent, { passive: true });
+    window.addEventListener("touchmove", onUserScrollIntent, { passive: true });
+    window.addEventListener("keydown", onKeyDown, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("popstate", onPopstate);
+    return () => {
+      cancelPending();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", onUserScrollIntent);
+      window.removeEventListener("touchmove", onUserScrollIntent);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("popstate", onPopstate);
+    };
+  }, [routeKey, loginDialogOpen, accountMenuOpen]);
 
   useEffect(() => {
     setLoginDialogOpen(requiresRegistrationLogin);
@@ -138,7 +301,6 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
-        setVisualMobileTab(0);
         lastMobileTabIndex = 0;
         if (page === "home") {
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -154,50 +316,78 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
-        setVisualMobileTab(1);
         lastMobileTabIndex = 1;
         navigate("results");
       },
     },
     {
-      key: "applications",
-      label: "ใบสมัคร",
-      icon: "file",
-      onClick: () => {
-        setLoginDialogOpen(false);
-        setAccountMenuOpen(false);
-        setVisualMobileTab(2);
-        lastMobileTabIndex = 2;
-        navigate("applications");
-      },
-    },
-    {
-      key: "final",
-      label: "ยืนยันสิทธิ์",
-      icon: "shield",
-      onClick: () => {
-        setLoginDialogOpen(false);
-        setAccountMenuOpen(false);
-        setVisualMobileTab(3);
-        lastMobileTabIndex = 3;
-        navigate("final-confirm");
-      },
-    },
-    {
-      key: "lookup",
-      label: "ตรวจสอบ/แก้ไข",
+      key: "check-status",
+      label: "ตรวจสอบสถานะ",
       icon: "search",
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
-        setVisualMobileTab(4);
-        lastMobileTabIndex = 4;
-        navigate("lookup-choice");
+        lastMobileTabIndex = 2;
+        navigate("check-status");
+      },
+    },
+    {
+      key: "edit-method",
+      label: "แก้ไขใบสมัคร",
+      icon: "edit",
+      onClick: () => {
+        setLoginDialogOpen(false);
+        setAccountMenuOpen(false);
+        lastMobileTabIndex = 3;
+        navigate("edit-method", "");
       },
     },
   ];
 
   const hasActiveMobileTab = activeTabIndex >= 0;
+
+  const mobileBottomNav = (
+    <nav
+      ref={mobileNavRef}
+      className={`pc-mobile-bottom-nav${mobileNavHidden ? " is-hidden" : ""}`}
+      data-nav-hidden={mobileNavHidden ? "true" : "false"}
+      aria-label="เมนูหลักมือถือ"
+      onFocus={() => setMobileNavHidden(false)}
+    >
+      <div
+        className={`pc-mobile-nav-track${hasActiveMobileTab ? "" : " is-inactive"}`}
+        style={{ "--active-tab": visualMobileTab, "--tab-count": navItems.length }}
+      >
+        <div className="pc-mobile-nav-bubble-slot" aria-hidden="true">
+          <span className="pc-mobile-nav-bubble" />
+        </div>
+        <div className="pc-mobile-nav-pill-slot" aria-hidden="true">
+          <span className="pc-mobile-nav-pill" />
+        </div>
+        {navItems.map((tab, index) => {
+          const isActive = hasActiveMobileTab && visualMobileTab === index;
+          const isCurrent = activeTabIndex === index;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              className={`pc-mobile-nav-tab${isActive ? " is-active" : ""}`}
+              aria-current={isCurrent ? "page" : undefined}
+              onClick={() => {
+                setMobileNavHidden(false);
+                tab.onClick();
+              }}
+            >
+              <span className="pc-mobile-nav-icon">
+                <Icon name={tab.icon} size={18} />
+              </span>
+              <span className="pc-mobile-nav-label">{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
 
   return (
     <>
@@ -212,7 +402,8 @@ export function PublicPortalHeader({
               navItems[0].onClick();
             }}
           >
-            <strong className="pc-brand-primary">OCEC</strong>
+            <BrandMark />
+            <span className="pc-brand-divider" aria-hidden="true" />
             <span className="pc-brand-secondary">Portal</span>
           </a>
 
@@ -362,36 +553,7 @@ export function PublicPortalHeader({
         </div>
       </header>
 
-      <nav className="pc-mobile-bottom-nav" aria-label="เมนูหลักมือถือ">
-        <div
-          className={`pc-mobile-nav-track${hasActiveMobileTab ? "" : " is-inactive"}`}
-          style={{ "--active-tab": visualMobileTab, "--tab-count": navItems.length }}
-        >
-          <div className="pc-mobile-nav-bubble-slot" aria-hidden="true">
-            <span className="pc-mobile-nav-bubble" />
-          </div>
-          <div className="pc-mobile-nav-pill-slot" aria-hidden="true">
-            <span className="pc-mobile-nav-pill" />
-          </div>
-          {navItems.map((tab, index) => {
-            const isActive = hasActiveMobileTab && visualMobileTab === index;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                className={`pc-mobile-nav-tab${isActive ? " is-active" : ""}`}
-                aria-current={isActive ? "page" : undefined}
-                onClick={tab.onClick}
-              >
-                <span className="pc-mobile-nav-icon">
-                  <Icon name={tab.icon} size={18} />
-                </span>
-                <span className="pc-mobile-nav-label">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {typeof document !== "undefined" ? createPortal(mobileBottomNav, document.body) : mobileBottomNav}
 
       {loginDialogOpen ? (
         <AuthDialog

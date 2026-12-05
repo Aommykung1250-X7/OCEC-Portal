@@ -1,7 +1,6 @@
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
 import { useState } from "react";
 import { Button, Field, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
-import { ApplicantProfileFields } from "./FormFields.jsx";
 import { FinalShirtSection } from "./FinalShirtSection.jsx";
 import { formatThaiDate } from "../../examUtils.js";
 import { getApplicationHeatResultState } from "../../application-results.js";
@@ -176,6 +175,7 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
 export function EditApplicationPage({ application, onSave, navigate, examCatalog, publicAccess = false, publicCredentials = null }) {
   const [form, setForm] = useState(() => getApplicantEditValues(application));
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const editDeadline = getApplicationEditDeadline(application, examCatalog);
   const editable = isApplicationEditable(application, examCatalog);
   const updateField = (key, value) => { setForm((current) => ({ ...current, [key]: value })); setError(""); };
@@ -187,45 +187,266 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
         ? "ยังไม่ได้กำหนดวันปิดรับการแก้ไขสำหรับรอบนี้"
         : "พ้นกำหนดแก้ไขข้อมูลแล้ว";
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
+    if (!editable || saving) return;
     if (!form.firstName.trim() || !form.lastName.trim()) { setError("กรุณากรอกชื่อและนามสกุลภาษาอังกฤษ"); return; }
     if (!form.school.trim()) { setError("กรุณากรอกชื่อโรงเรียน"); return; }
     if (!form.email.trim()) { setError("กรุณากรอกอีเมลติดต่อ"); return; }
     if (!form.phone.trim()) { setError("กรุณากรอกหมายเลขโทรศัพท์"); return; }
     const nameParts = { firstName: form.firstName.trim(), lastName: form.lastName.trim() };
     const studentInformation = { ...application.studentInformation, ...form, ...nameParts, school: form.school.trim(), email: form.email.trim(), phone: form.phone.trim() };
-    onSave(application.id, {
-      candidate: `${nameParts.firstName} ${nameParts.lastName}`,
-      nameParts,
-      school: form.school.trim(),
-      contactEmail: form.email.trim(),
-      phone: form.phone.trim(),
-      phoneLast4: form.phone.replace(/\D/g, "").slice(-4),
-      studentInformation,
-    }, publicCredentials);
+    setSaving(true);
+    setError("");
+    try {
+      const result = await onSave(application.id, {
+        candidate: `${nameParts.firstName} ${nameParts.lastName}`,
+        nameParts,
+        school: form.school.trim(),
+        contactEmail: form.email.trim(),
+        phone: form.phone.trim(),
+        phoneLast4: form.phone.replace(/\D/g, "").slice(-4),
+        studentInformation,
+      }, publicCredentials);
+      if (result?.error) setError(result.error);
+    } catch (saveError) {
+      setError(saveError?.message || "บันทึกการแก้ไขไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setSaving(false);
+    }
   }
 
+  const field = (key) => (event) => updateField(key, event.target.value);
+  const inputsDisabled = !editable || saving;
   const competitionNames = application.competitions?.map((item) => item.short || item.name).filter(Boolean).join(", ");
   const examNames = [competitionNames, EXAM_ROUND_LABELS[getApplicationRoundType(application)]].filter(Boolean).join(" · ");
+
   return (
-    <div className="page-stack admin-edit-application-page user-edit-application-page">
-      <PageHeading eyebrow={publicAccess ? "บริการผู้สมัคร" : "ใบสมัครของฉัน"} title="แก้ไขข้อมูลใบสมัคร" description={`${application.candidate} · ${application.exam}`} action={<Button variant="outline" icon="arrow" onClick={() => navigate(publicAccess ? "check-status" : "application-detail", application.id)}>{publicAccess ? "กลับไปตรวจสอบสถานะ" : "กลับไปยังใบสมัคร"}</Button>} />
-      {!editable ? <div className="notice notice-amber"><Icon name="lock" /><div><strong>ขณะนี้ไม่สามารถแก้ไขใบสมัครนี้ได้</strong><p>{editReason}</p></div></div> : null}
-      <form className="user-edit-form" onSubmit={submit}>
-        <section className="surface admin-edit-section">
-          <div className="admin-edit-section-heading"><span><Icon name="edit" size={16} /></span><div><h2>ข้อมูลผู้เข้าสอบ</h2><p>แก้ไขข้อมูลติดต่อและที่อยู่ได้ตามกำหนด</p></div></div>
-          <ApplicantProfileFields values={form} onChange={updateField} disabled={!editable} showThaiNames />
-        </section>
-        <section className="surface admin-edit-section user-edit-locked-section">
-          <div className="admin-edit-section-heading"><span><Icon name="lock" size={16} /></span><div><h2>ข้อมูลที่ไม่สามารถแก้ไขหลังอนุมัติ</h2><p>ข้อมูลส่วนนี้ไม่สามารถแก้ไขได้ด้วยตนเอง</p></div></div>
-          <div className="locked-chip-row"><span>รายการสอบ <b>{examNames}</b></span><span>ระดับชั้น <b>{application.grade}</b></span><span>รูปแบบรวม <b>{getApplicationFormatSummary(application)}</b></span><span>ศูนย์สอบ <b>{getApplicationCenterSummary(application)}</b></span></div>
-          <div className="detail-competition-list">{(application.competitions || []).map((competition) => <div className="detail-competition-item" key={competition.id}><strong>{competition.short || competition.name}</strong><span>{competition.grade || "ไม่ระบุระดับชั้น"}</span><span>{getApplicationCompetitionFormat(application, competition) === "Online" ? "Online Exam" : "Paper-Based"}</span><small>{getApplicationCompetitionCenter(application, competition) || "—"}</small></div>)}</div>
-        </section>
-        <section className="notice notice-blue user-edit-support-note"><Icon name="info" /><div><strong>ต้องการแก้ไขข้อมูลที่ไม่สามารถแก้ไขได้ด้วยตนเองหรือไม่?</strong><p>หากประสงค์แก้ไขรายการสอบ ระดับชั้น รูปแบบการสอบ หรือศูนย์สอบ โปรดติดต่อผู้ดูแลระบบผ่าน LINE Official Account</p><a href="https://lin.ee/3hzFg1z" target="_blank" rel="noreferrer">OCEC_Thailand <Icon name="arrow" size={14} /></a></div></section>
-        {error ? <p className="inline-error" role="alert"><Icon name="info" size={16} />{error}</p> : null}
-        {editable ? <div className="admin-edit-footer user-edit-footer"><span><Icon name="info" size={15} />แก้ไขได้ถึง {formatThaiDate(editDeadline)} · การแก้ไขข้อมูลจะไม่เปลี่ยนสถานะใบสมัครกลับเป็นอยู่ระหว่างการตรวจสอบ</span><Button variant="outline" type="button" onClick={() => navigate(publicAccess ? "check-status" : "application-detail", application.id)}>ยกเลิก</Button><Button type="submit" icon="check">บันทึกการแก้ไข</Button></div> : null}
-      </form>
+    <div className="pc-results-wrap pc-service-wrap user-edit-application-page">
+      <div className="pc-results-container">
+        <header className="pc-results-header pc-service-header-row">
+          <div>
+            <p className="pc-results-eyebrow">{publicAccess ? "แก้ไขใบสมัคร" : "ใบสมัครของฉัน · แก้ไขใบสมัคร"}</p>
+            <h1>แก้ไขข้อมูลใบสมัคร</h1>
+            <p className="pc-results-lead">{application.candidate} · {application.exam}</p>
+          </div>
+          <button
+            type="button"
+            className="pc-service-outline-btn"
+            onClick={() => navigate(publicAccess ? "check-status" : "application-detail", application.id)}
+          >
+            <Icon name="arrow" size={15} className="pc-icon-flip" />
+            <span>{publicAccess ? "กลับไปตรวจสอบสถานะ" : "กลับไปยังใบสมัคร"}</span>
+          </button>
+        </header>
+
+        {publicAccess ? (
+          <ol className="pc-edit-steps" aria-label="ขั้นตอนการแก้ไขใบสมัคร">
+            <li className="pc-edit-step is-done">
+              <span className="pc-edit-step-num"><Icon name="check" size={13} /></span>
+              <span>ยืนยันตัวตน</span>
+            </li>
+            <li className="pc-edit-step is-current" aria-current="step">
+              <span className="pc-edit-step-num">2</span>
+              <span>ตรวจสอบและแก้ไขข้อมูล</span>
+            </li>
+            <li className="pc-edit-step">
+              <span className="pc-edit-step-num">3</span>
+              <span>บันทึกการเปลี่ยนแปลง</span>
+            </li>
+          </ol>
+        ) : null}
+
+        <div className="pc-edit-meta-strip">
+          <StatusBadge status={application.status} />
+          <span className={`pc-edit-window-pill${editable ? " is-open" : " is-locked"}`}>
+            <Icon name={editable ? "calendar" : "lock"} size={14} />
+            <span>{editable ? `เปิดให้แก้ไขถึง ${formatThaiDate(editDeadline)}` : "ปิดการแก้ไขชั่วคราว"}</span>
+          </span>
+        </div>
+
+        {!editable ? (
+          <div className="pc-service-notice is-warning notice-amber" role="status">
+            <Icon name="lock" size={18} />
+            <div>
+              <strong>ขณะนี้ไม่สามารถแก้ไขใบสมัครนี้ได้</strong>
+              <p>{editReason}</p>
+            </div>
+          </div>
+        ) : null}
+
+        <form className="pc-edit-form user-edit-form" onSubmit={submit} noValidate>
+          <section className="pc-results-card pc-edit-section">
+            <div className="pc-service-section-head">
+              <span className="pc-service-section-icon"><Icon name="user" size={18} /></span>
+              <div>
+                <h2>ข้อมูลผู้เข้าสอบ</h2>
+                <p>ชื่อภาษาอังกฤษ ชื่อภาษาไทย และโรงเรียนที่ปรากฏในใบสมัคร</p>
+              </div>
+            </div>
+            <div className="pc-edit-field-grid">
+              <Field className="pc-service-field" label="ชื่อจริงภาษาอังกฤษ" required>
+                <input value={form.firstName} disabled={inputsDisabled} autoComplete="given-name" onChange={field("firstName")} />
+              </Field>
+              <Field className="pc-service-field" label="นามสกุลภาษาอังกฤษ" required>
+                <input value={form.lastName} disabled={inputsDisabled} autoComplete="family-name" onChange={field("lastName")} />
+              </Field>
+              <Field
+                className="pc-service-field"
+                label="ชื่อภาษาไทย"
+                hint={form.thaiFirstName ? undefined : "ไม่พบชื่อภาษาไทยในใบสมัครเดิม โปรดระบุชื่อภาษาไทย"}
+              >
+                <input value={form.thaiFirstName} disabled={inputsDisabled} onChange={field("thaiFirstName")} placeholder="ชื่อจริงภาษาไทย" />
+              </Field>
+              <Field
+                className="pc-service-field"
+                label="นามสกุลภาษาไทย"
+                hint={form.thaiLastName ? undefined : "ไม่พบนามสกุลภาษาไทยในใบสมัครเดิม โปรดระบุนามสกุลภาษาไทย"}
+              >
+                <input value={form.thaiLastName} disabled={inputsDisabled} onChange={field("thaiLastName")} placeholder="นามสกุลภาษาไทย" />
+              </Field>
+              <Field className="pc-service-field pc-edit-field-full" label="โรงเรียน" required>
+                <input value={form.school} disabled={inputsDisabled} onChange={field("school")} />
+              </Field>
+            </div>
+          </section>
+
+          <section className="pc-results-card pc-edit-section">
+            <div className="pc-service-section-head">
+              <span className="pc-service-section-icon"><Icon name="phone" size={18} /></span>
+              <div>
+                <h2>ข้อมูลติดต่อ</h2>
+                <p>อีเมลและหมายเลขโทรศัพท์ที่ใช้รับการแจ้งเตือนและยืนยันตัวตน</p>
+              </div>
+            </div>
+            <div className="pc-edit-field-grid">
+              <Field
+                className="pc-service-field"
+                label="อีเมลติดต่อผู้เข้าสอบ"
+                required
+                hint="ใช้รับอีเมลสรุปใบสมัครและผลการตรวจสอบหลักฐานการชำระเงิน"
+              >
+                <input type="email" value={form.email} disabled={inputsDisabled} autoComplete="email" onChange={field("email")} />
+              </Field>
+              <Field className="pc-service-field" label="หมายเลขโทรศัพท์" required>
+                <input type="tel" inputMode="tel" autoComplete="tel" value={form.phone} disabled={inputsDisabled} onChange={field("phone")} placeholder="0812345678" />
+              </Field>
+            </div>
+          </section>
+
+          <section className="pc-results-card pc-edit-section">
+            <div className="pc-service-section-head">
+              <span className="pc-service-section-icon"><Icon name="building" size={18} /></span>
+              <div>
+                <h2>ที่อยู่จัดส่งเอกสาร</h2>
+                <p>ที่อยู่สำหรับจัดส่งเอกสารหรือเกียรติบัตร (หากมี)</p>
+              </div>
+            </div>
+            <div className="pc-edit-field-grid">
+              <Field className="pc-service-field pc-edit-field-full" label="ที่อยู่ (บ้านเลขที่ / หมู่บ้าน / ถนน)">
+                <input value={form.address1} disabled={inputsDisabled} autoComplete="street-address" onChange={field("address1")} placeholder="ระบุบ้านเลขที่ หมู่บ้าน และถนน" />
+              </Field>
+              <Field className="pc-service-field pc-edit-field-full" label="อาคาร / ซอย / รายละเอียดเพิ่มเติม">
+                <input value={form.address2} disabled={inputsDisabled} onChange={field("address2")} placeholder="หากมี" />
+              </Field>
+              <Field className="pc-service-field" label="เขต / อำเภอ">
+                <input value={form.city} disabled={inputsDisabled} onChange={field("city")} />
+              </Field>
+              <Field className="pc-service-field" label="จังหวัด">
+                <input value={form.province} disabled={inputsDisabled} autoComplete="address-level1" onChange={field("province")} />
+              </Field>
+              <Field className="pc-service-field" label="รหัสไปรษณีย์">
+                <input value={form.postalCode} disabled={inputsDisabled} inputMode="numeric" autoComplete="postal-code" onChange={field("postalCode")} />
+              </Field>
+            </div>
+          </section>
+
+          <section className="pc-results-card pc-edit-section pc-edit-locked-card">
+            <div className="pc-service-section-head">
+              <span className="pc-service-section-icon is-muted"><Icon name="lock" size={18} /></span>
+              <div>
+                <h2>ข้อมูลที่ไม่สามารถแก้ไขหลังอนุมัติ</h2>
+                <p>รายละเอียดรายการสอบ ระดับชั้น รูปแบบการสอบ และศูนย์สอบไม่สามารถแก้ไขได้ด้วยตนเอง</p>
+              </div>
+            </div>
+            <dl className="pc-result-meta-grid pc-edit-locked-summary">
+              <div>
+                <dt>รายการสอบ</dt>
+                <dd>{examNames || "—"}</dd>
+              </div>
+              <div>
+                <dt>ระดับชั้น</dt>
+                <dd>{application.grade || "—"}</dd>
+              </div>
+              <div>
+                <dt>รูปแบบรวม</dt>
+                <dd>{getApplicationFormatSummary(application) || "—"}</dd>
+              </div>
+              <div>
+                <dt>ศูนย์สอบ</dt>
+                <dd>{getApplicationCenterSummary(application) || "—"}</dd>
+              </div>
+            </dl>
+            <div className="pc-edit-locked-list">
+              {(application.competitions || []).map((competition) => (
+                <div className="pc-edit-locked-item" key={competition.id}>
+                  <strong>{competition.short || competition.name}</strong>
+                  <span>{competition.grade || "ไม่ระบุระดับชั้น"}</span>
+                  <span>{getApplicationCompetitionFormat(application, competition) === "Online" ? "Online Exam" : "Paper-Based"}</span>
+                  <small>{getApplicationCompetitionCenter(application, competition) || "—"}</small>
+                </div>
+              ))}
+            </div>
+            <div className="pc-service-notice is-info">
+              <Icon name="info" size={17} />
+              <div>
+                <strong>ต้องการแก้ไขข้อมูลที่ไม่สามารถแก้ไขได้ด้วยตนเองหรือไม่?</strong>
+                <p>
+                  หากประสงค์แก้ไขรายการสอบ ระดับชั้น รูปแบบการสอบ หรือศูนย์สอบ โปรดติดต่อผู้ดูแลระบบผ่าน LINE Official Account{" "}
+                  <a className="pc-service-inline-link" href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">
+                    OCEC_Thailand <Icon name="arrow" size={13} />
+                  </a>
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {error ? (
+            <div className="pc-results-error pc-service-alert" role="alert">
+              <Icon name="info" size={16} />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          {editable ? (
+            <div className="pc-results-card pc-edit-footer">
+              <p className="pc-edit-footer-note">
+                <Icon name="info" size={15} />
+                <span>แก้ไขได้ถึง {formatThaiDate(editDeadline)} · การแก้ไขข้อมูลจะไม่เปลี่ยนสถานะใบสมัครกลับเป็นอยู่ระหว่างการตรวจสอบ</span>
+              </p>
+              <div className="pc-edit-footer-actions">
+                <button
+                  type="button"
+                  className="pc-service-outline-btn"
+                  disabled={saving}
+                  onClick={() => navigate(publicAccess ? "check-status" : "application-detail", application.id)}
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  className="pc-results-submit-btn pc-edit-save-btn"
+                  disabled={saving}
+                  aria-busy={saving}
+                >
+                  <Icon name={saving ? "sync" : "check"} size={17} />
+                  <span>{saving ? "กำลังบันทึก…" : "บันทึกการแก้ไข"}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </form>
+      </div>
     </div>
   );
 }

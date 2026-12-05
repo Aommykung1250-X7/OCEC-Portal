@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import pg from 'pg';
 import { closeFixtures, createSchoolFinalFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
@@ -13,52 +14,194 @@ test('public results page explains that results are pending when none are publis
   await expect(page.getByRole('heading', { name: 'รอประกาศผลอย่างเป็นทางการ' })).toBeVisible();
 });
 
-test('public results page shows a published result and its round', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  await page.goto('/results');
-  await page.getByLabel('รอบสอบ').selectOption('HEAT');
-  await expect(page.locator('.pc-results-section-head')).toContainText('BBB');
-  await expect(page.getByRole('table')).toContainText(fixture.name);
-  await expect(page.getByRole('table')).toContainText('1ST AWARD');
-});
+test('exact exam-number search preserves leading zeros, submits on Enter, hides unpublished results, and rejects stripped zeros', async ({ page }) => {
+  const published = await createSchoolFinalFixture({ examNumber: '00421' });
+  const unpublished = await createSchoolFinalFixture({ examNumber: '00998', published: false });
 
-test('published results show an empty state for a query with no matches and can be reset', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
   await page.goto('/results');
-  await page.getByLabel('รอบสอบ').selectOption('HEAT');
-  const search = page.getByLabel('ชื่อภาษาอังกฤษ หรือเลขประจำตัวสอบ');
-  await search.fill('Nobody Matches This Name');
+  const input = page.getByLabel('เลขประจำตัวสอบ');
+
+  // Exact match with leading zeros via Enter key
+  await input.fill(published.examNumber);
+  await input.press('Enter');
+  const card = page.locator('.pc-result-individual-card');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('00421');
+  await expect(card).toContainText(published.name);
+  await expect(card).toContainText('1ST AWARD');
+  await expect(card).toContainText('Primary 1');
+  await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toBeVisible();
+
+  // Stripping leading zeros MUST NOT match
+  await input.fill('421');
+  await page.getByRole('button', { name: 'ค้นหา', exact: true }).click();
   await expect(page.locator('.results-empty-state')).toBeVisible();
-  await page.getByRole('button', { name: 'ล้างคำค้นหาและตัวกรอง' }).click();
-  await expect(page.getByRole('table')).toContainText(fixture.name);
+  await expect(page.locator('.results-empty-state')).toContainText('ไม่พบผลสอบ');
+
+  // Unpublished result MUST NOT be found
+  await input.fill(unpublished.examNumber);
+  await input.press('Enter');
+  await expect(page.locator('.results-empty-state')).toBeVisible();
 });
 
-test('published results and Final confirmation fit mobile and desktop viewports', async ({ page }) => {
-  await createSchoolFinalFixture();
+test('duplicate exam number across competitions shows separate cards with distinct round metadata and actions', async ({ page }) => {
+  const sharedNo = '00777';
+  const bbb = await createSchoolFinalFixture({ examNumber: sharedNo, award: '1ST AWARD' });
+  const timo = await createSchoolFinalFixture({ award: 'GOLD AWARD' });
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    const timoHeat = `${timo.roundId}-heat`;
+    await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,is_open,active)
+      VALUES($1,'timo','TIMO','2569','HEAT',current_date-20,current_date-10,false,true)`, [timoHeat]);
+    await db.query('UPDATE application_items SET exam_round_id=$1,exam_number=$2 WHERE application_id=$3', [timoHeat, sharedNo, timo.heatApplicationId]);
+    await db.query("UPDATE exam_rounds SET competition_id='timo',title='TIMO Final' WHERE id=$1", [timo.roundId]);
+  } finally {
+    await db.end();
+  }
+
+  await page.goto('/results');
+  await page.getByLabel('เลขประจำตัวสอบ').fill(sharedNo);
+  await page.getByRole('button', { name: 'ค้นหา', exact: true }).click();
+
+  const cards = page.locator('.pc-result-individual-card');
+  await expect(cards).toHaveCount(2);
+  const bbbCard = cards.filter({ hasText: bbb.name });
+  const timoCard = cards.filter({ hasText: timo.name });
+  await expect(bbbCard).toContainText('BBB');
+  await expect(bbbCard).toContainText('1ST AWARD');
+  await expect(timoCard).toContainText('TIMO');
+  await expect(timoCard).toContainText('GOLD AWARD');
+
+  // Clicking TIMO card opens verification anchored strictly to TIMO card
+  await timoCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
+  await expect(timoCard.locator('.pc-card-verify-panel')).toBeVisible();
+  await expect(timoCard.locator('.pc-card-verify-panel')).toContainText('TIMO');
+  await expect(bbbCard.locator('.pc-card-verify-panel')).toHaveCount(0);
+});
+
+test('stale search responses do not overwrite the latest search and API errors display clearly', async ({ page }) => {
+  await page.goto('/results');
+
+  let resolveSlow;
+  const slowGate = new Promise((resolve) => { resolveSlow = resolve; });
+
+  await page.route('**/api/results?*', async (route) => {
+    const url = new URL(route.request().url());
+    const candidateNo = url.searchParams.get('candidateNo');
+    if (candidateNo === '00111') {
+      await slowGate;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          results: [{
+            applicationId: '11111111-1111-1111-1111-111111111111',
+            applicationItemId: '11111111-1111-1111-1111-111111111112',
+            targetId: 'bbb-heat-2569',
+            competitionId: 'bbb',
+            competitionTitle: 'Big Bay Bei (BBB)',
+            shortName: 'BBB',
+            roundType: 'HEAT',
+            round: 'HEAT ROUND',
+            year: '2569',
+            candidateNo: '00111',
+            examNumber: '00111',
+            candidateName: 'Stale Old Student',
+            grade: 'Primary 1',
+            schoolName: 'Old School',
+            award: '1ST AWARD',
+            eligibleForFinal: true,
+            nextRound: { eligible: true, canApply: false, status: 'closed', targetRoundType: 'FINAL', reason: 'ปิดรับสมัครรอบ Final แล้ว' },
+          }],
+          total: 1,
+        }),
+      });
+      return;
+    }
+    if (candidateNo === '00222') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          results: [{
+            applicationId: '22222222-2222-2222-2222-222222222221',
+            applicationItemId: '22222222-2222-2222-2222-222222222222',
+            targetId: 'timo-heat-2569',
+            competitionId: 'timo',
+            competitionTitle: 'TIMO',
+            shortName: 'TIMO',
+            roundType: 'HEAT',
+            round: 'HEAT ROUND',
+            year: '2569',
+            candidateNo: '00222',
+            examNumber: '00222',
+            candidateName: 'Latest Fast Student',
+            grade: 'Primary 2',
+            schoolName: 'Latest School',
+            award: 'GOLD AWARD',
+            eligibleForFinal: true,
+            nextRound: { eligible: true, canApply: false, status: 'not_open_yet', targetRoundType: 'FINAL', reason: 'รอบ Final ยังไม่เปิดรับสมัคร' },
+          }],
+          total: 1,
+        }),
+      });
+      return;
+    }
+    if (candidateNo === '00500') {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'ระบบค้นหาผลสอบขัดข้องชั่วคราว' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  const input = page.getByLabel('เลขประจำตัวสอบ');
+  await input.fill('00111');
+  await input.press('Enter');
+  await expect(page.getByText('กำลังค้นหาผลสอบ...')).toBeVisible();
+
+  // Issue newer search while first is still in flight
+  await input.fill('00222');
+  await input.press('Enter');
+  await expect(page.locator('.pc-result-individual-card')).toContainText('Latest Fast Student');
+
+  // Now release stale response — MUST NOT overwrite latest result!
+  resolveSlow();
+  await page.waitForTimeout(150);
+  await expect(page.locator('.pc-result-individual-card')).toHaveCount(1);
+  await expect(page.locator('.pc-result-individual-card')).toContainText('Latest Fast Student');
+  await expect(page.locator('.pc-result-individual-card')).not.toContainText('Stale Old Student');
+
+  // Error state
+  await input.fill('00500');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('ระบบค้นหาผลสอบขัดข้องชั่วคราว');
+});
+
+test('unified results page and legacy /final/confirm redirect fit mobile and desktop viewports', async ({ page }) => {
+  const fixture = await createSchoolFinalFixture({ examNumber: '00320' });
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/results');
+    await page.goto(`/results?candidateNo=${fixture.examNumber}`);
     await expect(page.locator('.pc-results-header')).toBeVisible();
+    await expect(page.locator('.pc-result-individual-card')).toBeVisible();
     const resultsBounds = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,
       document: document.documentElement.scrollWidth,
       hero: document.querySelector('.pc-results-header').getBoundingClientRect().right,
+      card: document.querySelector('.pc-result-individual-card').getBoundingClientRect().right,
     }));
     expect(resultsBounds.document, `results document overflows at ${width}px`).toBeLessThanOrEqual(resultsBounds.viewport);
     expect(resultsBounds.hero, `results hero overflows at ${width}px`).toBeLessThanOrEqual(resultsBounds.viewport);
+    expect(resultsBounds.card, `results card overflows at ${width}px`).toBeLessThanOrEqual(resultsBounds.viewport);
 
+    // Legacy /final/confirm redirects cleanly into /results
     await page.goto('/final/confirm');
-    const finalBounds = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      document: document.documentElement.scrollWidth,
-      layout: document.querySelector('.final-rights-layout').getBoundingClientRect(),
-    }));
-    expect(finalBounds.document, `Final document overflows at ${width}px`).toBeLessThanOrEqual(finalBounds.viewport);
-    expect(finalBounds.layout.right, `Final layout overflows at ${width}px`).toBeLessThanOrEqual(finalBounds.viewport);
-    if (width <= 390) {
-      expect(await page.locator('.final-rights-layout').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(1);
-    } else {
-      expect(await page.locator('.final-rights-layout').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
-    }
+    await expect(page).toHaveURL(/\/results$/);
+    await expect(page.getByLabel('เลขประจำตัวสอบ')).toBeVisible();
   }
 });

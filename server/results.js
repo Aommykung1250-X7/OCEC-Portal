@@ -307,6 +307,164 @@ const activePublishedResultGuard = `res.published_at IS NOT NULL AND (
   )
 )`;
 
+function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds }) {
+  const sourceRoundType = row.live_round_type || row.round_type;
+  const sourceCompetitionId = row.live_competition_id || row.competition_id;
+  const sourceYear = String(row.live_year || row.year || '');
+  const targetRoundType = nextExamRoundType(sourceCompetitionId, sourceRoundType);
+  const officiallyEligible = Boolean(
+    targetRoundType
+    && row.eligible_for_final
+    && isFinalEligible(row.award, sourceCompetitionId, sourceRoundType),
+  );
+
+  if (!officiallyEligible) {
+    return {
+      eligible: false,
+      canApply: false,
+      status: targetRoundType ? 'ineligible' : 'terminal',
+      targetRoundType,
+      targetRoundId: null,
+      targetRoundTitle: '',
+      openDate: null,
+      closeDate: null,
+      actionLabel: '',
+      reason: '',
+      availableTargetRounds: [],
+    };
+  }
+
+  const targetLabel = targetRoundType === 'FINAL_X' ? 'Final X' : 'Final';
+  const actionLabel = targetRoundType === 'FINAL_X' ? 'สมัครสอบ Final X' : 'สมัครสอบ Final';
+  const itemInvitations = (invitationsByItem.get(row.application_item_id) || []).filter((inv) => inv.competition_id === sourceCompetitionId
+    && String(inv.year) === sourceYear
+    && inv.round_type === targetRoundType);
+
+  const claimedInvitation = itemInvitations.find((inv) => Boolean(inv.claimed_application_id));
+  if (claimedInvitation) {
+    return {
+      eligible: true,
+      canApply: false,
+      status: 'claimed',
+      targetRoundType,
+      targetRoundId: claimedInvitation.final_exam_round_id,
+      targetRoundTitle: claimedInvitation.title || '',
+      openDate: claimedInvitation.open_date ? dateOnly(claimedInvitation.open_date) : null,
+      closeDate: claimedInvitation.close_date ? dateOnly(claimedInvitation.close_date) : null,
+      actionLabel: '',
+      reason: `ใช้สิทธิ์สมัครรอบ ${targetLabel} แล้ว`,
+      availableTargetRounds: [],
+    };
+  }
+
+  const matchingCatalogRounds = activeTargetRounds.filter((round) => round.competition_id === sourceCompetitionId
+    && String(round.year) === sourceYear
+    && round.round_type === targetRoundType);
+
+  const candidateRounds = itemInvitations.length
+    ? itemInvitations.map((inv) => ({
+      id: inv.final_exam_round_id,
+      title: inv.title || '',
+      roundType: inv.round_type,
+      openDate: inv.open_date ? dateOnly(inv.open_date) : null,
+      closeDate: inv.close_date ? dateOnly(inv.close_date) : null,
+      manuallyClosed: Boolean(inv.final_manually_closed),
+      hasInvitation: true,
+    }))
+    : matchingCatalogRounds.map((round) => ({
+      id: round.id,
+      title: round.title || '',
+      roundType: round.round_type,
+      openDate: round.open_date ? dateOnly(round.open_date) : null,
+      closeDate: round.close_date ? dateOnly(round.close_date) : null,
+      manuallyClosed: Boolean(round.final_manually_closed),
+      hasInvitation: false,
+    }));
+
+  const isRoundOpen = (round) => !round.manuallyClosed
+    && Boolean(round.openDate && round.closeDate && today >= round.openDate && today <= round.closeDate);
+
+  // For HEAT -> FINAL, an invitation row is required by resolveDraft.
+  // For BBB FINAL -> FINAL_X, ensureFinalXInvitations auto-creates the invitation row.
+  const openRounds = candidateRounds
+    .filter((round) => isRoundOpen(round) && (round.hasInvitation || targetRoundType === 'FINAL_X'))
+    .sort((left, right) => String(left.closeDate || '').localeCompare(String(right.closeDate || '')) || left.id.localeCompare(right.id));
+
+  if (openRounds.length) {
+    const primary = openRounds[0];
+    return {
+      eligible: true,
+      canApply: true,
+      status: 'open',
+      targetRoundType,
+      targetRoundId: primary.id,
+      targetRoundTitle: primary.title,
+      openDate: primary.openDate,
+      closeDate: primary.closeDate,
+      actionLabel,
+      reason: '',
+      availableTargetRounds: openRounds.map((round) => ({
+        roundId: round.id,
+        title: round.title,
+        roundType: round.roundType,
+        openDate: round.openDate,
+        closeDate: round.closeDate,
+      })),
+    };
+  }
+
+  const upcomingRound = candidateRounds.find((round) => !round.manuallyClosed && (!round.openDate || today < round.openDate));
+  if (upcomingRound) {
+    return {
+      eligible: true,
+      canApply: false,
+      status: 'not_open_yet',
+      targetRoundType,
+      targetRoundId: upcomingRound.id,
+      targetRoundTitle: upcomingRound.title,
+      openDate: upcomingRound.openDate,
+      closeDate: upcomingRound.closeDate,
+      actionLabel: '',
+      reason: `รอบ ${targetLabel} ยังไม่เปิดรับสมัคร`,
+      availableTargetRounds: [],
+    };
+  }
+
+  const closedRound = candidateRounds.find((round) => round.manuallyClosed || (round.closeDate && today > round.closeDate));
+  if (closedRound) {
+    return {
+      eligible: true,
+      canApply: false,
+      status: 'closed',
+      targetRoundType,
+      targetRoundId: closedRound.id,
+      targetRoundTitle: closedRound.title,
+      openDate: closedRound.openDate,
+      closeDate: closedRound.closeDate,
+      manuallyClosed: closedRound.manuallyClosed,
+      actionLabel: '',
+      reason: closedRound.manuallyClosed
+        ? `ปิดรับสมัครรอบ ${targetLabel} ชั่วคราว`
+        : `ปิดรับสมัครรอบ ${targetLabel} แล้ว`,
+      availableTargetRounds: [],
+    };
+  }
+
+  return {
+    eligible: true,
+    canApply: false,
+    status: 'not_open_yet',
+    targetRoundType,
+    targetRoundId: null,
+    targetRoundTitle: '',
+    openDate: null,
+    closeDate: null,
+    actionLabel: '',
+    reason: `รอบ ${targetLabel} ยังไม่เปิดรับสมัคร`,
+    availableTargetRounds: [],
+  };
+}
+
 export async function listPublishedResults(filters = {}) {
   const competitionIdExpr = 'coalesce(res.snapshot_competition_id, r.competition_id)';
   const yearExpr = 'coalesce(res.snapshot_year, r.year)';
@@ -345,6 +503,12 @@ export async function listPublishedResults(filters = {}) {
     conditions.push(`${gradeExpr}=$${params.length}`);
   }
 
+  const candidateNo = clean(filters.candidateNo, 80);
+  if (candidateNo) {
+    params.push(candidateNo);
+    conditions.push(`upper(trim(${candidateNoExpr})) = upper(trim($${params.length}))`);
+  }
+
   const q = clean(filters.q, 255);
   if (q) {
     params.push(`%${q}%`);
@@ -378,6 +542,9 @@ export async function listPublishedResults(filters = {}) {
       res.award,res.eligible_for_final,res.published_at,
       coalesce(res.snapshot_exam_round_id, r.id) AS target_id,
       ${yearExpr} AS year,${roundTypeExpr} AS round_type,
+      r.competition_id AS live_competition_id,
+      r.year AS live_year,
+      r.round_type AS live_round_type,
       coalesce(res.snapshot_competition_title, r.title) AS competition_title,
       ${competitionIdExpr} AS competition_id,
       coalesce(res.snapshot_competition_short_name, c.short_name) AS short_name,
@@ -388,30 +555,58 @@ export async function listPublishedResults(filters = {}) {
     WHERE ${conditions.join(' AND ')}
     ORDER BY res.published_at DESC,${gradeSortExpr},${candidateNameExpr},res.id${limitClause}`, params);
 
-  return result.rows.map((row) => ({
-    applicationId: row.application_id,
-    applicationItemId: row.application_item_id,
-    targetId: row.target_id,
-    competitionId: row.competition_id,
-    competitionTitle: row.competition_title,
-    shortName: row.short_name || row.competition_title,
-    competitionName: row.competition_name || row.competition_title,
-    roundType: row.round_type,
-    round: row.round_type === 'HEAT' ? 'HEAT ROUND' : row.round_type === 'FINAL_X' ? 'FINAL X' : 'FINAL ROUND',
-    year: row.year,
-    publishedAt: row.published_at,
-    examNumber: row.candidate_no || '',
-    candidateNo: row.candidate_no || '',
-    grade: row.grade,
-    school: row.school_name,
-    schoolName: row.school_name,
-    candidate: row.candidate_name,
-    candidateName: row.candidate_name,
-    candidateNameTh: row.candidate_name_th || '',
-    award: row.award,
-    eligibleForFinal: row.eligible_for_final,
-    result: row.eligible_for_final ? 'pass' : 'not-passed',
-  }));
+  const itemIds = result.rows.map((row) => row.application_item_id);
+  const invitationsByItem = new Map();
+  let activeTargetRounds = [];
+  let today = '';
+
+  if (itemIds.length) {
+    const [todayRes, invitationsRes, targetRoundsRes] = await Promise.all([
+      getPool().query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today"),
+      getPool().query(`SELECT fi.heat_application_item_id, fi.final_exam_round_id, fi.claimed_application_id,
+          fr.competition_id, fr.year, fr.round_type, fr.title, fr.open_date, fr.close_date, fr.final_manually_closed
+        FROM final_invitations fi
+        JOIN exam_rounds fr ON fr.id=fi.final_exam_round_id
+        WHERE fi.heat_application_item_id=ANY($1::uuid[]) AND fr.active=true`, [itemIds]),
+      getPool().query(`SELECT id, competition_id, year, round_type, title, open_date, close_date, final_manually_closed
+        FROM exam_rounds
+        WHERE active=true AND round_type IN ('FINAL','FINAL_X')`),
+    ]);
+    today = dateOnly(todayRes.rows[0].today);
+    activeTargetRounds = targetRoundsRes.rows;
+    for (const inv of invitationsRes.rows) {
+      invitationsByItem.set(inv.heat_application_item_id, [...(invitationsByItem.get(inv.heat_application_item_id) || []), inv]);
+    }
+  }
+
+  return result.rows.map((row) => {
+    const nextRound = buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds });
+    return {
+      applicationId: row.application_id,
+      applicationItemId: row.application_item_id,
+      targetId: row.target_id,
+      competitionId: row.competition_id,
+      competitionTitle: row.competition_title,
+      shortName: row.short_name || row.competition_title,
+      competitionName: row.competition_name || row.competition_title,
+      roundType: row.round_type,
+      round: row.round_type === 'HEAT' ? 'HEAT ROUND' : row.round_type === 'FINAL_X' ? 'FINAL X' : 'FINAL ROUND',
+      year: row.year,
+      publishedAt: row.published_at,
+      examNumber: row.candidate_no || '',
+      candidateNo: row.candidate_no || '',
+      grade: row.grade,
+      school: row.school_name,
+      schoolName: row.school_name,
+      candidate: row.candidate_name,
+      candidateName: row.candidate_name,
+      candidateNameTh: row.candidate_name_th || '',
+      award: row.award,
+      eligibleForFinal: nextRound.eligible,
+      result: nextRound.eligible ? 'pass' : 'not-passed',
+      nextRound,
+    };
+  });
 }
 
 export async function listPublishedResultFilters() {
@@ -548,7 +743,7 @@ export async function importFinalIds(examRoundId, fileName, inputRows, adminId) 
         SELECT 1 FROM final_invitations fi
         JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
         JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-        WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id AND heat_item.grade_id=ai.grade_id
+        WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id
       )`, [examRoundId]);
     const claimed = new Set();
     for (const [index,row] of rows.entries()) {
@@ -579,7 +774,7 @@ export async function resolveFinalIdImportRow(rowId, action, applicationItemId, 
         JOIN exam_rounds fr ON fr.id=ai.exam_round_id WHERE ai.id=$1 AND ai.exam_round_id=$2 AND a.status<>'draft'
         AND EXISTS (SELECT 1 FROM final_invitations fi JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
           JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-          WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id AND heat_item.grade_id=ai.grade_id)`, [applicationItemId,row.exam_round_id]);
+          WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id)`, [applicationItemId,row.exam_round_id]);
       if (!target.rowCount) throw fail('ใบสมัครที่เลือกไม่อยู่ในรอบนี้');
       itemId = target.rows[0].id;
     } else if (action !== 'confirm' && action !== 'use_application') throw fail('คำสั่งแก้ไขรายการไม่ถูกต้อง');
@@ -606,7 +801,7 @@ export async function applyFinalIds(examRoundId, adminId) {
         WHERE ai.id=$2 AND ai.exam_round_id=$3 AND a.id=ai.application_id AND fr.id=ai.exam_round_id
           AND EXISTS (SELECT 1 FROM final_invitations fi JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
             JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-            WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id AND heat_item.grade_id=ai.grade_id)
+            WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id)
         RETURNING ai.id`, [row.candidate_no,row.application_item_id,examRoundId]);
       if (!updated.rowCount) throw fail('ไม่สามารถบันทึกเลขประจำตัวสอบ Final ให้ใบสมัครที่เลือกได้');
     }

@@ -1,86 +1,271 @@
-import { useState } from "react";
-import { Button, Field, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
+import { useEffect, useRef, useState } from "react";
+import { Field, Icon, StatusBadge } from "../../components/ui/index.jsx";
+
+function statusSummaryCopy(status) {
+  if (status === "confirmed") {
+    return {
+      tone: "confirmed",
+      icon: "check",
+      text: "ใบสมัครได้รับการตรวจสอบและยืนยันเรียบร้อยแล้ว",
+    };
+  }
+  if (status === "rejected") {
+    return {
+      tone: "rejected",
+      icon: "info",
+      text: "ใบสมัครไม่ได้รับการอนุมัติ โปรดตรวจสอบรายละเอียดด้านล่าง",
+    };
+  }
+  return {
+    tone: "pending",
+    icon: "clock",
+    text: "เจ้าหน้าที่กำลังตรวจสอบข้อมูลใบสมัครและหลักฐานการชำระเงิน",
+  };
+}
 
 export function StatusLookupPage({ applications, navigate, backendEnabled }) {
   const [query, setQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const [searched, setSearched] = useState(false);
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function search(event) {
-    event.preventDefault();
-    const name = query.trim();
+  const [inputError, setInputError] = useState("");
+
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  useEffect(() => () => {
+    abortControllerRef.current?.abort();
+  }, []);
+
+  async function runSearch(rawValue) {
+    const name = String(rawValue ?? "").trim();
+    if (name.length < 3) {
+      setInputError("กรุณาระบุชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร");
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
+    setInputError("");
+    setSubmittedQuery(name);
     setSearched(true);
     setError("");
     setBusy(true);
+
     try {
       if (backendEnabled) {
         const response = await fetch("/api/public/applications/status", {
-          method: "POST", headers: { "content-type": "application/json" },
+          method: "POST",
+          headers: { "content-type": "application/json" },
           body: JSON.stringify({ name }),
+          signal: controller.signal,
         });
         const result = await response.json().catch(() => ({}));
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         if (!response.ok) throw new Error(result.error || "ไม่สามารถตรวจสอบสถานะใบสมัครได้");
         setResults(result.applications || []);
       } else {
         setResults(applications.filter((item) => item.candidate.toLowerCase().includes(name.toLowerCase())));
       }
     } catch (requestError) {
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
       setResults([]);
       setError(requestError?.message || "ไม่สามารถตรวจสอบสถานะใบสมัครได้");
     } finally {
-      setBusy(false);
+      if (seq === requestSeqRef.current) setBusy(false);
     }
   }
-  return (
-    <div className="page-stack narrow-page">
-      <PageHeading eyebrow="บริการผู้สมัคร" title="ตรวจสอบสถานะใบสมัคร" description="ตรวจสอบสถานะล่าสุดของใบสมัครได้โดยไม่ต้องเข้าสู่ระบบ" />
-      <section className="surface lookup-card mx-auto w-full max-w-[730px] p-[25px] max-[600px]:p-[17px]">
-        <div className="lookup-icon"><Icon name="search" size={22} /></div>
-        <h2>ค้นหาด้วยชื่อภาษาอังกฤษ</h2>
-        <p>โปรดระบุชื่อภาษาอังกฤษของผู้เข้าสอบให้ตรงกับใบสมัคร ระบบจะแสดงรายการสอบ สถานะใบสมัคร และเหตุผลกรณีไม่อนุมัติ</p>
-        <form className="grid gap-[13px]" onSubmit={search}>
-          <Field label="ชื่อภาษาอังกฤษของผู้เข้าสอบ" required hint="ตัวอย่าง: Nicha Srisawat">
-            <div className="input-with-icon"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ระบุชื่อและนามสกุลภาษาอังกฤษ" minLength={3} required /></div>
-          </Field>
-          <Button type="submit" icon="search" className="button-full" disabled={busy}>{busy ? "กำลังตรวจสอบ…" : "ตรวจสอบสถานะ"}</Button>
-        </form>
-        {searched ? (
-          <div className="lookup-results" aria-live="polite">
-            <div className="lookup-results-head"><strong>ผลการค้นหา</strong><span>{results.length} รายการ</span></div>
-            {error ? <div className="empty-inline"><Icon name="info" /><span>{error}</span></div> : results.length ? results.map((application, index) => (
-              <div className="status-result grid grid-cols-[minmax(0,1fr)_auto] gap-x-[15px] gap-y-2 py-3 max-[600px]:grid-cols-1" key={`${application.id || application.candidate}-${index}`}>
-                <div className="status-result-main flex flex-col gap-[5px]"><strong>{application.candidate}</strong><span>{application.exam}</span></div>
-                <div className="status-result-side flex flex-col items-end gap-[5px] max-[600px]:items-start"><StatusBadge status={application.status} />{application.status === "rejected" && application.reason ? <small className="status-rejected-reason">เหตุผล: {application.reason}</small> : null}</div>
-              </div>
-            )) : <div className="empty-inline"><Icon name="info" /><span>ไม่พบใบสมัครที่ตรงกับชื่อที่ระบุ โปรดตรวจสอบการสะกดชื่อภาษาอังกฤษแล้วดำเนินการอีกครั้ง</span></div>}
-          </div>
-        ) : null}
-      </section>
-      <section className="info-banner"><Icon name="edit" /><div><strong>ต้องการแก้ไขข้อมูลใบสมัครหรือไม่?</strong><p>เลือกรูปแบบที่ใช้สมัครเพื่อไปยังขั้นตอนแก้ไขข้อมูล</p></div><Button variant="outline" onClick={() => navigate("edit-method")}>ดำเนินการแก้ไข</Button></section>
-      <p className="privacy-note"><Icon name="lock" size={14} />หน้าค้นหานี้แสดงรายการสอบ สถานะ และเหตุผลสั้น ๆ เมื่อไม่อนุมัติ โดยไม่แสดงบันทึกภายในหรือรายละเอียดการชำระเงิน</p>
-    </div>
-  );
-}
 
-export function LookupChoicePage({ navigate }) {
+  function handleSubmit(event) {
+    event.preventDefault();
+    runSearch(query);
+  }
+
+  function clearSearch() {
+    abortControllerRef.current?.abort();
+    requestSeqRef.current += 1;
+    setQuery("");
+    setSubmittedQuery("");
+    setSearched(false);
+    setResults([]);
+    setError("");
+    setInputError("");
+    setBusy(false);
+  }
+
   return (
-    <div className="page-stack narrow-page">
-      <PageHeading eyebrow="บริการผู้สมัคร" title="ตรวจสอบหรือแก้ไขใบสมัคร" description="เลือกบริการที่ต้องการ ระบบจะแสดงข้อมูลที่จำเป็นสำหรับแต่ละขั้นตอน" />
-      <div className="grid gap-[11px]">
-        <button className="lookup-choice-card grid min-h-32 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left shadow-[0_2px_8px_rgba(31,50,81,.03)] transition-[border-color,background-color,transform] duration-[180ms] hover:-translate-y-px" onClick={() => navigate("check-status")}>
-          <span className="lookup-choice-icon choice-search"><Icon name="search" size={22} /></span>
-          <span className="lookup-choice-copy"><strong>ตรวจสอบสถานะใบสมัคร</strong><small>ตรวจสอบสถานะใบสมัครได้โดยไม่ต้องเข้าสู่ระบบ</small><em>ใช้ชื่อภาษาอังกฤษของผู้เข้าสอบ</em></span>
-          <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
-        </button>
-        <button className="lookup-choice-card grid min-h-32 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left shadow-[0_2px_8px_rgba(31,50,81,.03)] transition-[border-color,background-color,transform] duration-[180ms] hover:-translate-y-px" onClick={() => navigate("edit-method")}>
-          <span className="lookup-choice-icon choice-edit"><Icon name="edit" size={21} /></span>
-          <span className="lookup-choice-copy"><strong>แก้ไขข้อมูลใบสมัคร</strong><small>เลือกรูปแบบที่ใช้สมัครเพื่อไปยังขั้นตอนแก้ไขข้อมูล</small></span>
-          <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
-        </button>
+    <div className="pc-results-wrap pc-service-wrap">
+      <div className="pc-results-container">
+        <header className="pc-results-header">
+          <p className="pc-results-eyebrow">ตรวจสอบสถานะ</p>
+          <h1>ตรวจสอบสถานะใบสมัคร</h1>
+          <p className="pc-results-lead">
+            ค้นหาสถานะล่าสุดของใบสมัครด้วยชื่อภาษาอังกฤษของผู้เข้าสอบได้โดยไม่ต้องเข้าสู่ระบบ
+          </p>
+        </header>
+
+        <section className="pc-results-card lookup-card" aria-label="ค้นหาสถานะใบสมัคร">
+          <form className="pc-results-search-form" onSubmit={handleSubmit} noValidate>
+            <label className="pc-results-field pc-results-field-full">
+              <span>ชื่อภาษาอังกฤษของผู้เข้าสอบ</span>
+              <div className="pc-results-search-row">
+                <input
+                  type="text"
+                  autoComplete="name"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    if (inputError) setInputError("");
+                  }}
+                  placeholder="ระบุชื่อและนามสกุลภาษาอังกฤษ"
+                  minLength={3}
+                  aria-invalid={inputError ? true : undefined}
+                  required
+                />
+                <button
+                  type="submit"
+                  className="pc-results-submit-btn pc-results-search-btn"
+                  disabled={busy}
+                  aria-busy={busy}
+                >
+                  <Icon name={busy ? "sync" : "search"} size={16} />
+                  <span>{busy ? "กำลังตรวจสอบ…" : "ตรวจสอบสถานะ"}</span>
+                </button>
+              </div>
+              <small className="pc-results-field-hint">
+                ตัวอย่าง: Nicha Srisawat · ระบุชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร แล้วกด Enter เพื่อค้นหา
+              </small>
+            </label>
+            {inputError ? (
+              <p className="pc-results-error pc-service-alert" role="alert">
+                <Icon name="info" size={16} />
+                <span>{inputError}</span>
+              </p>
+            ) : null}
+          </form>
+        </section>
+
+        {busy ? (
+          <section className="pc-results-status-card" role="status" aria-live="polite">
+            <span className="pc-results-pending-icon"><Icon name="sync" size={22} /></span>
+            <h2>กำลังตรวจสอบสถานะใบสมัคร…</h2>
+            <p>กำลังค้นหาใบสมัครที่ตรงกับ “<strong>{submittedQuery}</strong>”</p>
+          </section>
+        ) : error ? (
+          <section className="pc-results-empty-card pc-results-error-card lookup-results" role="alert">
+            <div className="empty-inline pc-service-empty-body">
+              <span className="pc-results-empty-icon is-error"><Icon name="info" size={20} /></span>
+              <strong>ไม่สามารถตรวจสอบสถานะใบสมัครได้</strong>
+              <small>{error}</small>
+            </div>
+            <button
+              type="button"
+              className="pc-results-reset-btn"
+              onClick={() => runSearch(submittedQuery || query)}
+            >
+              ลองค้นหาอีกครั้ง
+            </button>
+          </section>
+        ) : searched ? (
+          results.length > 0 ? (
+            <section className="pc-results-cards-section lookup-results" aria-live="polite">
+              <div className="pc-results-list-head">
+                <h2>ผลการค้นหาสำหรับ “{submittedQuery}”</h2>
+                <span className="pc-results-list-count">พบ {results.length} รายการ</span>
+              </div>
+              <div className="pc-status-card-list">
+                {results.map((application, index) => {
+                  const summary = statusSummaryCopy(application.status);
+                  return (
+                    <article
+                      className={`pc-status-card status-result is-${summary.tone}`}
+                      key={`${application.id || application.candidate}-${index}`}
+                    >
+                      <div className="pc-status-card-top">
+                        <div className="pc-status-card-ident">
+                          <h3>{application.candidate}</h3>
+                          <p className="pc-status-card-exam">{application.exam || "ไม่ระบุรายการสอบ"}</p>
+                        </div>
+                        <StatusBadge status={application.status} />
+                      </div>
+                      <p className={`pc-status-summary is-${summary.tone}`}>
+                        <Icon name={summary.icon} size={15} />
+                        <span>{summary.text}</span>
+                      </p>
+                      {application.status === "rejected" && application.reason ? (
+                        <div className="pc-status-reason-box status-rejected-reason" role="note">
+                          <span className="pc-status-reason-label">
+                            <Icon name="info" size={14} />
+                            <span>เหตุผลที่ไม่อนุมัติ</span>
+                          </span>
+                          <p>เหตุผล: {application.reason}</p>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ) : (
+            <section className="pc-results-empty-card lookup-results" aria-live="polite">
+              <div className="empty-inline pc-service-empty-body">
+                <span className="pc-results-empty-icon"><Icon name="search" size={20} /></span>
+                <strong>ไม่พบใบสมัครที่ตรงกับชื่อ “{submittedQuery}”</strong>
+                <small>ไม่พบใบสมัครที่ตรงกับชื่อที่ระบุ โปรดตรวจสอบการสะกดชื่อภาษาอังกฤษแล้วดำเนินการอีกครั้ง</small>
+              </div>
+              <button type="button" className="pc-results-reset-btn" onClick={clearSearch}>
+                ล้างคำค้นหา
+              </button>
+            </section>
+          )
+        ) : (
+          <section className="pc-results-guide-card pc-status-legend-card" aria-label="ความหมายของสถานะใบสมัคร">
+            <h2>ความหมายของสถานะใบสมัคร</h2>
+            <div className="pc-status-legend-grid">
+              <div className="pc-status-legend-item">
+                <StatusBadge status="pending" />
+                <p>ได้รับใบสมัครแล้ว เจ้าหน้าที่อยู่ระหว่างตรวจสอบข้อมูลและหลักฐานการชำระเงิน</p>
+              </div>
+              <div className="pc-status-legend-item">
+                <StatusBadge status="confirmed" />
+                <p>ตรวจสอบข้อมูลและยืนยันใบสมัครเรียบร้อยแล้ว พร้อมเข้าสู่รอบสอบ</p>
+              </div>
+              <div className="pc-status-legend-item">
+                <StatusBadge status="rejected" />
+                <p>ใบสมัครไม่ได้รับการอนุมัติ ระบบจะแสดงเหตุผลสั้น ๆ เพื่อแจ้งให้ทราบ</p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section className="pc-service-cta-card">
+          <div className="pc-service-cta-copy">
+            <span className="pc-service-cta-icon"><Icon name="edit" size={19} /></span>
+            <div>
+              <strong>ต้องการแก้ไขข้อมูลใบสมัครหรือไม่?</strong>
+              <p>เลือกรูปแบบที่ใช้สมัครเพื่อไปยังขั้นตอนแก้ไขข้อมูล</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pc-service-outline-btn"
+            onClick={() => navigate("edit-method", "")}
+          >
+            <span>ดำเนินการแก้ไข</span>
+            <Icon name="arrow" size={15} />
+          </button>
+        </section>
+
+        <p className="pc-results-footnote">
+          หน้าค้นหานี้แสดงเฉพาะชื่อผู้เข้าสอบ รายการสอบ สถานะใบสมัคร และเหตุผลสั้น ๆ เมื่อไม่อนุมัติ
+          โดยไม่แสดงบันทึกภายในหรือรายละเอียดการชำระเงิน
+        </p>
       </div>
-      <div className="notice notice-blue"><Icon name="lock" /><div><strong>ข้อมูลส่วนบุคคลได้รับการคุ้มครอง</strong><p>การตรวจสอบสถานะแสดงเฉพาะรายการสอบและสถานะใบสมัคร การเข้าดูหรือแก้ไขข้อมูลขึ้นอยู่กับสิทธิ์ของผู้สมัคร</p></div></div>
-      <button className="back-link" onClick={() => navigate("home")}><Icon name="arrow" size={15} />กลับหน้าหลัก</button>
     </div>
   );
 }
@@ -100,22 +285,28 @@ export function EditMethodPage({ navigate }) {
       page: "edit-verify",
     },
   ];
+
   return (
-    <div className="page-stack narrow-page">
-      <PageHeading eyebrow="แก้ไขใบสมัคร" title="เลือกรูปแบบการสมัคร" />
-      <div className="grid gap-[11px]">
-        {methods.map(({ label, description, icon, page }) => (
-          <button
-            type="button"
-            key={page}
-            className="lookup-choice-card grid min-h-24 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left"
-            onClick={() => navigate(page, "")}
-          >
-            <span className="lookup-choice-icon choice-edit"><Icon name={icon} size={21} /></span>
-            <span className="lookup-choice-copy"><strong>{label}</strong><small>{description}</small></span>
-            <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
-          </button>
-        ))}
+    <div className="pc-results-wrap pc-service-wrap">
+      <div className="pc-results-container">
+        <header className="pc-results-header">
+          <p className="pc-results-eyebrow">แก้ไขใบสมัคร</p>
+          <h1>เลือกรูปแบบการสมัคร</h1>
+        </header>
+        <div className="grid gap-3">
+          {methods.map(({ label, description, icon, page }) => (
+            <section className="pc-service-cta-card" key={page}>
+              <div className="pc-service-cta-copy">
+                <span className="pc-service-cta-icon"><Icon name={icon} size={19} /></span>
+                <p>{description}</p>
+              </div>
+              <button type="button" className="pc-service-outline-btn" onClick={() => navigate(page, "")}>
+                <span>{label}</span>
+                <Icon name="arrow" size={15} />
+              </button>
+            </section>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -126,21 +317,30 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
   const [lastFour, setLastFour] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const canSubmit = !busy && name.trim().length >= 3 && lastFour.length === 4;
+
   async function verify(event) {
     event.preventDefault();
+    const trimmedName = name.trim();
+    if (trimmedName.length < 3 || lastFour.length !== 4) {
+      setError("กรุณากรอกชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร และหมายเลขโทรศัพท์ 4 หลักท้ายให้ครบถ้วน");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       if (backendEnabled) {
         const response = await fetch("/api/public/applications/edit-access", {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ candidateName: name.trim(), phoneLast4: lastFour }),
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ candidateName: trimmedName, phoneLast4: lastFour }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อและหมายเลขโทรศัพท์แล้วดำเนินการอีกครั้ง");
         onVerified(result.application, { candidateName: result.application.candidate, phoneLast4: lastFour });
       } else {
-        const match = applications.find((item) => item.candidate.toLowerCase() === name.trim().toLowerCase() && item.phoneLast4 === lastFour);
+        const match = applications.find((item) => item.candidate.toLowerCase() === trimmedName.toLowerCase() && item.phoneLast4 === lastFour);
         if (!match) throw new Error("ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายแล้วดำเนินการอีกครั้ง");
         onVerified(match, { candidateName: match.candidate, phoneLast4: lastFour });
       }
@@ -150,24 +350,118 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
       setBusy(false);
     }
   }
+
   return (
-    <div className="page-stack narrow-page">
-      <PageHeading eyebrow="ยืนยันตัวตน" title="แก้ไขข้อมูลใบสมัคร" description="โปรดกรอกข้อมูลให้ตรงกับใบสมัครเพื่อยืนยันตัวตนก่อนเข้าดูรายละเอียด" />
-      <section className="surface verify-card grid gap-[18px] p-[25px] max-[600px]:p-[17px]">
-        <div className="flex items-center justify-center gap-2 border-b border-[#eef1f5] pb-4 max-[600px]:justify-between max-[600px]:gap-1"><span className="verify-step verify-step-active"><b>1</b>ยืนยันตัวตน</span><i className="h-px w-[25px] bg-[#dfe5ed] max-[600px]:w-[10px]" /><span className="verify-step"><b>2</b>ตรวจสอบใบสมัคร</span><i className="h-px w-[25px] bg-[#dfe5ed] max-[600px]:w-[10px]" /><span className="verify-step"><b>3</b>แก้ไขข้อมูล</span></div>
-        <form className="grid gap-[14px]" onSubmit={verify}>
-          <Field label="ชื่อภาษาอังกฤษตามใบสมัคร" required hint="โปรดระบุชื่อและนามสกุลให้ตรงกับใบสมัคร">
-            <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" placeholder="เช่น Nicha Srisawat" minLength={3} required />
-          </Field>
-          <Field label="หมายเลขโทรศัพท์ 4 หลักท้าย" required hint="ใช้หมายเลขโทรศัพท์ที่ระบุไว้ในใบสมัคร">
-            <input inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={lastFour} onChange={(event) => setLastFour(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="••••" required />
-          </Field>
-          {error ? <p className="inline-error" role="alert"><Icon name="info" size={16} />{error}</p> : null}
-          <Button type="submit" icon="shield" className="button-full" disabled={busy}>{busy ? "กำลังตรวจสอบ…" : "ยืนยันตัวตนและค้นหาใบสมัคร"}</Button>
-        </form>
-        <button className="back-link" onClick={() => navigate("edit-method")}><Icon name="arrow" size={15} />เลือกรูปแบบการสมัครอีกครั้ง</button>
-      </section>
-      <div className="privacy-note"><Icon name="lock" size={14} />ระบบตรวจสอบชื่อและหมายเลขโทรศัพท์ 4 หลักท้ายกับข้อมูลในใบสมัคร พร้อมจำกัดจำนวนครั้งในการลองค้นหา</div>
+    <div className="pc-results-wrap pc-service-wrap">
+      <div className="pc-results-container">
+        <header className="pc-results-header">
+          <p className="pc-results-eyebrow">แก้ไขใบสมัคร</p>
+          <h1>แก้ไขข้อมูลใบสมัคร</h1>
+          <p className="pc-results-lead">
+            ยืนยันตัวตนด้วยข้อมูลตามใบสมัครก่อนเข้าสู่แบบฟอร์มแก้ไขข้อมูลตามสิทธิ์และช่วงเวลาที่กำหนด
+          </p>
+        </header>
+
+        <ol className="pc-edit-steps" aria-label="ขั้นตอนการแก้ไขใบสมัคร">
+          <li className="pc-edit-step is-current" aria-current="step">
+            <span className="pc-edit-step-num">1</span>
+            <span>ยืนยันตัวตน</span>
+          </li>
+          <li className="pc-edit-step">
+            <span className="pc-edit-step-num">2</span>
+            <span>ตรวจสอบและแก้ไขข้อมูล</span>
+          </li>
+          <li className="pc-edit-step">
+            <span className="pc-edit-step-num">3</span>
+            <span>บันทึกการเปลี่ยนแปลง</span>
+          </li>
+        </ol>
+
+        <section className="pc-results-card pc-verify-card verify-card">
+          <div className="pc-service-section-head">
+            <span className="pc-service-section-icon"><Icon name="shield" size={19} /></span>
+            <div>
+              <h2>ยืนยันตัวตนผู้เข้าสอบ</h2>
+              <p>กรอกชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายให้ตรงกับข้อมูลในใบสมัคร</p>
+            </div>
+          </div>
+
+          <form className="pc-verify-form" onSubmit={verify} noValidate>
+            <div className="pc-edit-field-grid">
+              <Field
+                className="pc-service-field"
+                label="ชื่อภาษาอังกฤษตามใบสมัคร"
+                required
+                hint="โปรดระบุชื่อและนามสกุลภาษาอังกฤษให้ตรงกับใบสมัคร"
+              >
+                <input
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (error) setError("");
+                  }}
+                  autoComplete="name"
+                  placeholder="เช่น Nicha Srisawat"
+                  minLength={3}
+                  disabled={busy}
+                  required
+                />
+              </Field>
+              <Field
+                className="pc-service-field"
+                label="หมายเลขโทรศัพท์ 4 หลักท้าย"
+                required
+                hint="ใช้เลข 4 หลักสุดท้ายของหมายเลขโทรศัพท์ที่ระบุไว้ในใบสมัคร"
+              >
+                <input
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  value={lastFour}
+                  onChange={(event) => {
+                    setLastFour(event.target.value.replace(/\D/g, "").slice(0, 4));
+                    if (error) setError("");
+                  }}
+                  placeholder="••••"
+                  disabled={busy}
+                  required
+                />
+              </Field>
+            </div>
+
+            {error ? (
+              <div className="pc-results-error pc-service-alert" role="alert">
+                <Icon name="info" size={16} />
+                <span>{error}</span>
+              </div>
+            ) : null}
+
+            <div className="pc-verify-actions">
+              <button
+                type="submit"
+                className="pc-results-submit-btn pc-verify-submit"
+                disabled={!canSubmit}
+                aria-busy={busy}
+              >
+                <Icon name={busy ? "sync" : "shield"} size={17} />
+                <span>{busy ? "กำลังตรวจสอบ…" : "ยืนยันตัวตนและค้นหาใบสมัคร"}</span>
+              </button>
+              <button
+                type="button"
+                className="pc-service-text-btn"
+                onClick={() => navigate("edit-method", "")}
+              >
+                <Icon name="arrow" size={15} className="pc-icon-flip" />
+                <span>เลือกรูปแบบการสมัครอีกครั้ง</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <p className="pc-results-footnote">
+          ระบบตรวจสอบชื่อและหมายเลขโทรศัพท์ 4 หลักท้ายกับข้อมูลในใบสมัคร พร้อมจำกัดจำนวนครั้งในการลองค้นหาเพื่อความปลอดภัย
+        </p>
+      </div>
     </div>
   );
 }

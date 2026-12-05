@@ -5,8 +5,8 @@ import { closeFixtures, createSchoolFinalFixture, makeHeatSelfOwned } from './fi
 test.afterAll(closeFixtures);
 
 test('BBB Final medal holder sees the Final X invitation and opens the correct prefilled registration form', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  await page.goto('/api/auth/google/start?returnTo=/final/confirm&testPersona=candidate');
+  const fixture = await createSchoolFinalFixture({ examNumber: '00881', finalGrades: ['Primary 1', 'Primary 2'] });
+  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   const ownerId = await makeHeatSelfOwned(fixture.heatApplicationId);
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
@@ -19,18 +19,27 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
     await db.query("UPDATE exam_rounds SET round_type='FINAL_X' WHERE id=$1", [fixture.roundId]);
     await db.query("UPDATE results SET award='GOLD AWARD' WHERE application_item_id IN (SELECT id FROM application_items WHERE application_id=$1)", [fixture.heatApplicationId]);
     await db.query(`UPDATE applicants ap SET contact_email=u.email FROM applications a,users u
-      WHERE a.id=$1 AND a.applicant_id=ap.id AND u.id=$2`, [fixture.heatApplicationId,ownerId]);
+      WHERE a.id=$1 AND a.applicant_id=ap.id AND u.id=$2`, [fixture.heatApplicationId, ownerId]);
   } finally { await db.end(); }
+
   await page.goto('/applications');
   const card = page.locator('.application-card').filter({ hasText: fixture.name });
   await expect(card.getByText('ได้รับสิทธิ์สมัครรอบ Final X แล้ว')).toBeVisible();
   await card.getByRole('button', { name: 'ยืนยัน', exact: true }).click();
-  await page.getByRole('tab', { name: /สมัครด้วยบัญชีตนเอง/ }).click();
-  const choice = page.locator('.final-rights-match').filter({ hasText: fixture.name });
-  await choice.getByRole('button', { name: 'สมัครรอบ Final X', exact: true }).first().click();
+
+  await expect(page).toHaveURL(/\/results\?candidateNo=00881/);
+  const resultCard = page.locator('.pc-result-individual-card');
+  await expect(resultCard).toHaveCount(1);
+  await expect(resultCard).toContainText('00881');
+  await expect(resultCard).toContainText('GOLD AWARD');
+  await resultCard.getByRole('button', { name: 'สมัครสอบ Final X', exact: true }).click();
+
   await expect(page.getByRole('heading', { name: 'สมัครสอบ Final X', exact: true })).toBeVisible();
+  await expect(page.locator('.final-source-banner')).toContainText('เลขประจำตัวสอบรอบ Final');
+  await expect(page.locator('.final-source-banner')).toContainText('00881');
   await expect(page.getByText(/ข้อมูลจากใบสมัครรอบ Final/)).toBeVisible();
   await expect(page.locator('.competition-card-selected')).toHaveCount(1);
+  await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('Primary 1');
   await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('Primary 1');
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
 });

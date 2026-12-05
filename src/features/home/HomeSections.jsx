@@ -31,7 +31,7 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
   const handleCardAction = () => {
     if (isOpen) {
       if (roundType === "HEAT") onStartApplication?.();
-      else navigate?.("final-confirm");
+      else navigate?.("results");
       return;
     }
     document.getElementById("open-exams")?.scrollIntoView({ behavior: "smooth" });
@@ -113,7 +113,7 @@ export function HomeHero({ featuredExam, featuredCompetition, onStartApplication
 export function HomeQuickActions({ navigate, applicationsSummary }) {
   const items = [
     { icon: "file", title: "ใบสมัครของฉัน", desc: "ดูใบสมัครและความคืบหน้า", to: "applications" },
-    { icon: "search", title: "ตรวจสอบสถานะ", desc: "ค้นหาได้โดยไม่ต้องเข้าสู่ระบบ", to: "lookup-choice" },
+    { icon: "search", title: "ตรวจสอบสถานะ", desc: "ค้นหาได้โดยไม่ต้องเข้าสู่ระบบ", to: "check-status" },
     { icon: "award", title: "ผลสอบ", desc: "ดูผลและสิทธิ์สมัครรอบถัดไป", to: "results" },
   ];
   return (
@@ -174,7 +174,7 @@ function RoundCard({ exam, competition, year, today, onStartApplication, navigat
             <button
               className="home-button home-button-primary home-round-cta"
               type="button"
-              onClick={isFinal ? () => navigate("final-confirm") : onStartApplication}
+              onClick={isFinal ? () => navigate("results") : onStartApplication}
             >
               <span>{isFinal ? "ยืนยันสิทธิ์และสมัคร" : "สมัครสอบทันที"}</span>
               <span aria-hidden="true">→</span>
@@ -354,7 +354,7 @@ export function ExamRounds({
                   ดูรายการสอบทั้งหมด
                 </button>
               ) : null}
-              <button className="home-button home-button-primary" type="button" onClick={() => navigate("lookup-choice")}>
+              <button className="home-button home-button-primary" type="button" onClick={() => navigate("check-status")}>
                 ตรวจสอบสถานะใบสมัคร
               </button>
             </div>
@@ -362,7 +362,7 @@ export function ExamRounds({
         )}
 
         {resultPublished ? (
-          <button className="home-final-link" type="button" onClick={() => navigate("final-confirm")}>
+          <button className="home-final-link" type="button" onClick={() => navigate("results")}>
             <span className="home-final-link-icon"><Icon name="award" size={20} /></span>
             <span className="home-final-link-copy">
               <strong>ตรวจสอบสิทธิ์สมัครรอบ Final / Final X</strong>

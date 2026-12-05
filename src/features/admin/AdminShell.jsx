@@ -42,9 +42,9 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
     { id: "home", label: "ภาพรวม", icon: "home" },
     { id: "apply-heat", label: "สมัครสอบ", icon: "plus" },
     { id: "applications", label: "ใบสมัครของฉัน", icon: "file", count: String(applications.filter((item) => persona === "coordinator" || item.owner === "candidate").length) },
-    { id: "lookup-choice", label: "ค้นหา / แก้ไขใบสมัคร", icon: "search" },
-    { id: "final-confirm", label: "ยืนยันสิทธิ์ Final", icon: "award" },
-    { id: "results", label: "ประกาศผล", icon: "grid" },
+    { id: "check-status", label: "ตรวจสอบสถานะ", icon: "search" },
+    { id: "edit-method", label: "แก้ไขใบสมัคร", icon: "edit" },
+    { id: "results", label: "ผลสอบ / ยืนยันสิทธิ์", icon: "award" },
   ];
   const adminItems = [
     { id: "admin-home", label: "ภาพรวมผู้ดูแลระบบ", icon: "grid" },
@@ -304,7 +304,7 @@ export function HomePage({ navigate, persona, applications }) {
           <p>สมัครสอบ ตรวจสอบสถานะใบสมัคร และติดตามประกาศจาก OCEC ผ่านระบบออนไลน์</p>
           <div className="hero-actions">
             <Button icon="arrow" onClick={() => navigate("apply-heat")}>เข้าสู่การสมัครสอบ</Button>
-            <Button variant="light" icon="search" onClick={() => navigate("lookup-choice")}>ตรวจสอบสถานะใบสมัคร</Button>
+            <Button variant="light" icon="search" onClick={() => navigate("check-status")}>ตรวจสอบสถานะใบสมัคร</Button>
           </div>
         </div>
         <div className="hero-art" aria-hidden="true">
@@ -356,14 +356,9 @@ export function HomePage({ navigate, persona, applications }) {
               <span><strong>ใบสมัครของฉัน</strong><small>ตรวจสอบหรือแก้ไขใบสมัคร</small></span>
               <Icon name="chevron" className="quick-chevron" />
             </button>
-            <button className="quick-action" onClick={() => navigate("final-confirm")}>
-              <span className="quick-icon quick-teal"><Icon name="award" /></span>
-              <span><strong>ยืนยันสิทธิ์ Final</strong><small>สำหรับผู้ผ่านการสอบรอบ HEAT</small></span>
-              <Icon name="chevron" className="quick-chevron" />
-            </button>
             <button className="quick-action" onClick={() => navigate("results")}>
-              <span className="quick-icon quick-amber"><Icon name="grid" /></span>
-              <span><strong>ตรวจสอบประกาศผลสอบ</strong><small>ค้นหาผลสอบด้วยชื่อหรือเลขประจำตัวสอบ</small></span>
+              <span className="quick-icon quick-teal"><Icon name="award" /></span>
+              <span><strong>ผลสอบและยืนยันสิทธิ์ Final</strong><small>ค้นหาผลสอบด้วยเลขประจำตัวสอบและสมัครรอบถัดไป</small></span>
               <Icon name="chevron" className="quick-chevron" />
             </button>
           </div>

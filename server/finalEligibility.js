@@ -28,7 +28,7 @@ const activePublishedBatchClause = `(
 
 const eligibleAwardClause = `(
   (heat_round.round_type='HEAT' AND final_round.round_type='FINAL' AND (
-    (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( AWARD)?$')
+    (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
     OR (heat_round.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
   ))
   OR (heat_round.round_type='FINAL' AND final_round.round_type='FINAL_X' AND final_round.competition_id='bbb'
@@ -50,7 +50,10 @@ export function finalGrantHash(token) { return token ? hash(token) : null; }
 const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_item_id, fi.final_exam_round_id,
     heat_application.id AS heat_application_id, heat_application.owner_user_id, heat_application.source AS heat_source,
     heat_application.submitted_at AS heat_submitted_at,
-    heat_item.exam_number AS source_exam_number, heat_item.grade_id, heat_item.format, heat_item.center_id, heat_item.online_exam_email,
+    coalesce(nullif(res.snapshot_candidate_no, ''), heat_item.exam_number, '') AS source_exam_number,
+    coalesce(nullif(res.snapshot_grade, ''), g.label, '') AS source_grade_label,
+    heat_round.round_type AS source_round_type,
+    heat_item.grade_id, heat_item.format, heat_item.center_id, heat_item.online_exam_email,
     ap.first_name_en, ap.middle_name_en, ap.last_name_en, ap.first_name_th, ap.last_name_th,
     ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.school_name, ap.contact_email, ap.contact_phone, ap.address,
     final_round.title AS competition, final_round.year, final_round.round_type,
@@ -59,6 +62,7 @@ const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_
   JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
   JOIN applications heat_application ON heat_application.id=heat_item.application_id
   JOIN applicants ap ON ap.id=heat_application.applicant_id
+  JOIN grade_catalog g ON g.id=heat_item.grade_id
   JOIN results res ON res.application_item_id=heat_item.id AND res.eligible_for_final=true AND res.published_at IS NOT NULL
   JOIN exam_rounds final_round ON final_round.id=fi.final_exam_round_id
   JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
@@ -85,15 +89,23 @@ export async function searchSchoolFinalEligibility(candidateName) {
   }).map((row) => ({ finalRoundId: row.final_exam_round_id, competition: row.competition, round: row.round_type === 'FINAL_X' ? 'FINAL X' : 'FINAL ROUND', year: row.year }));
 }
 
-export async function createFinalVerificationGrant({ candidateName, finalRoundId, phoneLast4 }) {
+export async function createFinalVerificationGrant({ candidateName, finalRoundId, phoneLast4, sourceApplicationItemId = null }) {
   const name = normalizeName(candidateName);
   if (name.length < 3 || !/^[0-9]{4}$/.test(String(phoneLast4)) || !finalRoundId) throw genericError();
   await ensureFinalXInvitations();
+  const params = [name, finalRoundId, phoneLast4];
+  let itemClause = '';
+  let nameClause = `lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en)), '[[:space:]]+', ' ', 'g'))=$1`;
+  if (sourceApplicationItemId) {
+    params.push(sourceApplicationItemId);
+    itemClause = ` AND heat_item.id=$${params.length}`;
+    nameClause = `(${nameClause} OR lower(regexp_replace(trim(coalesce(res.snapshot_candidate_name, '')), '[[:space:]]+', ' ', 'g'))=$1)`;
+  }
   const matches = await getPool().query(`${eligibleInvitations} AND heat_application.source='school'
     AND final_round.id=$2
-    AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en)), '[[:space:]]+', ' ', 'g'))=$1
-    AND right(regexp_replace(ap.contact_phone, '[^0-9]', '', 'g'),4)=$3
-    ORDER BY heat_application.submitted_at DESC`, [name, finalRoundId, phoneLast4]);
+    AND ${nameClause}
+    AND right(regexp_replace(ap.contact_phone, '[^0-9]', '', 'g'),4)=$3${itemClause}
+    ORDER BY heat_application.submitted_at DESC`, params);
   if (matches.rowCount > 1) throw ambiguousError();
   if (matches.rowCount !== 1) throw genericError();
   const row = matches.rows[0];
@@ -117,9 +129,18 @@ export async function bindFinalGrantToUser(grantId, userId) {
   if (!result.rowCount) throw genericError();
 }
 
+export async function bindFinalGrantTokenToUser(token, userId) {
+  const grant = await findLiveFinalGrant(token);
+  if (!grant) throw genericError();
+  await bindFinalGrantToUser(grant.id, userId);
+  return grant.id;
+}
+
 function toChoice(row) {
   return {
     sourceHeatApplicationId: row.heat_application_id,
+    sourceApplicationItemId: row.heat_application_item_id,
+    sourceRoundType: row.source_round_type,
     schoolGrant: row.heat_source === 'school',
     applicant: {
       firstNameEn: row.first_name_en, middleNameEn: row.middle_name_en, lastNameEn: row.last_name_en,
@@ -130,9 +151,11 @@ function toChoice(row) {
       address: row.address || {},
     },
     item: {
-      roundId: row.final_exam_round_id, roundType: row.round_type, sourceExamNumber: row.source_exam_number || "", gradeId: row.grade_id, format: row.format,
+      roundId: row.final_exam_round_id, roundType: row.round_type, sourceExamNumber: row.source_exam_number || '',
+      sourceGradeId: row.grade_id, sourceGradeLabel: row.source_grade_label || '',
+      gradeId: row.grade_id, format: row.format,
       centerId: row.center_id, examEmail: row.online_exam_email || '',
-      competition: row.competition, year: row.year,
+      competition: row.competition, competitionId: row.competition_id, shortName: row.short_name, year: row.year,
     },
   };
 }

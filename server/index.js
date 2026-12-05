@@ -12,7 +12,7 @@ import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIn
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
 import { applyFinalIds, generateExamNumbers, getFinalIdImport, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
-import { createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
+import { bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
 import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
@@ -208,10 +208,16 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     type: 'object', additionalProperties: false, required: ['candidateName', 'finalRoundId', 'phoneLast4'], properties: {
       candidateName: { type: 'string', minLength: 3, maxLength: 255 }, finalRoundId: { type: 'string', minLength: 1, maxLength: 120 },
       phoneLast4: { type: 'string', pattern: '^\\d{4}$' },
+      sourceApplicationItemId: { type: 'string', format: 'uuid' },
     },
   } } }, async (request, reply) => {
     const token = await createFinalVerificationGrant(request.body);
     return reply.header('Set-Cookie', finalGrantCookie(token)).send({ verified: true });
+  });
+  app.post('/api/applications/final-eligibility/bind-grant', { onRequest: sensitiveNoStore, preHandler: requireUser }, async (request) => {
+    const token = finalGrantTokenFromRequest(request);
+    await bindFinalGrantTokenToUser(token, request.user.id);
+    return { bound: true, choices: await listFinalEligibilityForUser(request.user.id, token) };
   });
   app.get('/api/applications/final-eligibility', { onRequest: sensitiveNoStore, preHandler: requireUser }, async (request) => ({
     choices: await listFinalEligibilityForUser(request.user.id, finalGrantTokenFromRequest(request)),
@@ -255,6 +261,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       year: { type: 'string', maxLength: 16 },
       roundType: { type: 'string', maxLength: 32 },
       grade: { type: 'string', maxLength: 120 },
+      candidateNo: { type: 'string', maxLength: 80 },
       q: { type: 'string', maxLength: 255 },
       limit: { type: 'integer', minimum: 1, maximum: 5000 },
       offset: { type: 'integer', minimum: 0, maximum: 100000 },
@@ -370,6 +377,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       } } },
       pastPaperIds: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string' } },
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
+      sourceApplicationItemId: { type: 'string', format: 'uuid' },
     },
   };
 

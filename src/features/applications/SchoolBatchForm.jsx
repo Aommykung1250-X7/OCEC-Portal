@@ -303,7 +303,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
         action={<div className="school-form-actions flex flex-wrap items-center justify-end gap-2 max-[600px]:gap-1.5" role="group" aria-label="การดำเนินการสมัคร">
           <Button icon="arrow" className="school-mode-return-button shadow-[0_3px_9px_rgba(89,85,168,0.2)] hover:shadow-[0_5px_13px_rgba(89,85,168,0.26)] [&_.ocec-icon]:rotate-180 max-[600px]:min-h-[42px] max-[600px]:px-[9px] max-[600px]:text-[11px]" onClick={onBack}>กลับไปสมัครด้วยตนเอง</Button>
-          <Button variant="outline" icon="close" className="max-[600px]:min-h-[42px] max-[600px]:px-[9px] max-[600px]:text-[11px]" onClick={() => navigate(kind === "Final" ? "final-confirm" : "home")}>ยกเลิก</Button>
+          <Button variant="outline" icon="close" className="max-[600px]:min-h-[42px] max-[600px]:px-[9px] max-[600px]:text-[11px]" onClick={() => navigate(kind === "Final" ? "results" : "home")}>ยกเลิก</Button>
         </div>}
       />
       <div className="form-layout school-batch-layout grid min-w-0 grid-cols-1 items-start gap-4 min-[801px]:grid-cols-[minmax(0,1fr)_255px] min-[1021px]:grid-cols-[minmax(0,1fr)_300px]">

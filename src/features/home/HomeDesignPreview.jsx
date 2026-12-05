@@ -28,7 +28,7 @@ function CompetitionMark({ competition, title = competition?.name }) {
 function QuickActions({ navigate }) {
   const actions = [
     ["file", "ใบสมัครของฉัน", "แบบร่าง ใบสมัคร และความคืบหน้า", "applications"],
-    ["search", "ตรวจสอบสถานะใบสมัคร", "ค้นหาด้วยชื่อผู้สมัครหรือเบอร์โทร 4 หลักท้าย", "lookup-choice"],
+    ["search", "ตรวจสอบสถานะใบสมัคร", "ค้นหาด้วยชื่อผู้สมัครหรือเบอร์โทร 4 หลักท้าย", "check-status"],
     ["award", "ประกาศผล", "ค้นหาผลสอบด้วยชื่อหรือ Candidate No.", "results"],
   ];
   return (
@@ -120,7 +120,7 @@ function RoundCard({ exam, competition, year, today, onStartApplication, navigat
       {isOpen ? (
         <div className="design-round-action">
           {countdown ? <small>{countdown}</small> : null}
-          <button className="home-button home-button-primary" type="button" onClick={roundType === "HEAT" ? onStartApplication : () => navigate("final-confirm")}>
+          <button className="home-button home-button-primary" type="button" onClick={roundType === "HEAT" ? onStartApplication : () => navigate("results")}>
             {roundType === "HEAT" ? "สมัครสอบทันที" : "ตรวจสอบสิทธิ์สมัคร"} <Icon name="arrow" size={15} />
           </button>
         </div>
@@ -184,7 +184,7 @@ function YearlyRounds({ examCatalog, competitionCatalog, today, onStartApplicati
           <strong>ตรวจสอบสิทธิ์สมัครรอบ Final / Final X</strong>
           <p>หลังประกาศผล Heat ผู้ได้เหรียญทอง เงิน หรือทองแดงมีสิทธิ์สมัคร Final ของรายการเดิมในปีเดียวกัน ส่วน BBB ใช้เกณฑ์เฉพาะของรายการ</p>
         </div>
-        <button className="home-button home-button-secondary" type="button" onClick={() => navigate("final-confirm")}>ยืนยันสิทธิ์ <Icon name="arrow" size={14} /></button>
+        <button className="home-button home-button-secondary" type="button" onClick={() => navigate("results")}>ผลสอบและยืนยันสิทธิ์ <Icon name="arrow" size={14} /></button>
       </div>
     </section>
   );
@@ -198,7 +198,7 @@ export default function HomeDesignPreview({ applications, today, navigate, setPe
       <PublicPortalHeader page="home" {...{ navigate, setPersona, authProfile, onSignIn, onSignOut }} demoSignIn backendEnabled={false} />
       <main id="landing-main" className="m-0 w-full max-w-none" tabIndex="-1">
         <div className="home-container design-home-content">
-          <HomeHero {...{ featuredExam, onStartApplication }} sceneStill={sceneStill} background={<PublicGradientBackground />} onLookup={() => navigate("lookup-choice")} />
+          <HomeHero {...{ featuredExam, onStartApplication }} sceneStill={sceneStill} background={<PublicGradientBackground />} onLookup={() => navigate("check-status")} />
           <QuickActions navigate={navigate} />
           {authProfile ? <ActiveApplications {...{ applications, examCatalog, competitionCatalog, today, navigate }} /> : null}
           <YearlyRounds {...{ examCatalog, competitionCatalog, today, onStartApplication, navigate }} />

@@ -27,6 +27,26 @@ export async function withHeatYear(year, run) {
   }
 }
 
+export async function withRoundEditWindow(roundId, offsetDays, run) {
+  const previous = await pool.query('SELECT edit_close_date FROM exam_rounds WHERE id=$1', [roundId]);
+  try {
+    await pool.query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + $2::int WHERE id=$1", [roundId, offsetDays]);
+    return await run();
+  } finally {
+    if (previous.rowCount) {
+      await pool.query('UPDATE exam_rounds SET edit_close_date=$2 WHERE id=$1', [roundId, previous.rows[0].edit_close_date]);
+    }
+  }
+}
+
+export async function approveApplicationFixture(applicationId) {
+  await pool.query("UPDATE applications SET status='approved', approved_at=now() WHERE id=$1", [applicationId]);
+}
+
+export async function rejectApplicationFixture(applicationId, reason) {
+  await pool.query("UPDATE applications SET status='rejected', review_note=$2 WHERE id=$1", [applicationId, reason]);
+}
+
 export async function closeFixtures() {
   await pool.end();
   // Playwright reuses its single worker across spec files. The next file needs a fresh pool.
@@ -64,12 +84,23 @@ export async function createPastPaperFixture() {
   return { ...fixture, paperTitle: paper.title };
 }
 
-export async function createSchoolFinalFixture({ includeDecoyFinalRound = false } = {}) {
+export async function createSchoolFinalFixture({
+  includeDecoyFinalRound = false,
+  examNumber = null,
+  award = '1ST AWARD',
+  eligibleForFinal = true,
+  published = true,
+  finalOpenOffsetDays = -1,
+  finalCloseOffsetDays = 1,
+  finalManuallyClosed = false,
+  finalGrades = ['Primary 1'],
+} = {}) {
   const suffix = randomBytes(5).toString('hex');
   const firstName = `Browser${suffix}`;
   const lastName = 'Student';
   const name = `${firstName} ${lastName}`;
   const roundId = `bbb-final-browser-${suffix}`;
+  const assignedExamNumber = examNumber || `0${suffix.slice(0, 7)}`;
   const coordinator = await pool.query(`INSERT INTO users(google_sub,email,display_name)
     VALUES($1,$2,'Browser Coordinator') RETURNING id`, [`coordinator-${suffix}`, `coordinator-${suffix}@example.test`]);
   const batch = await pool.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
@@ -81,12 +112,17 @@ export async function createSchoolFinalFixture({ includeDecoyFinalRound = false 
   const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='Primary 1'");
   const center = await pool.query("SELECT id,name FROM exam_centers WHERE code='554'");
   const decoyCenter = includeDecoyFinalRound ? await pool.query("SELECT id,name FROM exam_centers WHERE code='555'") : null;
-  const item = await pool.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key)
-    VALUES($1,'bbb-heat-2569',$2,'paper',$3,75500,'{}',$4) RETURNING id`, [application.rows[0].id, grade.rows[0].id, center.rows[0].id, `browser-${suffix}`]);
-  await pool.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,is_open,active)
-    VALUES($1,'bbb','Big Bay Bei (BBB)','2569','FINAL',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+20,true,true)`, [roundId]);
+  const item = await pool.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key,exam_number)
+    VALUES($1,'bbb-heat-2569',$2,'paper',$3,75500,'{}',$4,$5) RETURNING id`, [application.rows[0].id, grade.rows[0].id, center.rows[0].id, `browser-${suffix}`, assignedExamNumber]);
+  const isOpen = !finalManuallyClosed && finalOpenOffsetDays <= 0 && finalCloseOffsetDays >= 0;
+  await pool.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,is_open,active,final_manually_closed)
+    VALUES($1,'bbb','Big Bay Bei (BBB)','2569','FINAL',(now() AT TIME ZONE 'Asia/Bangkok')::date+$2::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+$3::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+20,$4,true,$5)`,
+  [roundId, finalOpenOffsetDays, finalCloseOffsetDays, isOpen, finalManuallyClosed]);
   await pool.query('UPDATE exam_rounds SET paper_price_satang=120000 WHERE id=$1', [roundId]);
-  await pool.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [roundId, grade.rows[0].id]);
+  const targetGradeRows = await pool.query('SELECT id,label FROM grade_catalog WHERE label=ANY($1::text[])', [finalGrades]);
+  for (const targetGrade of targetGradeRows.rows) {
+    await pool.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [roundId, targetGrade.id]);
+  }
   await pool.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [roundId, center.rows[0].id]);
   let decoyRoundId = '';
   if (includeDecoyFinalRound) {
@@ -97,9 +133,18 @@ export async function createSchoolFinalFixture({ includeDecoyFinalRound = false 
     await pool.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [decoyRoundId, decoyGrade.rows[0].id]);
     await pool.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [decoyRoundId, decoyCenter.rows[0].id]);
   }
-  await pool.query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at) VALUES($1,'1ST AWARD',true,now())", [item.rows[0].id]);
-  await pool.query('INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id) VALUES($1,$2)', [item.rows[0].id, roundId]);
-  return { name, firstName, lastName, roundId, decoyRoundId, heatApplicationId: application.rows[0].id, coordinatorId: coordinator.rows[0].id, gradeId: grade.rows[0].id, centerId: center.rows[0].id, centerName: center.rows[0].name, decoyCenterName: decoyCenter?.rows[0]?.name || '', contactEmail: `child-${suffix}@example.test` };
+  await pool.query(`INSERT INTO results(application_item_id,award,eligible_for_final,published_at)
+    VALUES($1,$2,$3,$4)`, [item.rows[0].id, award, eligibleForFinal, published ? new Date() : null]);
+  if (eligibleForFinal) {
+    await pool.query('INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id) VALUES($1,$2)', [item.rows[0].id, roundId]);
+  }
+  return {
+    name, firstName, lastName, roundId, decoyRoundId, examNumber: assignedExamNumber,
+    heatApplicationId: application.rows[0].id, heatApplicationItemId: item.rows[0].id,
+    coordinatorId: coordinator.rows[0].id, gradeId: grade.rows[0].id,
+    centerId: center.rows[0].id, centerName: center.rows[0].name,
+    decoyCenterName: decoyCenter?.rows[0]?.name || '', contactEmail: `child-${suffix}@example.test`,
+  };
 }
 
 export async function finalClaimState(heatApplicationId) {

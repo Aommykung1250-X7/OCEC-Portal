@@ -35,8 +35,8 @@ export function isAdminPortalPath(pathname = window.location.pathname) {
 
 const staticRoutePaths = {
   home: "/", "apply-heat": "/apply", "apply-final": "/apply/final", applications: "/applications",
-  "lookup-choice": "/lookup", "check-status": "/status", "edit-method": "/edit", "edit-verify": "/edit/verify",
-  "slip-upload": "/slip-upload", "slip-replacement": "/slip-replacement", "final-confirm": "/final/confirm", results: "/results",
+  "lookup-choice": "/status", "check-status": "/status", "edit-method": "/edit", "edit-verify": "/edit/verify",
+  "slip-upload": "/slip-upload", "slip-replacement": "/slip-replacement", "final-confirm": "/results", results: "/results",
   "admin-login": ADMIN_PORTAL_PATH, "admin-home": `${ADMIN_PORTAL_PATH}/dashboard`,
   "admin-review": `${ADMIN_PORTAL_PATH}/review`, "admin-application-edit": `${ADMIN_PORTAL_PATH}/applications`,
   "admin-round": `${ADMIN_PORTAL_PATH}/exams`, "admin-form-options": `${ADMIN_PORTAL_PATH}/form-options`,
@@ -86,13 +86,31 @@ export function routeFromLocation(location = window.location) {
   } else if (pathname.startsWith("/edit/verify/")) {
     const match = pathname.match(/^\/edit\/verify\/([^/]+)$/);
     if (match) route = { page: "edit-verify", applicationId: decodePathSegment(match[1]) };
+  } else if (pathname === "/final/confirm") {
+    route = { page: "results", applicationId: "", legacy: true };
+  } else if (pathname === "/lookup") {
+    route = { page: "check-status", applicationId: "", legacy: true };
   } else {
     const pathPage = Object.entries(staticRoutePaths).find(([, path]) => path === pathname)?.[0];
-    if (pathPage) route = { page: pathPage, applicationId: "" };
+    if (pathPage) {
+      const normalizedPage = pathPage === "final-confirm"
+        ? "results"
+        : pathPage === "lookup-choice"
+          ? "check-status"
+          : pathPage;
+      route = { page: normalizedPage, applicationId: "" };
+    }
   }
   if (route.page === "home" && location.hash) {
     const oldPage = location.hash.slice(1);
-    if (pageLabels[oldPage]) route = { page: oldPage, applicationId: "", legacy: true };
+    if (pageLabels[oldPage]) {
+      const normalizedOldPage = oldPage === "final-confirm"
+        ? "results"
+        : oldPage === "lookup-choice"
+          ? "check-status"
+          : oldPage;
+      route = { page: normalizedOldPage, applicationId: "", legacy: true };
+    }
   }
   if (route.page === "home" && pathname !== "/") route = { page: "not-found", applicationId: "", legacy: false };
   return route;

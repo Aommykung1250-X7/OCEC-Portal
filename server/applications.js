@@ -342,13 +342,13 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
           )
           AND heat_round.year=$7 AND (
             (heat_round.round_type='HEAT' AND $8::text='FINAL' AND (
-              (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( AWARD)?$')
+              (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
               OR (heat_round.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
             ))
             OR (heat_round.round_type='FINAL' AND $8::text='FINAL_X' AND heat_round.competition_id='bbb'
               AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'))
-          AND heat_round.competition_id=$4 AND heat_item.grade_id=$5 AND fi.claimed_application_id IS NULL
-        LIMIT 1 FOR UPDATE OF fi`, [item.roundId, candidate.sourceHeatApplicationId, ownerId, round.competition_id, item.gradeId, finalGrantHash(finalGrantToken), round.year, round.round_type]);
+          AND heat_round.competition_id=$4 AND ($5::uuid IS NULL OR heat_item.id=$5::uuid) AND fi.claimed_application_id IS NULL
+        LIMIT 1 FOR UPDATE OF fi`, [item.roundId, candidate.sourceHeatApplicationId, ownerId, round.competition_id, candidate.sourceApplicationItemId || null, finalGrantHash(finalGrantToken), round.year, round.round_type]);
       if (!invitation.rowCount) throw invalid('This application is not eligible for the selected Final round', 403);
       finalInvitationId = invitation.rows[0].id;
       finalGrantId = invitation.rows[0].grant_id;
@@ -1090,13 +1090,13 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
             JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
             JOIN results res ON res.application_item_id=heat_item.id AND res.eligible_for_final=true AND res.published_at IS NOT NULL
             WHERE fi.final_exam_round_id=$1 AND heat_application.id=$2
-              AND heat_round.year=$7 AND ((heat_round.round_type='HEAT' AND $8::text='FINAL')
-                OR (heat_round.round_type='FINAL' AND $8::text='FINAL_X' AND heat_round.competition_id='bbb'
+              AND heat_round.year=$6 AND ((heat_round.round_type='HEAT' AND $7::text='FINAL')
+                OR (heat_round.round_type='FINAL' AND $7::text='FINAL_X' AND heat_round.competition_id='bbb'
                   AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'))
-              AND heat_round.competition_id=$3 AND heat_item.grade_id=$4
-              AND (fi.claimed_application_id IS NULL OR (fi.claimed_application_id=$5 AND $6::boolean))
-            LIMIT 1 FOR UPDATE OF fi`, [round.id,application.source_heat_application_id,round.competition_id,itemInput.gradeId,
-            applicationId,Boolean(retained && !gradeChanged),round.year,round.round_type]);
+              AND heat_round.competition_id=$3
+              AND (fi.claimed_application_id IS NULL OR (fi.claimed_application_id=$4 AND $5::boolean))
+            LIMIT 1 FOR UPDATE OF fi`, [round.id,application.source_heat_application_id,round.competition_id,
+            applicationId,Boolean(retained),round.year,round.round_type]);
           if (!invitation.rowCount) throw invalid(`ไม่พบสิทธิ์สมัคร FINAL สำหรับ ${round.short_name} ระดับ ${round.selected_grade_label}`, 403);
           finalInvitationId = invitation.rows[0].id;
         }
@@ -1300,8 +1300,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
           itemChanges.push({ label: `${item.round.short_name} · เพิ่มรายการสอบ`, oldValue: 'ไม่มี', newValue: `${item.gradeLabel} · ${item.format === 'online' ? 'Online Exam' : 'Paper-Based'} · ${item.center.name}${item.examEmail ? ` · อีเมล ${item.examEmail}` : ''} · ${money(item.feeSatang)} บาท` });
         }
       }
-      for (const item of prepared.filter((entry) => entry.round.round_type === 'FINAL' && entry.finalInvitationId && (!entry.retained || entry.gradeChanged))) {
-        if (item.retained && item.gradeChanged) await client.query('UPDATE final_invitations SET claimed_application_id=NULL WHERE claimed_application_id=$1 AND final_exam_round_id=$2', [applicationId,item.round.id]);
+      for (const item of prepared.filter((entry) => ['FINAL', 'FINAL_X'].includes(entry.round.round_type) && entry.finalInvitationId && !entry.retained)) {
         const claimed = await client.query('UPDATE final_invitations SET claimed_application_id=$1 WHERE id=$2 AND claimed_application_id IS NULL', [applicationId,item.finalInvitationId]);
         if (!claimed.rowCount) throw invalid('สิทธิ์สมัครรอบ FINAL ถูกใช้ไปแล้ว โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง', 409);
       }

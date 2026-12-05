@@ -26,8 +26,8 @@ import { ApplicantProfileFields } from "./features/applications/FormFields.jsx";
 import { CompetitionFormatPicker, PaymentAccountCards } from "./features/applications/FormOptions.jsx";
 import { DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
 import { getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, readFileAsDataUrl } from "./features/applications/formUtils.js";
-import { EditMethodPage, EditVerifyPage, LookupChoicePage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
-import { ApiFinalConfirmationPage, FinalConfirmationPage, PublicResultsPage } from "./features/results/ResultsPages.jsx";
+import { EditMethodPage, EditVerifyPage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
+import { PublicResultsPage } from "./features/results/ResultsPages.jsx";
 import {
   EXAM_ROUND_LABELS,
   getActiveExamYear,
@@ -884,7 +884,7 @@ function RegistrationLoginGate({ kind }) {
 }
 
 function FinalAccessGate({ navigate }) {
-  return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากตรวจสอบใบสมัครรอบ HEAT ที่ผ่านการคัดเลือก จากนั้นระบบจะนำข้อมูลเดิมมาเติมในแบบฟอร์มรอบ Final</p><Button icon="arrow" onClick={() => navigate("final-confirm")}>ไปยังหน้ายืนยันสิทธิ์</Button></section>;
+  return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากค้นหาผลสอบด้วยเลขประจำตัวสอบในหน้าผลสอบ จากนั้นกดสมัครรอบถัดไปจากการ์ดผลสอบเพื่อดึงข้อมูลเดิมมาเติมในแบบฟอร์ม</p><Button icon="arrow" onClick={() => navigate("results")}>ไปยังหน้าผลสอบและยืนยันสิทธิ์</Button></section>;
 }
 
 function schoolBatchesFromApplications(applications) {
@@ -1118,29 +1118,40 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  async function navigate(nextPage, applicationId, competitionId = "", reviewSource) {
-    const switchingCompetition = nextPage === "admin-round" && competitionId !== selectedAdminCompetitionId;
-    if (catalogPage && catalogDirty && (nextPage !== page || switchingCompetition) && !await confirmAction({ title: 'ออกจากหน้านี้?', message: 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก', confirmLabel: 'ออกจากหน้า', tone: 'danger' })) return;
-    if (nextPage !== "edit-application") {
+  async function navigate(nextPage, applicationId, competitionId = "", reviewSource, options = {}) {
+    const resolvedPage = nextPage === "final-confirm"
+      ? "results"
+      : nextPage === "lookup-choice"
+        ? "check-status"
+        : nextPage;
+    const switchingCompetition = resolvedPage === "admin-round" && competitionId !== selectedAdminCompetitionId;
+    if (catalogPage && catalogDirty && (resolvedPage !== page || switchingCompetition) && !await confirmAction({ title: 'ออกจากหน้านี้?', message: 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก', confirmLabel: 'ออกจากหน้า', tone: 'danger' })) return;
+    if (resolvedPage !== "edit-application") {
       setPublicEditApplication(null);
       setPublicEditCredentials(null);
     }
-    if (nextPage === "admin-review") {
+    if (resolvedPage === "admin-review") {
       setAdminReviewNavigation((current) => ({
         source: reviewSource ?? (page === "admin-application-edit" ? current.source : "all"),
         revision: current.revision + 1,
       }));
     }
-    setSelectedAdminCompetitionId(nextPage === "admin-round" ? competitionId : "");
+    setSelectedAdminCompetitionId(resolvedPage === "admin-round" ? competitionId : "");
     if (applicationId !== undefined) setActiveApplicationId(applicationId || "");
-    setPage(nextPage);
+    else if (resolvedPage === "edit-verify") setActiveApplicationId("");
+    setPage(resolvedPage);
     setMenuOpen(false);
-    const isAdminTarget = nextPage.startsWith("admin-");
-    const targetUrl = routeUrlFor(nextPage, applicationId || (nextPage === "application-detail" || nextPage === "edit-application" || nextPage === "admin-review" || nextPage === "admin-application-edit" || nextPage === "slip-upload" || nextPage === "edit-verify" ? activeApplicationId : ""));
+    const isAdminTarget = resolvedPage.startsWith("admin-");
+    const resolvedApplicationId = applicationId !== undefined
+      ? applicationId
+      : (resolvedPage === "application-detail" || resolvedPage === "edit-application" || resolvedPage === "admin-review" || resolvedPage === "admin-application-edit" || resolvedPage === "slip-upload" ? activeApplicationId : "");
+    const baseTargetUrl = routeUrlFor(resolvedPage, resolvedApplicationId);
+    const searchSuffix = options?.search ? (options.search.startsWith("?") ? options.search : `?${options.search}`) : "";
+    const targetUrl = `${baseTargetUrl}${searchSuffix}`;
     setAdminPortalPath(isAdminTarget);
     const currentUrl = `${window.location.pathname}${window.location.search}`;
     if (currentUrl !== targetUrl) window.history.pushState(null, "", targetUrl);
-    window.scrollTo({ top: 0, behavior: "auto" });
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
 
   function startApplication() {
@@ -1643,6 +1654,7 @@ function App() {
             pastPaperIds: (applicant.pastPaperSelections || []).map((paper) => paper.id),
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
             ...(applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
+            ...(applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
             ...(applicant.certificatePhoto ? {certificatePhoto:applicant.certificatePhoto} : {}),
           };
         };
@@ -1715,13 +1727,17 @@ function App() {
           setPublicEditCredentials({ candidateName: result.application.candidate, phoneLast4: result.application.phoneLast4 });
           notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเดิม");
           navigate("check-status");
-          return;
+          return { ok: true };
         }
         await refreshApplicationData();
         notify("บันทึกการแก้ไขลงฐานข้อมูลแล้ว โดยสถานะการอนุมัติยังคงเดิม");
         navigate("application-detail", id);
-        return;
-      } catch (error) { notify(error?.message || "บันทึกการแก้ไขไม่สำเร็จ"); return; }
+        return { ok: true };
+      } catch (error) {
+        const message = error?.message || "บันทึกการแก้ไขไม่สำเร็จ";
+        notify(message);
+        return { ok: false, error: message };
+      }
     }
     const updatedApplication = { ...form, phoneLast4: form.phone.replace(/\D/g, "").slice(-4) };
     updateApplication(id, updatedApplication);
@@ -1730,10 +1746,11 @@ function App() {
       setPublicEditCredentials({ candidateName: updatedApplication.candidate, phoneLast4: updatedApplication.phoneLast4 });
       notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเดิม");
       navigate("check-status");
-      return;
+      return { ok: true };
     }
     notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเป็น “ยืนยันแล้ว”");
     navigate("application-detail", id);
+    return { ok: true };
   }
 
   async function saveCertificatePhoto(id, certificatePhoto) {
@@ -1943,7 +1960,16 @@ function App() {
   }
 
   function confirmFinalFromApplicationCard(application) {
-    if (BACKEND_ENABLED) { navigate("final-confirm"); return; }
+    if (BACKEND_ENABLED) {
+      const examNumber = String(
+        application?.heatId
+        || application?.finalId
+        || (application?.competitions || []).find((competition) => competition.examNumber)?.examNumber
+        || "",
+      ).trim();
+      navigate("results", "", "", undefined, examNumber ? { search: `candidateNo=${encodeURIComponent(examNumber)}` } : {});
+      return;
+    }
     if (!authProfile?.email || authProfile.isAdmin || application?.source !== "self"
       || application.contactEmail?.toLowerCase() !== authProfile.email.toLowerCase()) return;
     const availableRounds = getEligibleFinalRounds(application, effectiveExamCatalog, publishedHeatResults, calendarDay);
@@ -1960,13 +1986,33 @@ function App() {
     const { applicant, item } = choice;
     const exam = examCatalog.find((round) => round.id === item.roundId);
     const grade = gradeCatalogEntries.find((entry) => entry.id === item.gradeId);
-    const center = item.centerId === FINAL_ONSITE_CENTER.id ? FINAL_ONSITE_CENTER : centerCatalog.find((entry) => entry.id === item.centerId);
-    if (!exam || !grade || !center) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
+    const sourceGradeLabel = item.sourceGradeLabel || grade?.label || "";
+    const center = item.centerId === FINAL_ONSITE_CENTER.id
+      ? FINAL_ONSITE_CENTER
+      : centerCatalog.find((entry) => entry.id === item.centerId) || FINAL_ONSITE_CENTER;
+    if (!exam) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
+    const sourceExamNumber = item.sourceExamNumber || "";
     const prefill = {
-      id: choice.sourceHeatApplicationId, year: item.year, heatId: item.roundType === "FINAL_X" ? "" : item.sourceExamNumber, finalId: item.roundType === "FINAL_X" ? item.sourceExamNumber : "", sourceRoundType: item.roundType === "FINAL_X" ? "FINAL" : "HEAT",
+      id: choice.sourceHeatApplicationId,
+      sourceApplicationItemId: choice.sourceApplicationItemId || "",
+      year: item.year,
+      heatId: item.roundType === "FINAL_X" ? "" : sourceExamNumber,
+      finalId: item.roundType === "FINAL_X" ? sourceExamNumber : "",
+      sourceExamNumber,
+      sourceGrade: sourceGradeLabel,
+      sourceRoundType: item.roundType === "FINAL_X" ? "FINAL" : "HEAT",
       candidate: [applicant.firstNameEn, applicant.middleNameEn, applicant.lastNameEn].filter(Boolean).join(" "),
       school: applicant.schoolName, contactEmail: applicant.contactEmail, center: center.name,
-      competitions: [{ id: exam.competitionId, grade: grade.label, format: item.format === "online" ? "Online" : "Paper-Based", center: center.name, centerId: center.id, examEmail: item.examEmail }],
+      competitions: [{
+        id: exam.competitionId,
+        roundId: exam.id,
+        grade: sourceGradeLabel,
+        sourceGrade: sourceGradeLabel,
+        format: item.format === "online" ? "Online" : "Paper-Based",
+        center: center.name,
+        centerId: center.id,
+        examEmail: item.examEmail,
+      }],
       studentInformation: {
         firstName: applicant.firstNameEn, middleName: applicant.middleNameEn || "", lastName: applicant.lastNameEn,
         thaiFirstName: applicant.firstNameTh || "", thaiLastName: applicant.lastNameTh || "",
@@ -2008,10 +2054,9 @@ function App() {
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
       case "application-detail":
         return <ApplicationDetailPage application={applications.find((item) => item.id === activeApplicationId)} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
+      case "lookup-choice":
       case "check-status":
         return <StatusLookupPage applications={applications} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
-      case "lookup-choice":
-        return <LookupChoicePage navigate={navigate} />;
       case "edit-method":
         return <EditMethodPage navigate={navigate} />;
       case "edit-verify":
@@ -2023,15 +2068,31 @@ function App() {
       case "edit-application":
         return activeEditableApplication
           ? <EditApplicationPage key={activeApplicationId} application={activeEditableApplication} onSave={saveApplication} navigate={navigate} examCatalog={examCatalog} publicAccess={publicEditApplication?.id === activeApplicationId} publicCredentials={publicEditCredentials} />
-          : <section className="surface empty-state"><strong>กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร</strong><Button icon="arrow" onClick={() => navigate("edit-method")}>เลือกรูปแบบการสมัคร</Button></section>;
+          : (
+            <div className="pc-results-wrap pc-service-wrap">
+              <div className="pc-results-container">
+                <header className="pc-results-header">
+                  <p className="pc-results-eyebrow">แก้ไขใบสมัคร</p>
+                  <h1>แก้ไขข้อมูลใบสมัคร</h1>
+                  <p className="pc-results-lead">เพื่อความปลอดภัยของข้อมูลส่วนบุคคล โปรดยืนยันตัวตนก่อนเข้าดูและแก้ไขใบสมัคร</p>
+                </header>
+                <section className="pc-results-empty-card pc-service-gate-card">
+                  <span className="pc-results-empty-icon"><Icon name="shield" size={22} /></span>
+                  <strong>กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร</strong>
+                  <small>เข้าสู่ระบบหากสมัครด้วยตัวเอง หรือยืนยันตัวตนหากสมัครผ่านโรงเรียน</small>
+                  <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={() => navigate("edit-method", "")}>
+                    <Icon name="shield" size={17} />
+                    <span>เลือกรูปแบบการสมัคร</span>
+                  </button>
+                </section>
+              </div>
+            </div>
+          );
       case "slip-upload":
         return <section className="surface empty-state"><strong>ไม่สามารถใช้ลิงก์อัปโหลดหลักฐานการชำระเงินนี้ได้</strong><p>โปรดเปิดลิงก์จากอีเมลแจ้งให้แก้ไขหลักฐานการชำระเงินเท่านั้น</p><Button onClick={() => navigate("check-status")}>ตรวจสอบสถานะใบสมัคร</Button></section>;
       case "slip-replacement":
         return <SlipReplacementPage />;
       case "final-confirm":
-        return BACKEND_ENABLED
-          ? <ApiFinalConfirmationPage authProfile={authProfile} onContinue={continueVerifiedFinal} onSignIn={signInWithGoogleDemo} navigate={navigate} resultPublished={resultPublished} examCatalog={effectiveExamCatalog} demoProfile={demoGoogleProfile} />
-          : <FinalConfirmationPage key={activeApplicationId} applications={applications} applicationHint={activeApplication} onContinue={() => notify("โหมดตัวอย่างอ่านอย่างเดียว · ไม่ได้ยืนยันสิทธิ์สมัครรอบ Final")} navigate={navigate} publishedHeatResults={publishedHeatResults} examCatalog={effectiveExamCatalog} authProfile={authProfile} onSignIn={signInWithGoogleDemo} demoProfile={demoGoogleProfile} />;
       case "results":
         return (
           <PublicResultsPage
@@ -2040,6 +2101,12 @@ function App() {
             examCatalog={effectiveExamCatalog}
             competitionCatalog={competitionCatalog}
             backendEnabled={BACKEND_ENABLED}
+            authProfile={authProfile}
+            authChecked={authChecked}
+            catalogLoaded={!BACKEND_ENABLED || examCatalog.length > 0}
+            onContinueFinal={continueVerifiedFinal}
+            onSignIn={signInWithGoogleDemo}
+            demoProfile={demoGoogleProfile}
           />
         );
       case "admin-home":
@@ -2072,30 +2139,43 @@ function App() {
     return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
   }
 
-  if (page === "home" && persona !== "admin") {
+  if (persona !== "admin" && !page.startsWith("admin-")) {
+    const previewSignIn = !BACKEND_ENABLED && (page === "home" || page === "apply-heat");
+    const pageBody = page === "home"
+      ? (
+        <LandingPage
+          applications={visibleApplications}
+          today={calendarDay}
+          navigate={navigate}
+          authProfile={authProfile}
+          onStartApplication={startApplication}
+          resultPublished={resultPublished}
+          examCatalog={effectiveExamCatalog}
+          competitionCatalog={competitionCatalog}
+          backendEnabled={BACKEND_ENABLED}
+        />
+      )
+      : requiresRegistrationLogin
+        ? <RegistrationLoginGate kind="Heat" />
+        : content;
     return (
-      <LandingPage
-        applications={visibleApplications}
-        today={calendarDay}
+      <PublicPortalLayout
+        page={page}
         navigate={navigate}
         setPersona={setPersona}
         authProfile={authProfile}
-        onSignIn={BACKEND_ENABLED ? signInWithGoogleDemo : signInForHomePreview}
+        onSignIn={previewSignIn ? signInForHomePreview : signInWithGoogleDemo}
         onSignOut={signOut}
-        onStartApplication={startApplication}
-        resultPublished={resultPublished}
-        examCatalog={effectiveExamCatalog}
-        competitionCatalog={competitionCatalog}
         demoProfile={demoGoogleProfile}
         backendEnabled={BACKEND_ENABLED}
-        demoSignIn={!BACKEND_ENABLED}
-      />
+        demoSignIn={previewSignIn}
+        toast={toast}
+        setToast={setToast}
+        scheduleNotice={<ExamScheduleNotice examCatalog={effectiveExamCatalog} navigate={navigate} />}
+      >
+        {pageBody}
+      </PublicPortalLayout>
     );
-  }
-
-  if (persona !== "admin" && !page.startsWith("admin-")) {
-    const previewRegistration = !BACKEND_ENABLED && page === "apply-heat";
-    return <PublicPortalLayout page={page} navigate={navigate} setPersona={setPersona} authProfile={authProfile} onSignIn={previewRegistration ? signInForHomePreview : signInWithGoogleDemo} onSignOut={signOut} demoProfile={demoGoogleProfile} backendEnabled={BACKEND_ENABLED} demoSignIn={previewRegistration} toast={toast} setToast={setToast} scheduleNotice={<ExamScheduleNotice examCatalog={effectiveExamCatalog} navigate={navigate} />}>{requiresRegistrationLogin ? <RegistrationLoginGate kind="Heat" /> : content}</PublicPortalLayout>;
   }
 
   const shellPersona = page.startsWith("admin-") ? "admin" : persona;
