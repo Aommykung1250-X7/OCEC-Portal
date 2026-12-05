@@ -26,7 +26,7 @@ import { ApplicantProfileFields } from "./features/applications/FormFields.jsx";
 import { CompetitionFormatPicker, PaymentAccountCards } from "./features/applications/FormOptions.jsx";
 import { DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
 import { getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, readFileAsDataUrl } from "./features/applications/formUtils.js";
-import { EditVerifyPage, LookupChoicePage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
+import { EditMethodPage, EditVerifyPage, LookupChoicePage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
 import { ApiFinalConfirmationPage, FinalConfirmationPage, PublicResultsPage } from "./features/results/ResultsPages.jsx";
 import {
   EXAM_ROUND_LABELS,
@@ -1994,6 +1994,15 @@ function App() {
           ? <ApplicationFormPage key={`${page}-${activeApplicationId}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
+        if (BACKEND_ENABLED && !authProfile) {
+          return <div className="page-stack">
+            <PageHeading
+              title="ใบสมัครของฉัน"
+              description={authChecked ? "เข้าสู่ระบบด้วยบัญชี Google ที่ใช้สมัครสอบเพื่อเปิดดูรายละเอียดใบสมัคร" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}
+              action={authChecked ? <Button icon="user" onClick={signInWithGoogleDemo}>เข้าสู่ระบบด้วย Google</Button> : null}
+            />
+          </div>;
+        }
         return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
       case "school-application-group":
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
@@ -2003,6 +2012,8 @@ function App() {
         return <StatusLookupPage applications={applications} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
       case "lookup-choice":
         return <LookupChoicePage navigate={navigate} />;
+      case "edit-method":
+        return <EditMethodPage navigate={navigate} />;
       case "edit-verify":
         return <EditVerifyPage applications={applications} onVerified={(application, credentials) => {
           setPublicEditApplication(application);
@@ -2012,7 +2023,7 @@ function App() {
       case "edit-application":
         return activeEditableApplication
           ? <EditApplicationPage key={activeApplicationId} application={activeEditableApplication} onSave={saveApplication} navigate={navigate} examCatalog={examCatalog} publicAccess={publicEditApplication?.id === activeApplicationId} publicCredentials={publicEditCredentials} />
-          : <section className="surface empty-state"><strong>กรุณายืนยันชื่อและหมายเลขโทรศัพท์ก่อนแก้ไขใบสมัคร</strong><Button icon="shield" onClick={() => navigate("edit-verify")}>ไปหน้ายืนยันตัวตน</Button></section>;
+          : <section className="surface empty-state"><strong>กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร</strong><Button icon="arrow" onClick={() => navigate("edit-method")}>เลือกรูปแบบการสมัคร</Button></section>;
       case "slip-upload":
         return <section className="surface empty-state"><strong>ไม่สามารถใช้ลิงก์อัปโหลดหลักฐานการชำระเงินนี้ได้</strong><p>โปรดเปิดลิงก์จากอีเมลแจ้งให้แก้ไขหลักฐานการชำระเงินเท่านั้น</p><Button onClick={() => navigate("check-status")}>ตรวจสอบสถานะใบสมัคร</Button></section>;
       case "slip-replacement":

@@ -57,7 +57,7 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
           </div>
         ) : null}
       </section>
-      <section className="info-banner"><Icon name="shield" /><div><strong>ต้องการแก้ไขข้อมูลใบสมัครหรือไม่?</strong><p>โปรดยืนยันตัวตนด้วยชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายก่อนเข้าถึงข้อมูล</p></div><Button variant="outline" onClick={() => navigate("edit-verify")}>ดำเนินการแก้ไข</Button></section>
+      <section className="info-banner"><Icon name="edit" /><div><strong>ต้องการแก้ไขข้อมูลใบสมัครหรือไม่?</strong><p>เลือกรูปแบบที่ใช้สมัครเพื่อไปยังขั้นตอนแก้ไขข้อมูล</p></div><Button variant="outline" onClick={() => navigate("edit-method")}>ดำเนินการแก้ไข</Button></section>
       <p className="privacy-note"><Icon name="lock" size={14} />หน้าค้นหานี้แสดงรายการสอบ สถานะ และเหตุผลสั้น ๆ เมื่อไม่อนุมัติ โดยไม่แสดงบันทึกภายในหรือรายละเอียดการชำระเงิน</p>
     </div>
   );
@@ -73,14 +73,50 @@ export function LookupChoicePage({ navigate }) {
           <span className="lookup-choice-copy"><strong>ตรวจสอบสถานะใบสมัคร</strong><small>ตรวจสอบสถานะใบสมัครได้โดยไม่ต้องเข้าสู่ระบบ</small><em>ใช้ชื่อภาษาอังกฤษของผู้เข้าสอบ</em></span>
           <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
         </button>
-        <button className="lookup-choice-card grid min-h-32 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left shadow-[0_2px_8px_rgba(31,50,81,.03)] transition-[border-color,background-color,transform] duration-[180ms] hover:-translate-y-px" onClick={() => navigate("edit-verify")}>
+        <button className="lookup-choice-card grid min-h-32 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left shadow-[0_2px_8px_rgba(31,50,81,.03)] transition-[border-color,background-color,transform] duration-[180ms] hover:-translate-y-px" onClick={() => navigate("edit-method")}>
           <span className="lookup-choice-icon choice-edit"><Icon name="edit" size={21} /></span>
-          <span className="lookup-choice-copy"><strong>แก้ไขข้อมูลใบสมัคร</strong><small>ยืนยันตัวตนก่อนเข้าดูและแก้ไขข้อมูลตามสิทธิ์ที่กำหนด</small><em>ใช้ชื่อภาษาอังกฤษและหมายเลขโทรศัพท์</em></span>
+          <span className="lookup-choice-copy"><strong>แก้ไขข้อมูลใบสมัคร</strong><small>เลือกรูปแบบที่ใช้สมัครเพื่อไปยังขั้นตอนแก้ไขข้อมูล</small></span>
           <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
         </button>
       </div>
-      <div className="notice notice-blue"><Icon name="lock" /><div><strong>ข้อมูลส่วนบุคคลได้รับการคุ้มครอง</strong><p>การตรวจสอบสถานะแสดงเฉพาะรายการสอบและสถานะใบสมัคร ส่วนการแก้ไขข้อมูลต้องยืนยันชื่อและหมายเลขโทรศัพท์</p></div></div>
+      <div className="notice notice-blue"><Icon name="lock" /><div><strong>ข้อมูลส่วนบุคคลได้รับการคุ้มครอง</strong><p>การตรวจสอบสถานะแสดงเฉพาะรายการสอบและสถานะใบสมัคร การเข้าดูหรือแก้ไขข้อมูลขึ้นอยู่กับสิทธิ์ของผู้สมัคร</p></div></div>
       <button className="back-link" onClick={() => navigate("home")}><Icon name="arrow" size={15} />กลับหน้าหลัก</button>
+    </div>
+  );
+}
+
+export function EditMethodPage({ navigate }) {
+  const methods = [
+    {
+      label: "สมัครด้วยตัวเอง",
+      description: "เปิดใบสมัครของฉัน แล้วเลือกดูรายละเอียดของใบสมัครที่ต้องการแก้ไข",
+      icon: "file",
+      page: "applications",
+    },
+    {
+      label: "สมัครผ่านโรงเรียน",
+      description: "ยืนยันตัวตนด้วยชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายตามใบสมัคร",
+      icon: "users",
+      page: "edit-verify",
+    },
+  ];
+  return (
+    <div className="page-stack narrow-page">
+      <PageHeading eyebrow="แก้ไขใบสมัคร" title="เลือกรูปแบบการสมัคร" />
+      <div className="grid gap-[11px]">
+        {methods.map(({ label, description, icon, page }) => (
+          <button
+            type="button"
+            key={page}
+            className="lookup-choice-card grid min-h-24 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[13px] p-[17px] text-left"
+            onClick={() => navigate(page, "")}
+          >
+            <span className="lookup-choice-icon choice-edit"><Icon name={icon} size={21} /></span>
+            <span className="lookup-choice-copy"><strong>{label}</strong><small>{description}</small></span>
+            <span className="lookup-choice-arrow"><Icon name="arrow" /></span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -129,7 +165,7 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
           {error ? <p className="inline-error" role="alert"><Icon name="info" size={16} />{error}</p> : null}
           <Button type="submit" icon="shield" className="button-full" disabled={busy}>{busy ? "กำลังตรวจสอบ…" : "ยืนยันตัวตนและค้นหาใบสมัคร"}</Button>
         </form>
-        <button className="back-link" onClick={() => navigate("lookup-choice")}><Icon name="arrow" size={15} />กลับไปเลือกบริการ</button>
+        <button className="back-link" onClick={() => navigate("edit-method")}><Icon name="arrow" size={15} />เลือกรูปแบบการสมัครอีกครั้ง</button>
       </section>
       <div className="privacy-note"><Icon name="lock" size={14} />ระบบตรวจสอบชื่อและหมายเลขโทรศัพท์ 4 หลักท้ายกับข้อมูลในใบสมัคร พร้อมจำกัดจำนวนครั้งในการลองค้นหา</div>
     </div>

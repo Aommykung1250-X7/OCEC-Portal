@@ -10,7 +10,7 @@ function resolveNavTabIndex(page) {
   if (page === "results") return 1;
   if (["applications", "application-detail", "school-application-group"].includes(page)) return 2;
   if (["final-confirm", "apply-final"].includes(page)) return 3;
-  if (["lookup-choice", "check-status", "edit-verify", "edit-application", "slip-upload", "slip-replacement"].includes(page)) return 4;
+  if (["lookup-choice", "check-status", "edit-method", "edit-verify", "edit-application", "slip-upload", "slip-replacement"].includes(page)) return 4;
   return -1;
 }
 

@@ -7,6 +7,7 @@ export const pageLabels = {
   "application-detail": "รายละเอียดใบสมัคร",
   "lookup-choice": "ตรวจสอบ / แก้ไขใบสมัคร",
   "check-status": "ตรวจสอบสถานะ",
+  "edit-method": "แก้ไขใบสมัคร",
   "edit-verify": "ยืนยันตัวตนเพื่อแก้ไข",
   "edit-application": "แก้ไขใบสมัคร",
   "slip-upload": "อัปโหลดหลักฐานการชำระเงินใหม่",
@@ -34,7 +35,7 @@ export function isAdminPortalPath(pathname = window.location.pathname) {
 
 const staticRoutePaths = {
   home: "/", "apply-heat": "/apply", "apply-final": "/apply/final", applications: "/applications",
-  "lookup-choice": "/lookup", "check-status": "/status", "edit-verify": "/edit/verify",
+  "lookup-choice": "/lookup", "check-status": "/status", "edit-method": "/edit", "edit-verify": "/edit/verify",
   "slip-upload": "/slip-upload", "slip-replacement": "/slip-replacement", "final-confirm": "/final/confirm", results: "/results",
   "admin-login": ADMIN_PORTAL_PATH, "admin-home": `${ADMIN_PORTAL_PATH}/dashboard`,
   "admin-review": `${ADMIN_PORTAL_PATH}/review`, "admin-application-edit": `${ADMIN_PORTAL_PATH}/applications`,
