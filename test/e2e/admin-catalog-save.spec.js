@@ -28,12 +28,12 @@ test('center catalog changes save and remain available after reload', async ({ p
   await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('998');
   await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Browser Test Center');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
   await saved;
-  await expect(centers.locator('.catalog-center-list')).toContainText('Browser Test Center');
+  await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Browser Test Center' })).toHaveValue('998');
   await page.reload();
   centers = await openAccordion(page, 'ศูนย์สอบกลาง');
-  await expect(centers.locator('.catalog-center-list')).toContainText('Browser Test Center');
+  await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Browser Test Center' })).toHaveValue('998');
 });
 
 test('payment account selection saves only the chosen account and survives reload', async ({ page }) => {
@@ -137,14 +137,14 @@ test('catalog dirty state survives failed automatic save and blocks accidental n
   });
   await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('887');
   await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Unsaved Dirty Center');
-  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
   await expect(page.getByRole('alert')).toContainText('save blocked by test');
   await page.locator('.sidebar a[href="#admin-review"]').click();
   const confirmation = page.getByRole('dialog', { name: 'ออกจากหน้านี้?' });
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: 'ยกเลิก' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/form-options/);
-  await expect(centers.locator('.catalog-center-list')).toContainText('Unsaved Dirty Center');
+  await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Unsaved Dirty Center' })).toHaveValue('887');
   await page.locator('.sidebar a[href="#admin-review"]').click();
   await confirmation.getByRole('button', { name: 'ออกจากหน้า' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/review/);
@@ -156,38 +156,40 @@ test('saved catalog remains after reload', async ({ page }) => {
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('886');
   await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Persisted Browser Center');
-  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
   await saved;
   await expect(page.getByRole('status').filter({ hasText: 'บันทึกแล้ว' })).toBeVisible();
   await page.reload();
   centers = await openAccordion(page, 'ศูนย์สอบกลาง');
-  await expect(centers.locator('.catalog-center-list')).toContainText('Persisted Browser Center');
+  await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Persisted Browser Center' })).toHaveValue('886');
 });
 
 test('past paper sale toggle is a button and deletion stays deleted after reload', async ({ page }) => {
   await formOptionsPage(page);
   let papers = await openAccordion(page, 'ข้อสอบเก่าและราคา');
   const name = `Browser Delete Paper ${Date.now()}`;
-  await papers.getByLabel('ชื่อชุดข้อสอบเก่าใหม่').fill(name);
+  await papers.getByRole('textbox', { name: 'ชื่อรายการข้อสอบเก่าใหม่' }).fill(name);
   let saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await papers.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
   await saved;
 
-  const row = papers.locator('.catalog-paper-row').filter({ has: page.locator(`input[value="${name}"]`) });
-  const toggleBtn = row.getByRole('button', { name: 'แสดงในแบบฟอร์ม' });
+  const row = papers.locator('tbody tr').filter({ hasText: name });
+  const toggleBtn = row.getByRole('button', { name: `ปิดขายข้อสอบเก่า ${name}` });
+  await expect(toggleBtn).toHaveClass(/admin-paper-toggle-close/);
   saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await toggleBtn.click();
   await saved;
-  await expect(row.getByRole('button', { name: 'ซ่อนไว้' })).toBeVisible();
+  await expect(row.getByRole('button', { name: `เปิดขายข้อสอบเก่า ${name}` })).toHaveClass(/admin-paper-toggle-open/);
 
   saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await row.getByRole('button', { name: `ลบข้อสอบเก่า ${name}` }).click();
+  await page.getByRole('dialog', { name: 'ลบข้อสอบเก่า?' }).getByRole('button', { name: 'ลบข้อสอบเก่า' }).click();
   await saved;
   await expect(row).toHaveCount(0);
 
   await page.reload();
   papers = await openAccordion(page, 'ข้อสอบเก่าและราคา');
-  await expect(papers.locator(`input[value="${name}"]`)).toHaveCount(0);
+  await expect(papers.locator('tbody tr').filter({ hasText: name })).toHaveCount(0);
 });
 
 test('catalog panels keep actions in bounds on mobile and desktop', async ({ page }) => {
@@ -212,7 +214,7 @@ test('catalog panels keep actions in bounds on mobile and desktop', async ({ pag
       const panel = await openAccordion(page, title);
       await expectNoOverflow();
       // Verify inputs use clean solid styled borders instead of native browser inset gray frames
-      const sampleInput = panel.locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"])').first();
+      const sampleInput = panel.locator('input.bg-white:not([type="radio"]):not([type="checkbox"]):not([type="file"])').first();
       if (await sampleInput.count()) {
         const style = await sampleInput.evaluate((el) => {
           const cs = getComputedStyle(el);

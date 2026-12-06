@@ -58,7 +58,7 @@ test('two admin sessions: stale browser save shows conflict alert with reload an
     await centersAccordion.locator('summary').click();
     await centersAccordion.getByLabel('รหัสศูนย์สอบใหม่').fill('772');
     await centersAccordion.getByLabel('ชื่อศูนย์สอบใหม่').fill('ศูนย์สอบจากแท็บเก่า');
-    await centersAccordion.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+    await centersAccordion.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
 
     // Auto-save fires with stale If-Match -> UI displays conflict alert & reload button
     const conflictAlert = pageB.getByRole('alert').filter({ hasText: 'โหลดข้อมูลล่าสุด' });

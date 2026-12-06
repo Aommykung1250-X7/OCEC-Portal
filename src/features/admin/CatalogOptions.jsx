@@ -1,32 +1,44 @@
-import { isOnlineCenter, ONLINE_CENTER_CODE } from "../../centers.js";
+import { isOnlineCenter } from "../../centers.js";
 import { Button, Icon } from "../../components/ui/index.jsx";
-import { AdminFormOptionAccordion } from "./CatalogResources.jsx";
-import { CenterPosterSettings } from "./CenterPosterSettings.jsx";
+import { AdminFormOptionAccordion, CenterCatalogContent } from "./CatalogResources.jsx";
 
 const CONTROL_CLASS = "min-h-11 w-full min-w-0 rounded-lg border border-solid border-[#d7e0ee] bg-white px-2.5 text-sm text-[#0f1b44] shadow-none outline-none transition-colors placeholder:text-[#94a3b8] hover:border-[#b9c8e3] focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none sm:h-9 sm:min-h-0 sm:text-xs";
 
 export function CatalogOptions({
   centerCatalog,
-  newCenter,
-  setNewCenter,
-  addCenter,
-  toggleCenter,
-  removeCenter,
+  centerFile,
+  centerPreview,
+  excludeCenterIssues,
+  setExcludeCenterIssues,
+  onStageCenterFile,
+  onApplyCenterImport,
+  onSaveCenterEdit,
+  onUpdateCenter,
+  onDeactivateCenter,
+  newCenterCode,
+  setNewCenterCode,
+  newCenterName,
+  setNewCenterName,
+  onAddCenter,
   centerPosterVersion,
   onCenterPosterVersionChange,
   pastPaperCatalog,
+  setPastPaperCatalog,
+  paperGroupOptions,
+  newPaperGroup,
+  setNewPaperGroup,
+  newPaperName,
+  setNewPaperName,
+  newPaperPrice,
+  setNewPaperPrice,
+  onAddPastPaper,
+  onRemovePastPaper,
   competitionCatalog,
   newCompetition,
   setNewCompetition,
   addCompetitionChoice,
   updateCompetitionChoice,
   removeCompetitionChoice,
-  newPastPaper,
-  setNewPastPaper,
-  addPastPaper,
-  updatePastPaper,
-  togglePastPaperActive,
-  removePastPaper,
   paymentAccounts,
   newPaymentAccount,
   setNewPaymentAccount,
@@ -36,9 +48,7 @@ export function CatalogOptions({
   removePaymentAccount,
   saveCatalogOptions,
   catalogSaveState,
-  notify,
 }) {
-  const physicalCenters = centerCatalog.filter((center) => !isOnlineCenter(center));
   const selectedHeatAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInHeatForm);
   const selectedFinalAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInFinalForm);
   const paymentCategoryLabel = (category) => category === "president" ? "บัญชีประธาน" : "บัญชีอื่น";
@@ -181,75 +191,123 @@ export function CatalogOptions({
 
       <AdminFormOptionAccordion
         title="ข้อสอบเก่าและราคา"
-        description="จัดการรายการข้อสอบเก่า ราคา และสถานะการขายในแบบฟอร์มสมัคร"
-        count={`${pastPaperCatalog.filter((paper) => paper.active).length} รายการ`}
+        description="จัดการรายการข้อสอบเก่า ราคา และสถานะการขาย"
+        count={`${pastPaperCatalog.length} รายการ`}
         panelClassName="admin-papers-catalog"
       >
-        <div className="grid min-w-0 gap-3.5">
-          <div className="catalog-paper-list grid gap-2.5">
-            {pastPaperCatalog.map((paper) => (
-              <div className={`catalog-paper-row grid grid-cols-1 gap-2 rounded-[11px] border border-[#e2e8f4] bg-white p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_110px_auto] lg:items-center${paper.active ? "" : " opacity-65"}`} key={paper.id}>
-                <input className={CONTROL_CLASS} value={paper.group} onChange={(event) => updatePastPaper(paper.id, "group", event.target.value)} aria-label={`หมวดข้อสอบ ${paper.title}`} placeholder="หมวดหมู่" />
-                <input className={CONTROL_CLASS} value={paper.title} onChange={(event) => updatePastPaper(paper.id, "title", event.target.value)} aria-label={`ชื่อชุดข้อสอบ ${paper.title}`} placeholder="ชื่อชุดข้อสอบ" />
-                <input className={CONTROL_CLASS} value={paper.detail} onChange={(event) => updatePastPaper(paper.id, "detail", event.target.value)} aria-label={`รายละเอียด ${paper.title}`} placeholder="รายละเอียด" />
-                <input className={CONTROL_CLASS} type="number" min="0" value={paper.price} onChange={(event) => updatePastPaper(paper.id, "price", Math.max(0, Number(event.target.value) || 0))} aria-label={`ราคา ${paper.title}`} />
-                <div className="flex items-center gap-1.5">
-                  <Button variant="outline" className="min-h-9 px-3 text-xs" onClick={() => togglePastPaperActive(paper.id)}>{paper.active ? "แสดงในแบบฟอร์ม" : "ซ่อนไว้"}</Button>
-                  <Button variant="text" icon="close" ariaLabel={`ลบข้อสอบเก่า ${paper.title}`} onClick={() => removePastPaper(paper.id)}>ลบ</Button>
-                </div>
-              </div>
-            ))}
-            {!pastPaperCatalog.length ? <p className="m-0 rounded-lg border border-dashed border-[#d7dce6] bg-white p-3 text-center text-xs text-[#64748b]">ยังไม่มีรายการข้อสอบเก่า · สามารถเพิ่มรายการได้ด้านล่าง</p> : null}
-          </div>
-
-          <form
-            className="catalog-paper-add grid grid-cols-1 gap-2 rounded-[11px] border border-dashed border-[#c9d8f5] bg-[#f8fafe] p-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.2fr_1fr_120px_auto] lg:items-center"
-            onSubmit={(event) => { event.preventDefault(); addPastPaper(); }}
-          >
-            <input className={CONTROL_CLASS} value={newPastPaper.group} onChange={(event) => setNewPastPaper((current) => ({ ...current, group: event.target.value }))} placeholder="หมวด เช่น TIMO Past Papers" aria-label="หมวดข้อสอบเก่าใหม่" />
-            <input className={CONTROL_CLASS} value={newPastPaper.title} onChange={(event) => setNewPastPaper((current) => ({ ...current, title: event.target.value }))} placeholder="ชื่อชุด เช่น Heat Round 2026" aria-label="ชื่อชุดข้อสอบเก่าใหม่" />
-            <input className={CONTROL_CLASS} value={newPastPaper.detail} onChange={(event) => setNewPastPaper((current) => ({ ...current, detail: event.target.value }))} placeholder="รายละเอียด เช่น English Version" aria-label="รายละเอียดข้อสอบเก่าใหม่" />
-            <input className={CONTROL_CLASS} type="number" min="0" value={newPastPaper.price} onChange={(event) => setNewPastPaper((current) => ({ ...current, price: event.target.value }))} placeholder="ราคา" aria-label="ราคาข้อสอบเก่าใหม่" />
-            <Button type="submit" variant="outline" icon="plus" className="min-h-10 whitespace-nowrap sm:min-h-9 sm:text-xs">เพิ่มข้อสอบเก่า</Button>
-          </form>
+        <div className="admin-paper-table-wrap overflow-visible rounded-lg sm:overflow-auto">
+          <table className="admin-paper-table block w-full min-w-0 border-collapse text-left sm:table sm:min-w-[560px]">
+            <thead className="hidden sm:table-header-group">
+              <tr className="bg-[#f8f9fd] text-[10px] text-[#738098]">
+                <th className="px-3 py-2.5">กลุ่ม / รายการ</th>
+                <th className="px-3 py-2.5">ราคา</th>
+                <th className="px-3 py-2.5">สถานะ</th>
+                <th className="px-3 py-2.5">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody className="block space-y-2 sm:table-row-group sm:space-y-0">
+              {pastPaperCatalog.length ? pastPaperCatalog.map((paper) => {
+                const displayName = paper.name || paper.title;
+                return (
+                  <tr className="admin-paper-mobile-row grid min-w-0 grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-[#e7e9f1] bg-white p-3 text-[11px] text-[#485772] sm:table-row sm:rounded-none sm:border-0 sm:border-t sm:border-[#eef0f5] sm:bg-transparent sm:p-0" key={paper.id}>
+                    <td className="col-span-full min-w-0 px-0 py-0 sm:px-3 sm:py-2">
+                      <small className="block text-[9px] text-[#8390a4]">{paper.group}</small>
+                      <strong className="mt-0.5 block break-words text-[11px] text-[#374663]">{displayName}</strong>
+                    </td>
+                    <td className="min-w-0 px-0 py-0 sm:px-3 sm:py-2">
+                      <span className="mb-1 block text-[10px] text-[#7a879b] sm:hidden">ราคา</span>
+                      <label className="admin-paper-price flex w-full max-w-[125px] items-center gap-[5px] text-[#707d94]">
+                        <span>฿</span>
+                        <input
+                          className="h-10 w-full min-w-0 rounded-md border border-solid border-[#dfe3ed] bg-white px-2 text-sm text-[#394966] shadow-none outline-none focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none sm:h-8 sm:text-[11px]"
+                          aria-label={`ราคาของ ${displayName}`}
+                          type="number"
+                          min="0"
+                          value={paper.price}
+                          onChange={(event) => setPastPaperCatalog((current) => current.map((item) => item.id === paper.id ? { ...item, price: Math.max(0, Number(event.target.value) || 0) } : item))}
+                        />
+                      </label>
+                    </td>
+                    <td className="min-w-0 px-0 py-0 sm:px-3 sm:py-2">
+                      <span className="mb-1 block text-[10px] text-[#7a879b] sm:hidden">สถานะ</span>
+                      <span className={paper.active ? "schedule-open" : "closed-badge"}>{paper.active ? "เปิดขาย" : "ปิดขาย"}</span>
+                    </td>
+                    <td className="col-span-full min-w-0 px-0 py-0 sm:px-3 sm:py-2">
+                      <span className="mb-1 block text-[10px] text-[#7a879b] sm:hidden">จัดการ</span>
+                      <div className="admin-paper-actions flex items-center gap-[5px] whitespace-nowrap">
+                        <Button
+                          variant="outline"
+                          className={`admin-paper-toggle min-h-11 rounded-[9px] font-bold shadow-sm sm:min-h-9 sm:px-3 sm:text-[11px] ${paper.active ? "admin-paper-toggle-close border-[#dcb8cd] bg-[#fff3f9] text-[#9a416f] hover:border-[#bd78a2] hover:bg-[#ffe5f2] hover:text-[#802653]" : "admin-paper-toggle-open border-[#a2d5b8] bg-[#eaf8ef] text-[#116545] hover:border-[#65b88b] hover:bg-[#d7f1e0] hover:text-[#0b5438]"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8]`}
+                          icon={paper.active ? "close" : "check"}
+                          ariaLabel={`${paper.active ? "ปิดขาย" : "เปิดขาย"}ข้อสอบเก่า ${displayName}`}
+                          onClick={() => setPastPaperCatalog((current) => current.map((item) => item.id === paper.id ? { ...item, active: !item.active } : item))}
+                        >
+                          {paper.active ? "ปิดขาย" : "เปิดขาย"}
+                        </Button>
+                        <button
+                          type="button"
+                          className="admin-paper-delete grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-[#f0dce2] bg-[#fff8f9] text-[#a36572] transition-colors hover:border-[#e9b7c0] hover:bg-[#fff0f2] hover:text-[#a83f55] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d93972] sm:h-[30px] sm:w-[30px]"
+                          aria-label={`ลบข้อสอบเก่า ${paper.title || paper.name}`}
+                          title={`ลบข้อสอบเก่า ${paper.title || paper.name}`}
+                          onClick={() => onRemovePastPaper(paper)}
+                        >
+                          <Icon name="close" size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }) : (
+                <tr className="block">
+                  <td className="admin-paper-empty block px-3 py-[18px] text-center text-[#8491a4] sm:table-cell" colSpan="4">
+                    ยังไม่มีรายการข้อสอบเก่า · สามารถเพิ่มรายการได้ด้านล่าง
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="admin-add-paper mt-3 grid min-w-0 grid-cols-1 items-center gap-2 min-[701px]:grid-cols-[minmax(130px,.9fr)_minmax(170px,1.3fr)_110px_auto]">
+          <select className={CONTROL_CLASS} aria-label="กลุ่มข้อสอบเก่า" value={newPaperGroup} onChange={(event) => setNewPaperGroup(event.target.value)}>
+            {paperGroupOptions.map((group) => <option key={group}>{group}</option>)}
+          </select>
+          <input className={CONTROL_CLASS} aria-label="ชื่อรายการข้อสอบเก่าใหม่" placeholder="ชื่อข้อสอบเก่าใหม่" value={newPaperName} onChange={(event) => setNewPaperName(event.target.value)} />
+          <label className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#7a879b]">
+            <span>ราคา</span>
+            <input className={CONTROL_CLASS} type="number" min="0" value={newPaperPrice} onChange={(event) => setNewPaperPrice(event.target.value)} />
+          </label>
+          <Button className="min-h-11 whitespace-nowrap sm:min-h-9 sm:text-[11px]" variant="outline" disabled={!newPaperName.trim()} onClick={onAddPastPaper}>เพิ่มข้อสอบเก่า</Button>
+        </div>
+        <div className="admin-fee-foot mt-3.5 flex items-start gap-2 border-t border-[#edf0f5] pt-3 text-[10px] leading-[1.55] text-[#79869c]">
+          <span>รายการ ราคา และสถานะจะบันทึกอัตโนมัติ</span>
         </div>
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion
         title="ศูนย์สอบกลาง"
-        description="จัดการศูนย์สอบ Paper-Based, โปสเตอร์ศูนย์สอบ และสถานะการใช้งาน"
-        count={`${physicalCenters.filter((center) => center.active).length} ศูนย์`}
+        description="นำเข้า แก้ไข และจัดการสถานะศูนย์สอบ"
+        count={`${centerCatalog.length + (centerCatalog.some(isOnlineCenter) ? 0 : 1)} ศูนย์`}
         panelClassName="centers-card"
       >
-        <div className="grid min-w-0 gap-3.5">
-          <p className="m-0 flex items-center gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] px-3 py-2 text-xs text-[#3d4f70]">
-            <Icon name="info" size={15} />
-            <span><strong>{ONLINE_CENTER_CODE} — Online : Home Base</strong> เป็นศูนย์สอบออนไลน์เริ่มต้นและเปิดใช้งานเสมอ</span>
-          </p>
-          <CenterPosterSettings version={centerPosterVersion} onVersionChange={onCenterPosterVersionChange} notify={notify} />
-          <div className="catalog-center-list grid max-h-[420px] gap-2 overflow-auto pr-0.5">
-            {physicalCenters.map((center) => (
-              <div className={`catalog-center-row flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2e8f4] bg-white px-3 py-2.5${center.active ? "" : " opacity-60"}`} key={center.id}>
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <strong className="mono-number rounded-md bg-[#eef3fc] px-2 py-0.5 text-xs font-bold text-[#1d39a8]">{center.code}</strong>
-                  <span className="break-words text-sm font-medium text-[#0f1b44]">{center.name}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" className="min-h-9 px-3 text-xs" onClick={() => toggleCenter(center.id)}>{center.active ? "เปิดใช้งาน" : "ปิดใช้งาน"}</Button>
-                  <Button variant="text" icon="close" ariaLabel={`ลบศูนย์ ${center.name}`} onClick={() => removeCenter(center.id)}>ลบ</Button>
-                </div>
-              </div>
-            ))}
-          </div>
-          <form
-            className="catalog-center-add grid grid-cols-1 gap-2 rounded-[11px] border border-dashed border-[#c9d8f5] bg-[#f8fafe] p-3 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:items-center"
-            onSubmit={(event) => { event.preventDefault(); addCenter(); }}
-          >
-            <input className={CONTROL_CLASS} value={newCenter.code} onChange={(event) => setNewCenter((current) => ({ ...current, code: event.target.value.replace(/\D/g, "").slice(0, 3) }))} placeholder="รหัส 3 หลัก" aria-label="รหัสศูนย์สอบใหม่" />
-            <input className={CONTROL_CLASS} value={newCenter.name} onChange={(event) => setNewCenter((current) => ({ ...current, name: event.target.value }))} placeholder="ชื่อศูนย์สอบ เช่น 571 - โรงเรียนตัวอย่าง" aria-label="ชื่อศูนย์สอบใหม่" />
-            <Button type="submit" variant="outline" icon="plus" className="min-h-10 whitespace-nowrap sm:min-h-9 sm:text-xs">เพิ่มศูนย์สอบ</Button>
-          </form>
-        </div>
+        <CenterCatalogContent
+          centerCatalog={centerCatalog}
+          centerFile={centerFile}
+          centerPreview={centerPreview}
+          excludeCenterIssues={excludeCenterIssues}
+          onSetExcludeCenterIssues={setExcludeCenterIssues}
+          onStageCenterFile={onStageCenterFile}
+          onApplyCenterImport={onApplyCenterImport}
+          onSaveCenterEdit={onSaveCenterEdit}
+          onUpdateCenter={onUpdateCenter}
+          onDeactivateCenter={onDeactivateCenter}
+          newCenterCode={newCenterCode}
+          onNewCenterCodeChange={setNewCenterCode}
+          newCenterName={newCenterName}
+          onNewCenterNameChange={setNewCenterName}
+          onAddCenter={onAddCenter}
+          centerPosterVersion={centerPosterVersion}
+          onCenterPosterVersionChange={onCenterPosterVersionChange}
+        />
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion

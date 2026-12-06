@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { isOnlineCenter, ONLINE_CENTER_CODE } from "../../centers.js";
+import { useConfirm } from "../../ConfirmDialog.jsx";
+import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
+import { readWorkbook, worksheetRows } from "../../excel.js";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { FORM_PAST_PAPER_GROUPS } from "../applications/formCatalog.js";
 import { Button, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { CenterSelectionList } from "./CenterSelectionList.jsx";
 import { CatalogOptions } from "./CatalogOptions.jsx";
@@ -89,9 +92,16 @@ export function AdminRoundPage({
   notify,
 }) {
   // Form options state (used when pageMode === "form-options")
-  const [newCenter, setNewCenter] = useState({ code: "", name: "" });
+  const confirmAction = useConfirm();
+  const [centerFile, setCenterFile] = useState("");
+  const [centerPreview, setCenterPreview] = useState(null);
+  const [excludeCenterIssues, setExcludeCenterIssues] = useState(false);
+  const [newCenterCode, setNewCenterCode] = useState("");
+  const [newCenterName, setNewCenterName] = useState("");
   const [newCompetition, setNewCompetition] = useState({ short: "", name: "", subject: "Mathematics" });
-  const [newPastPaper, setNewPastPaper] = useState({ group: "Big Bay Bei Past Papers", title: "", detail: "", price: "250" });
+  const [newPaperGroup, setNewPaperGroup] = useState("Big Bay Bei Past Papers");
+  const [newPaperName, setNewPaperName] = useState("");
+  const [newPaperPrice, setNewPaperPrice] = useState("250");
   const [newPaymentAccount, setNewPaymentAccount] = useState({ bankName: "", accountName: "", accountNumber: "", category: "other", showInHeatForm: false, showInFinalForm: false });
 
   // Yearly creation modal state
@@ -163,24 +173,93 @@ export function AdminRoundPage({
   const activeGroup = yearlyGroups.find((group) => group.key === selectedGroupKey) || yearlyGroups[0] || null;
 
   // --- Form Options handlers (pageMode === "form-options") ---
-  function addCenter() {
-    const code = newCenter.code.trim();
-    const name = newCenter.name.trim();
-    if (!/^\d{3}$/.test(code) || !name) { notify("โปรดกรอกรหัสศูนย์สอบ 3 หลักและชื่อศูนย์สอบ"); return; }
+  const paperGroupOptions = [...new Set([
+    ...FORM_PAST_PAPER_GROUPS.map((group) => group.title),
+    ...pastPaperCatalog.map((paper) => paper.group),
+    newPaperGroup,
+  ].filter(Boolean))];
+
+  function stageCenterFile(file) {
+    if (!file) return;
+    setCenterFile(file.name);
+    setCenterPreview(null);
+    setExcludeCenterIssues(false);
+    readWorkbook(file).then((workbook) => {
+      const sheetName = workbook.Sheets.Center ? "Center" : "";
+      if (!sheetName) {
+        setCenterPreview({ centers: [], issues: [{ row: 1, message: "ไม่พบแผ่นงานชื่อ Center ในไฟล์" }] });
+        return;
+      }
+      setCenterPreview(parseCenterRows(worksheetRows(workbook, sheetName), centerCatalog));
+    }).catch(() => setCenterPreview({ centers: [], issues: [{ row: 1, message: "ไม่สามารถอ่านไฟล์ได้ โปรดตรวจสอบไฟล์ Excel แล้วเลือกไฟล์อีกครั้ง" }] }));
+  }
+
+  function applyCenterImport() {
+    if (!centerPreview?.centers?.length || (centerPreview.issues.length && !excludeCenterIssues)) return;
+    const importedByCode = new Map(centerPreview.centers.map((center) => [center.code, center]));
+    const importedIds = new Set(centerPreview.centers.map((center) => center.id));
+    setCenterCatalog((current) => {
+      const oldByCode = new Map(current.map((center) => [center.code, center]));
+      const merged = current.map((center) => {
+        const incoming = importedByCode.get(center.code);
+        return incoming ? { ...center, ...incoming, id: center.id, active: true } : { ...center, active: false };
+      });
+      centerPreview.centers.forEach((center) => {
+        if (!oldByCode.has(center.code)) merged.push(center);
+      });
+      return merged;
+    });
+    examCatalog.forEach((exam) => onUpdateExam?.(exam.id, { centerIds: (exam.centerIds || []).filter((id) => importedIds.has(id)) }));
+    setCenterPreview(null);
+    setCenterFile("");
+    setExcludeCenterIssues(false);
+    notify(`นำเข้าศูนย์สอบ ${centerPreview.centers.length} รายการแล้ว${centerPreview.issues.length ? ` · ข้าม ${centerPreview.issues.length} แถวที่เลือกไว้` : ""}`);
+  }
+
+  function updateCenter(id, key, value) {
+    setCenterCatalog((current) => current.map((center) => center.id === id ? { ...center, [key]: value } : center));
+  }
+
+  async function saveCenterEdit(center, draft) {
+    if (isOnlineCenter(center)) { notify("ศูนย์ Online : Home Base เป็นค่าเริ่มต้นและแก้ไขไม่ได้"); return false; }
+    const code = String(draft.code || "").trim();
+    const name = String(draft.name || "").trim();
+    if (!/^\d{3}$/.test(code)) { notify("รหัสศูนย์สอบต้องเป็นตัวเลข 3 หลัก"); return false; }
+    if (code === ONLINE_CENTER_CODE) { notify("รหัส 500 สงวนไว้สำหรับ Online : Home Base"); return false; }
+    if (!name) { notify("กรุณาระบุชื่อศูนย์สอบ"); return false; }
+    if (centerCatalog.some((item) => item.id !== center.id && item.code === code)) { notify("รหัสศูนย์สอบนี้มีอยู่แล้ว"); return false; }
+    if (code === center.code && name === center.name) return true;
+    if (!await confirmAction({
+      title: "ยืนยันบันทึกการแก้ไขศูนย์สอบ?",
+      message: `รหัส ${center.code} → ${code} · ชื่อ ${center.name} → ${name}`,
+      confirmLabel: "บันทึกการแก้ไข",
+    })) return false;
+    setCenterCatalog((current) => current.map((item) => item.id === center.id ? { ...item, code, name } : item));
+    notify("แก้ไขศูนย์สอบแล้ว · กำลังบันทึกอัตโนมัติ");
+    return true;
+  }
+
+  function addCenter(event) {
+    event?.preventDefault();
+    const code = newCenterCode.trim();
+    const name = newCenterName.trim();
+    if (!/^\d{3}$/.test(code)) { notify("รหัสศูนย์สอบต้องเป็นตัวเลข 3 หลัก"); return; }
     if (code === ONLINE_CENTER_CODE) { notify("รหัส 500 สงวนไว้สำหรับ Online : Home Base"); return; }
-    if (centerCatalog.some((center) => center.code === code)) { notify("มีรหัสศูนย์สอบนี้อยู่แล้ว"); return; }
+    if (!name) { notify("กรุณาระบุชื่อศูนย์สอบ"); return; }
+    if (centerCatalog.some((center) => center.code === code)) { notify("รหัสศูนย์สอบนี้มีอยู่แล้ว"); return; }
     setCenterCatalog((current) => [...current, { id: `center-${code}`, code, name, active: true }]);
-    setNewCenter({ code: "", name: "" });
-    notify(`เพิ่มศูนย์สอบ ${code} แล้ว · กด “บันทึกการตั้งค่า” เพื่อยืนยัน`);
+    setNewCenterCode("");
+    setNewCenterName("");
+    notify("เพิ่มศูนย์สอบแล้ว · กำลังบันทึกอัตโนมัติ");
   }
-  function toggleCenter(id) {
-    if (centerCatalog.find((center) => center.id === id && isOnlineCenter(center))) return;
-    setCenterCatalog((current) => current.map((center) => center.id === id ? { ...center, active: !center.active } : center));
+
+  async function deactivateCenter(center) {
+    if (isOnlineCenter(center)) { notify("ศูนย์ Online : Home Base เป็นค่าเริ่มต้นและลบไม่ได้"); return; }
+    if (!await confirmAction({ title: "ปิดใช้งานศูนย์สอบ?", message: `ศูนย์สอบ ${center.name} จะถูกนำออกจากรายการสอบที่ใช้อยู่`, confirmLabel: "ปิดใช้งาน", tone: "danger" })) return;
+    setCenterCatalog((current) => current.map((item) => item.id === center.id ? { ...item, active: false } : item));
+    examCatalog.forEach((exam) => onUpdateExam?.(exam.id, { centerIds: (exam.centerIds || []).filter((id) => id !== center.id) }));
   }
-  function removeCenter(id) {
-    if (centerCatalog.find((center) => center.id === id && isOnlineCenter(center))) return;
-    setCenterCatalog((current) => current.filter((center) => center.id !== id));
-  }
+
   function addCompetitionChoice() {
     const short = newCompetition.short.trim();
     const name = newCompetition.name.trim() || short;
@@ -198,28 +277,20 @@ export function AdminRoundPage({
     if (examCatalog.some((exam) => exam.competitionId === id)) { notify("ไม่สามารถลบรายการสอบที่ถูกใช้ในรอบสอบได้"); return; }
     setCompetitionCatalog((current) => current.filter((item) => item.id !== id));
   }
+
   function addPastPaper() {
-    const group = newPastPaper.group.trim();
-    const title = newPastPaper.title.trim();
-    const detail = newPastPaper.detail.trim();
-    const price = Math.max(0, Number(newPastPaper.price) || 0);
-    if (!group || !title) { notify("โปรดกรอกหมวดหมู่และชื่อชุดข้อสอบเก่า"); return; }
-    const id = `paper-${Date.now()}`;
-    setPastPaperCatalog((current) => [...current, { id, competitionId: null, group, title, detail, name: detail ? `${title} — ${detail}` : title, price, active: true }]);
-    setNewPastPaper((current) => ({ ...current, title: "", detail: "" }));
+    const trimmed = newPaperName.trim();
+    if (!trimmed) return;
+    const competitionId = FORM_PAST_PAPER_GROUPS.find((group) => group.title === newPaperGroup)?.id || null;
+    setPastPaperCatalog((current) => [...current, { id: `paper-${Date.now()}`, competitionId, group: newPaperGroup, title: trimmed, detail: "", name: trimmed, price: Math.max(0, Number(newPaperPrice) || 0), active: true }]);
+    setNewPaperName("");
+    notify("เพิ่มรายการแล้ว · กำลังบันทึกอัตโนมัติ");
   }
-  function updatePastPaper(id, key, value) {
-    setPastPaperCatalog((current) => current.map((paper) => {
-      if (paper.id !== id) return paper;
-      const next = { ...paper, [key]: value };
-      return { ...next, name: next.detail ? `${next.title} — ${next.detail}` : next.title };
-    }));
-  }
-  function togglePastPaperActive(id) {
-    setPastPaperCatalog((current) => current.map((paper) => paper.id === id ? { ...paper, active: !paper.active } : paper));
-  }
-  function removePastPaper(id) {
-    setPastPaperCatalog((current) => current.filter((paper) => paper.id !== id));
+
+  async function removePastPaper(paper) {
+    if (!await confirmAction({ title: "ลบข้อสอบเก่า?", message: paper.title || paper.name, confirmLabel: "ลบข้อสอบเก่า", tone: "danger" })) return;
+    setPastPaperCatalog((current) => current.filter((item) => item.id !== paper.id));
+    notify(`นำ ${paper.title || paper.name} ออกจากรายการแล้ว · กำลังบันทึกอัตโนมัติ`);
   }
   function updatePaymentAccount(id, key, value) {
     setPaymentAccounts((current) => current.map((account) => {
@@ -461,26 +532,39 @@ export function AdminRoundPage({
         ) : null}
         <CatalogOptions
           centerCatalog={centerCatalog}
-          newCenter={newCenter}
-          setNewCenter={setNewCenter}
-          addCenter={addCenter}
-          toggleCenter={toggleCenter}
-          removeCenter={removeCenter}
+          centerFile={centerFile}
+          centerPreview={centerPreview}
+          excludeCenterIssues={excludeCenterIssues}
+          setExcludeCenterIssues={setExcludeCenterIssues}
+          onStageCenterFile={stageCenterFile}
+          onApplyCenterImport={applyCenterImport}
+          onSaveCenterEdit={saveCenterEdit}
+          onUpdateCenter={updateCenter}
+          onDeactivateCenter={deactivateCenter}
+          newCenterCode={newCenterCode}
+          setNewCenterCode={setNewCenterCode}
+          newCenterName={newCenterName}
+          setNewCenterName={setNewCenterName}
+          onAddCenter={addCenter}
           centerPosterVersion={centerPosterVersion}
           onCenterPosterVersionChange={onCenterPosterVersionChange}
           pastPaperCatalog={pastPaperCatalog}
+          setPastPaperCatalog={setPastPaperCatalog}
+          paperGroupOptions={paperGroupOptions}
+          newPaperGroup={newPaperGroup}
+          setNewPaperGroup={setNewPaperGroup}
+          newPaperName={newPaperName}
+          setNewPaperName={setNewPaperName}
+          newPaperPrice={newPaperPrice}
+          setNewPaperPrice={setNewPaperPrice}
+          onAddPastPaper={addPastPaper}
+          onRemovePastPaper={removePastPaper}
           competitionCatalog={competitionCatalog}
           newCompetition={newCompetition}
           setNewCompetition={setNewCompetition}
           addCompetitionChoice={addCompetitionChoice}
           updateCompetitionChoice={updateCompetitionChoice}
           removeCompetitionChoice={removeCompetitionChoice}
-          newPastPaper={newPastPaper}
-          setNewPastPaper={setNewPastPaper}
-          addPastPaper={addPastPaper}
-          updatePastPaper={updatePastPaper}
-          togglePastPaperActive={togglePastPaperActive}
-          removePastPaper={removePastPaper}
           paymentAccounts={paymentAccounts}
           newPaymentAccount={newPaymentAccount}
           setNewPaymentAccount={setNewPaymentAccount}
@@ -490,7 +574,6 @@ export function AdminRoundPage({
           removePaymentAccount={removePaymentAccount}
           saveCatalogOptions={onSaveCatalog}
           catalogSaveState={catalogSaveState}
-          notify={notify}
         />
       </div>
     );
