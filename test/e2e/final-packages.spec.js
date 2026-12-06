@@ -38,14 +38,14 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   const fields=page.locator('.final-package-fields');
   await expect(fields).toBeVisible();
   await expect(page.locator('.competition-format-picker')).toHaveCount(0);
-  await fields.getByRole('radio',{name:/Onsite \+ เข้าร่วมรับรางวัล/}).check();
+  await fields.getByRole('radio',{name:/Full Student/}).check();
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
   for(let i=1;i<=4;i++)await fields.getByRole('button',{name:'เพิ่ม Guest',exact:true}).click();
   await expect(fields.getByRole('button',{name:'เพิ่ม Guest',exact:true})).toBeDisabled();
   await fields.getByRole('radio',{name:/Online/}).check();
   await expect(fields.locator('.final-guest-row')).toHaveCount(0);
   await expect(page.locator('.payment-total-grand strong')).toHaveText('฿4,500');
-  await fields.getByRole('radio',{name:/Onsite \+ เข้าร่วมรับรางวัล/}).check();
+  await fields.getByRole('radio',{name:/Full Student/}).check();
   for(let i=1;i<=2;i++){
     await fields.getByRole('button',{name:'เพิ่ม Guest',exact:true}).click();
     await fields.getByLabel(`ชื่อภาษาอังกฤษ Guest ${i}`,{exact:true}).fill(`Parent${i}`);
@@ -92,7 +92,7 @@ test('TIMO offers only its two onsite packages and the new form stays within mob
   const fields=page.locator('.final-package-fields');
   await expect(fields.getByRole('radio')).toHaveCount(2);
   await expect(fields.getByRole('radio',{name:/Online/})).toHaveCount(0);
-  await fields.getByRole('radio',{name:/^Onsite ฿4,500/}).check();
+  await fields.getByRole('radio',{name:/Competition Only.*฿4,500/}).check();
   await expect(fields.getByRole('button',{name:'เพิ่ม Guest',exact:true})).toHaveCount(0);
   await expect(page.locator('.payment-total-grand strong')).toHaveText('฿4,500');
   for(const width of [320,768,1024,1440]){
@@ -112,15 +112,111 @@ test('admin edits round-specific package and Guest prices instead of format pric
   const editor=page.locator('.admin-single-round-editor');
   const fields=editor.locator('.final-package-price-fields');
   await expect(fields).toBeVisible();
-  await expect(fields.getByRole('spinbutton')).toHaveCount(3);
+  await expect(fields.getByRole('spinbutton')).toHaveCount(4);
   await expect(editor.locator('.admin-round-price-edit')).toHaveCount(0);
-  await fields.getByLabel('ราคาแพ็กเกจ Onsite + เข้าร่วมรับรางวัล',{exact:true}).fill('8900');
-  await fields.getByLabel('ราคา Guest ต่อคน',{exact:true}).fill('4700');
+  await fields.getByLabel('ราคาแพ็กเกจ Full Student (สอบและเข้าร่วมรับรางวัล)',{exact:true}).fill('8900');
+  await fields.getByLabel('ราคา Guest ต่อผู้ติดตาม 1 คน',{exact:true}).fill('4700');
   const saved=page.waitForResponse(response=>response.url().endsWith(`/api/admin/exams/${fixture.roundId}`)&&response.request().method()==='PATCH'&&response.ok());
   await editor.getByRole('button',{name:'ยืนยันกำหนดการ',exact:true}).click();await saved;
   await page.reload();
   await page.getByRole('button',{name:'BBB · 2569'}).click();
   await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button',{name:'ตั้งค่ารอบ',exact:true}).click();
-  await expect(page.locator('.final-package-price-fields').getByLabel('ราคาแพ็กเกจ Onsite + เข้าร่วมรับรางวัล',{exact:true})).toHaveValue('8900');
-  await expect(page.locator('.final-package-price-fields').getByLabel('ราคา Guest ต่อคน',{exact:true})).toHaveValue('4700');
+  await expect(page.locator('.final-package-price-fields').getByLabel('ราคาแพ็กเกจ Full Student (สอบและเข้าร่วมรับรางวัล)',{exact:true})).toHaveValue('8900');
+  await expect(page.locator('.final-package-price-fields').getByLabel('ราคา Guest ต่อผู้ติดตาม 1 คน',{exact:true})).toHaveValue('4700');
+});
+
+test('unified Final 4-field pricing: validates blank/Guest-only, shows only configured packages (0=ฟรี), hides blank/Guest, and blocks unconfigured API submits', async ({ page }) => {
+  const fixture = await createSchoolFinalFixture();
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
+  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  const card = page.locator(`[id="admin-exam-${fixture.roundId}"]`);
+  await card.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  const editor = page.locator('.admin-single-round-editor');
+  const fields = editor.locator('.final-package-price-fields');
+
+  const compInput = fields.getByLabel('ราคาแพ็กเกจ Competition Only (เฉพาะสอบ)', { exact: true });
+  const fullInput = fields.getByLabel('ราคาแพ็กเกจ Full Student (สอบและเข้าร่วมรับรางวัล)', { exact: true });
+  const onlineInput = fields.getByLabel('ราคาแพ็กเกจ Online', { exact: true });
+  const guestInput = fields.getByLabel('ราคา Guest ต่อผู้ติดตาม 1 คน', { exact: true });
+
+  // 1. All 4 blank -> blocked by inline validation
+  await compInput.fill('');
+  await fullInput.fill('');
+  await onlineInput.fill('');
+  await guestInput.fill('');
+  await editor.getByRole('button', { name: 'บันทึกร่าง', exact: true }).click();
+  await expect(editor.getByRole('alert').first()).toContainText('อย่างน้อย 1 ช่อง');
+
+  // 2. Guest-only -> draft saves, card shows blocker, confirm_schedule blocked
+  await guestInput.fill('4500');
+  const draftSaved = page.waitForResponse((res) => res.url().endsWith(`/api/admin/exams/${fixture.roundId}`) && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'บันทึกร่าง', exact: true }).click();
+  await draftSaved;
+  await expect(card).toContainText('มีเฉพาะราคา Guest');
+
+  await card.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
+  await expect(editor.getByRole('alert').first()).toContainText('มีเฉพาะราคา Guest');
+
+  // 3. Configure ONLY Competition Only = 0 (free) and blank Guest -> confirm schedule opens!
+  await compInput.fill('0');
+  await fullInput.fill('');
+  await onlineInput.fill('');
+  await guestInput.fill('');
+  const freeSaved = page.waitForResponse((res) => res.url().endsWith(`/api/admin/exams/${fixture.roundId}`) && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
+  await freeSaved;
+  await expect(card).toContainText('Competition Only ฟรี');
+
+  // Candidate opens Final form -> sees ONLY Competition Only showing "ฟรี", NO Full Student, NO Online, NO Guest
+  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
+  await makeHeatSelfOwned(fixture.heatApplicationId);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
+  await expect(page).toHaveURL(/\/apply\/final/);
+  const appFields = page.locator('.final-package-fields');
+  await expect(appFields.getByRole('radio')).toHaveCount(1);
+  await expect(appFields.getByRole('radio', { name: /Competition Only.*ฟรี/ })).toBeVisible();
+  await expect(appFields.getByRole('radio', { name: /Full Student/ })).toHaveCount(0);
+  await expect(appFields.getByRole('radio', { name: /Online/ })).toHaveCount(0);
+  await appFields.getByRole('radio', { name: /Competition Only/ }).check();
+  await expect(appFields.locator('.final-guest-section')).toHaveCount(0);
+  await expect(page.locator('.competition-fee strong')).toHaveText('ฟรี');
+
+  // Direct API submission with unconfigured online package -> 400 rejected!
+  const rejectedOnline = await page.request.post('/api/applications/submit', {
+    data: {
+      source: 'final',
+      sourceHeatApplicationId: fixture.heatApplicationId,
+      sourceApplicationItemId: fixture.heatApplicationItemId,
+      applicant: { firstNameEn: fixture.firstName, lastNameEn: fixture.lastName, dateOfBirth: '2017-01-01', schoolName: 'Browser School', contactEmail: fixture.contactEmail, contactPhone: '0812345678' },
+      items: [{ roundId: fixture.roundId, gradeId: fixture.gradeId, format: 'online', centerId: 'center-500', examEmail: 'student@example.test', packageCode: 'online', shirtSize: 'M', guests: [] }],
+      slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
+      certificatePhoto: { fileName: 'photo.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
+    },
+  });
+  expect(rejectedOnline.status()).toBe(400);
+
+  // 4. Switch round to Full Student = 7900 + Guest = 4500 only -> candidate sees ONLY Full Student + Guest add-on
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
+  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  await compInput.fill('');
+  await fullInput.fill('7900');
+  await onlineInput.fill('');
+  await guestInput.fill('4500');
+  const fullSaved = page.waitForResponse((res) => res.url().endsWith(`/api/admin/exams/${fixture.roundId}`) && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
+  await fullSaved;
+
+  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
+  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
+  await expect(page).toHaveURL(/\/apply\/final/);
+  await expect(appFields.getByRole('radio')).toHaveCount(1);
+  await expect(appFields.getByRole('radio', { name: /Full Student.*฿7,900/ })).toBeVisible();
+  await appFields.getByRole('radio', { name: /Full Student/ }).check();
+  await expect(appFields.locator('.final-guest-section')).toBeVisible();
+  await appFields.getByRole('button', { name: 'เพิ่ม Guest', exact: true }).click();
+  await expect(page.locator('.payment-total-grand strong')).toHaveText('฿12,400');
 });

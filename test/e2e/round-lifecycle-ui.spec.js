@@ -69,6 +69,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await expect(editor.getByLabel('ชื่อสถานที่จัดสอบ')).toBeVisible();
   await expect(editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]')).toBeVisible();
   await editor.getByLabel('ชื่อสถานที่จัดสอบ').fill('Centara Grand Bangkok');
+  await editor.getByLabel('ราคาแพ็กเกจ Competition Only (เฉพาะสอบ)', { exact: true }).fill('4500');
   await editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]').getByLabel('อัปโหลดตารางไซซ์เสื้อ', { exact: true }).setInputFiles({ name: 'chart.png', mimeType: 'image/png', buffer: png });
   await expect(editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]').getByRole('img', { name: 'ตารางไซซ์เสื้อ', exact: true })).toBeVisible();
   const finalDraftSaved = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());

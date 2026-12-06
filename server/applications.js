@@ -330,6 +330,8 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
         scheduleConfirmed: round.schedule_confirmed,
         manualOpenOverride: round.manual_open_override,
         finalManuallyClosed: round.final_manually_closed,
+        venueName: round.venue_name,
+        ...finalPackageCatalogFields(round),
         sourceResultsPublished: sourcePublished,
       }, { today });
       if (!lifecycle.isOpen) {
@@ -444,7 +446,7 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
     const snapshot = { competitionId: round.competition_id, competition: round.competition_name, short: round.short_name, roundId: round.id, roundTitle: round.title, year: round.year, grade: round.grade_label, venueName: round.venue_name || null, center: { id: round.center_id, code: round.center_code, name: centerName }, format: input.format, fee: money(fee), ...(finalSelection ? {package:{code:finalSelection.code,label:finalSelection.label,basePrice:finalSelection.basePrice,guestPrice:finalSelection.guestPrice}} : {}) };
     await client.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,online_exam_email,fee_satang,snapshot,duplicate_key,shirt_size,final_package_code,final_package_price_satang,final_guest_price_satang,final_guests)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [application.rows[0].id, input.roundId, input.gradeId, input.format, input.centerId, input.format === 'online' ? input.examEmail : null, fee, snapshot, key,
-        finalSelection?.shirtSize || null, finalSelection?.code || null, finalSelection ? Math.round(finalSelection.basePrice*100) : null, finalSelection ? Math.round(finalSelection.guestPrice*100) : null, JSON.stringify(finalSelection?.guests || [])]);
+        finalSelection?.shirtSize || null, finalSelection?.code || null, finalSelection ? Math.round(finalSelection.basePrice*100) : null, finalSelection && finalSelection.guestPrice != null ? Math.round(finalSelection.guestPrice*100) : null, JSON.stringify(finalSelection?.guests || [])]);
     if (finalInvitationId && status !== 'draft') {
       const claimed = await client.query('UPDATE final_invitations SET claimed_application_id=$1 WHERE id=$2 AND claimed_application_id IS NULL', [application.rows[0].id, finalInvitationId]);
       if (!claimed.rowCount) throw invalid('Final eligibility was already used by another application', 409);
@@ -1383,7 +1385,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       const priorHeatNumbered = currentItems.some((item) => item.round_type === 'HEAT' && item.exam_number);
       for (const item of prepared) {
         const selection=item.finalSelection;
-        const finalColumns=selection ? [selection.shirtSize,selection.code,Math.round(selection.basePrice*100),Math.round(selection.guestPrice*100),JSON.stringify(selection.guests)] : [item.prior?.shirt_size || null,item.prior?.final_package_code || null,item.prior?.final_package_price_satang ?? null,item.prior?.final_guest_price_satang ?? null,JSON.stringify(item.prior?.final_guests || [])];
+        const finalColumns=selection ? [selection.shirtSize,selection.code,Math.round(selection.basePrice*100),selection.guestPrice == null ? null : Math.round(selection.guestPrice*100),JSON.stringify(selection.guests)] : [item.prior?.shirt_size || null,item.prior?.final_package_code || null,item.prior?.final_package_price_satang ?? null,item.prior?.final_guest_price_satang ?? null,JSON.stringify(item.prior?.final_guests || [])];
         if (item.retained) {
           const oldFee = Number(item.prior.fee_satang);
           if (item.feeSatang < oldFee) adjustmentIncrease += oldFee - item.feeSatang;

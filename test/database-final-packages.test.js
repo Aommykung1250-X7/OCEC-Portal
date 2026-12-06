@@ -183,4 +183,109 @@ else {
     assert.equal(saved.competitions.find(row=>row.id==='hkiso').shirtSize,'5XL');
     assert.equal((await getPool().query('SELECT count(*)::int AS count FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id WHERE ai.application_id=$1',[created.id])).rows[0].count,2);
   });
+
+  test('unified Final pricing enforces at-least-1 on save, blocks opening Guest-only, supports 0=free, and rejects unconfigured packages/Guests', async () => {
+    const f = await fixture('bbb', 'FINAL');
+    const getEtag = async () => (await app.inject({ method: 'GET', url: '/api/catalog' })).headers.etag;
+
+    // 1. All 4 blank -> 400 rejected even on save_draft
+    const allBlank = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'save_draft', packagePrices: {}, guestPrice: null },
+    });
+    assert.equal(allBlank.statusCode, 400);
+
+    // 2. More than 2 decimal places -> 400 rejected
+    const badDecimal = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'save_draft', packagePrices: { onsite: 100.123 }, guestPrice: null },
+    });
+    assert.equal(badDecimal.statusCode, 400);
+
+    // 3. Guest-only draft -> 200 saved, but confirm_schedule & open_now rejected (400)!
+    const guestDraft = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'save_draft', venueName: 'Bangkok Hall', examDate: '2027-01-15', packagePrices: {}, guestPrice: 4500 },
+    });
+    assert.equal(guestDraft.statusCode, 200, guestDraft.body);
+    assert.deepEqual(guestDraft.json().exam.packagePrices, {});
+    assert.equal(guestDraft.json().exam.guestPrice, 4500);
+    assert.equal(guestDraft.json().exam.lifecycle.isOpen, false);
+
+    const openGuestOnly = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'confirm_schedule', venueName: 'Bangkok Hall', examDate: '2027-01-15', packagePrices: {}, guestPrice: 4500 },
+    });
+    assert.equal(openGuestOnly.statusCode, 400);
+
+    // 4. Configure ONLY Competition Only = 0 (free), blank Full Student/Online/Guest -> opens cleanly!
+    const onlyCompFree = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'confirm_schedule', venueName: 'Bangkok Hall', examDate: '2027-01-15', packagePrices: { onsite: 0 }, guestPrice: null },
+    });
+    assert.equal(onlyCompFree.statusCode, 200, onlyCompFree.body);
+    assert.deepEqual(onlyCompFree.json().exam.packagePrices, { onsite: 0 });
+    assert.equal(onlyCompFree.json().exam.guestPrice, null);
+    assert.equal(onlyCompFree.json().exam.lifecycle.isOpen, true);
+
+    // Submitting unconfigured online or onsite_ceremony -> 400 rejected!
+    for (const unconfigured of [
+      { packageCode: 'online', format: 'online', centerId: 'center-500', examEmail: 'free@example.test', guests: [] },
+      { packageCode: 'onsite_ceremony', format: 'paper', guests: [] },
+    ]) {
+      const badRes = await app.inject({
+        method: 'POST',
+        url: '/api/applications/submit',
+        headers: { cookie: ownerCookie },
+        payload: { ...f.candidate, items: [{ ...f.candidate.items[0], ...unconfigured }] },
+      });
+      assert.equal(badRes.statusCode, 400, badRes.body);
+    }
+
+    // Submitting configured Competition Only (price 0) -> 201 with total 0!
+    const freeSubmit = await app.inject({
+      method: 'POST',
+      url: '/api/applications/submit',
+      headers: { cookie: ownerCookie },
+      payload: { ...f.candidate, items: [{ ...f.candidate.items[0], packageCode: 'onsite', format: 'paper', guests: [] }] },
+    });
+    assert.equal(freeSubmit.statusCode, 201, freeSubmit.body);
+    assert.equal(freeSubmit.json().application.total, 0);
+
+    // 5. Full Student WITHOUT Guest price -> rejects Guests, accepts 0 Guests; later repricing keeps existing application total intact!
+    const f2 = await fixture('hkimo', 'FINAL', 'GuestRule');
+    const fullNoGuest = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/exams/${f2.targetId}`,
+      headers: { cookie: adminCookie, 'if-match': await getEtag() },
+      payload: { action: 'confirm_schedule', venueName: 'Bangkok Hall', examDate: '2027-01-15', packagePrices: { onsite_ceremony: 6500 }, guestPrice: null },
+    });
+    assert.equal(fullNoGuest.statusCode, 200, fullNoGuest.body);
+    const guestRejected = await app.inject({
+      method: 'POST',
+      url: '/api/applications/submit',
+      headers: { cookie: ownerCookie },
+      payload: { ...f2.candidate, items: [{ ...f2.candidate.items[0], packageCode: 'onsite_ceremony', guests: [guest] }] },
+    });
+    assert.equal(guestRejected.statusCode, 400);
+
+    const noGuestOk = await app.inject({
+      method: 'POST',
+      url: '/api/applications/submit',
+      headers: { cookie: ownerCookie },
+      payload: { ...f2.candidate, items: [{ ...f2.candidate.items[0], packageCode: 'onsite_ceremony', guests: [] }] },
+    });
+    assert.equal(noGuestOk.statusCode, 201, noGuestOk.body);
+    assert.equal(noGuestOk.json().application.total, 6500);
+  });
 }

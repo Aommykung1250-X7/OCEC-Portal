@@ -636,13 +636,17 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
       const finalManuallyClosed = exam.finalManuallyClosed !== undefined ? Boolean(exam.finalManuallyClosed) : false;
       const sourcePublished = await hasSourceResultsPublished(client, competitionId, year, type);
       const venueName = type === 'HEAT' ? null : (String(exam.venueName || '').trim().slice(0, 255) || null);
-      const finalPrices = finalPackagePriceColumns(competitionId, type, exam);
+      const finalPrices = finalPackagePriceColumns(competitionId, type, exam, {
+        requireAtLeastOne: Boolean(exam.scheduleConfirmed !== false),
+        requireStudentPackage: Boolean(scheduleConfirmed && !finalManuallyClosed),
+      });
       const lifecycle = computeRoundLifecycle({
         competitionId, year, roundType: type, openDate: openDate || '', closeDate: closeDate || '',
         examDate: isoDate(exam.examDate, 'Exam date') || '', scheduleConfirmed, manualOpenOverride,
         finalManuallyClosed, venueName, centerIds: selectedCenters,
         prices: exam.prices || { paperBased: 0, onlineExam: 0 },
-        packagePrices: exam.packagePrices, guestPrice: exam.guestPrice,
+        packagePrices: finalPrices.hasPricingUpdate ? finalPrices.normalized.packagePrices : exam.packagePrices,
+        guestPrice: finalPrices.hasPricingUpdate ? finalPrices.normalized.guestPrice : exam.guestPrice,
         sourceResultsPublished: sourcePublished,
       }, { today });
 
@@ -733,14 +737,18 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
     const closeDate = isoDate(exam.closeDate, 'Registration close date');
     if (openDate && closeDate && openDate > closeDate) throw fail(`Opening date must be on or before the registration close date for ${title}`);
     roundIds.add(id);
+    const scheduleConfirmed = exam.scheduleConfirmed !== undefined ? Boolean(exam.scheduleConfirmed) : Boolean(openDate && closeDate);
     return {
       id, competitionId, title, year, type,
-      finalPrices: finalPackagePriceColumns(competitionId, type, exam),
+      finalPrices: finalPackagePriceColumns(competitionId, type, exam, {
+        requireAtLeastOne: scheduleConfirmed,
+        requireStudentPackage: false,
+      }),
       openDate, closeDate,
       editCloseDate: isoDate(exam.editCloseDate, 'Edit close date'), examDate: isoDate(exam.examDate, 'Exam date'),
       finalConfirmCloseDate: type === 'FINAL' ? isoDate(exam.closeDate, 'Registration close date') : isoDate(exam.finalConfirmCloseDate, 'Final confirmation close date'),
       examStartTime: timeValue(exam.examStartTime, 'Exam start time'), examEndTime: timeValue(exam.examEndTime, 'Exam end time'),
-      scheduleConfirmed: exam.scheduleConfirmed !== undefined ? Boolean(exam.scheduleConfirmed) : Boolean(openDate && closeDate),
+      scheduleConfirmed,
       manualOpenOverride: Boolean(exam.manualOpenOverride),
       finalManuallyClosed: Boolean(exam.finalManuallyClosed),
       venueName: type === 'HEAT' ? null : (String(exam.venueName || '').trim().slice(0, 255) || null),
@@ -827,12 +835,18 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
         schedule_confirmed=excluded.schedule_confirmed,manual_open_override=excluded.manual_open_override,
         final_manually_closed=excluded.final_manually_closed,is_open=excluded.is_open,venue_name=coalesce(excluded.venue_name,exam_rounds.venue_name),
         accent=excluded.accent,logo_data_url=excluded.logo_data_url,
-        paper_price_satang=excluded.paper_price_satang,online_price_satang=excluded.online_price_satang,description=excluded.description,final_package_prices=coalesce(excluded.final_package_prices,exam_rounds.final_package_prices),final_guest_price_satang=coalesce(excluded.final_guest_price_satang,exam_rounds.final_guest_price_satang),active=true,updated_at=now()`,
+        paper_price_satang=excluded.paper_price_satang,online_price_satang=excluded.online_price_satang,description=excluded.description,
+        final_package_prices=CASE WHEN $25 THEN excluded.final_package_prices ELSE exam_rounds.final_package_prices END,
+        final_guest_price_satang=CASE WHEN $25 THEN excluded.final_guest_price_satang ELSE exam_rounds.final_guest_price_satang END,
+        active=true,updated_at=now()`,
       [exam.id, exam.competitionId, exam.title, exam.year, exam.type, exam.openDate, exam.closeDate, exam.editCloseDate, exam.examDate,
         exam.examStartTime, exam.examEndTime, exam.finalConfirmCloseDate, exam.scheduleConfirmed, exam.manualOpenOverride, exam.finalManuallyClosed,
         Boolean(exam.scheduleConfirmed && exam.openDate && exam.closeDate && exam.openDate <= today && today <= exam.closeDate && !exam.finalManuallyClosed),
         exam.venueName, exam.accent, exam.logo || null,
-        exam.paperPrice, exam.onlinePrice, exam.description, exam.finalPrices.packagePrices ?? null, exam.finalPrices.guestPrice ?? null]);
+        exam.paperPrice, exam.onlinePrice, exam.description,
+        exam.finalPrices.hasPricingUpdate ? exam.finalPrices.packagePrices : null,
+        exam.finalPrices.hasPricingUpdate ? exam.finalPrices.guestPrice : null,
+        Boolean(exam.finalPrices.hasPricingUpdate)]);
       await client.query('DELETE FROM exam_round_grades WHERE exam_round_id=$1', [exam.id]);
       for (const gradeId of exam.gradeIds) await client.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [exam.id, gradeId]);
       await client.query('DELETE FROM exam_round_centers WHERE exam_round_id=$1', [exam.id]);
@@ -932,8 +946,16 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
       : Number(roundBefore.online_price_satang) / 100;
 
     const existingPkgFields = finalPackageCatalogFields(roundBefore);
-    const nextPackagePrices = Object.hasOwn(patch, 'packagePrices') ? patch.packagePrices : existingPkgFields.packagePrices;
-    const nextGuestPrice = Object.hasOwn(patch, 'guestPrice') ? patch.guestPrice : existingPkgFields.guestPrice;
+    const hasFinalPricingPatch = roundBefore.round_type !== 'HEAT' && (Object.hasOwn(patch, 'packagePrices') || Object.hasOwn(patch, 'guestPrice'));
+    const parsedFinalPrices = hasFinalPricingPatch
+      ? finalPackagePriceColumns(roundBefore.competition_id, roundBefore.round_type, patch, {
+        existing: existingPkgFields,
+        requireAtLeastOne: true,
+        requireStudentPackage: false,
+      })
+      : { hasPricingUpdate: false };
+    const nextPackagePrices = parsedFinalPrices.hasPricingUpdate ? parsedFinalPrices.normalized.packagePrices : existingPkgFields.packagePrices;
+    const nextGuestPrice = parsedFinalPrices.hasPricingUpdate ? parsedFinalPrices.normalized.guestPrice : existingPkgFields.guestPrice;
 
     const sourcePublished = await hasSourceResultsPublished(client, roundBefore.competition_id, roundBefore.year, roundBefore.round_type);
 
@@ -1011,9 +1033,15 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
         if (!sourcePublished) {
           throw fail(roundBefore.round_type === 'FINAL_X' ? 'รอประกาศผล Final ก่อนเปิดรับสมัคร' : 'รอประกาศผล Heat ก่อนเปิดรับสมัคร', 409);
         }
+        const configBlockers = getRoundConfigBlockers(candidateForValidation);
+        if (configBlockers.length) throw fail(configBlockers[0], 400);
         nextScheduleConfirmed = true;
       } else {
         nextManualOpenOverride = false;
+      }
+    } else if (roundBefore.round_type !== 'HEAT' && parsedFinalPrices.hasPricingUpdate && (nextScheduleConfirmed || nextManualOpenOverride) && !nextManualClosed) {
+      if (Object.keys(parsedFinalPrices.normalized.packagePrices).length === 0) {
+        throw fail('มีเฉพาะราคา Guest · กรุณาตั้งราคาอย่างน้อย 1 แพ็กเกจสำหรับผู้สมัคร (Competition Only, Full Student หรือ Online) ก่อนเปิดรับสมัคร', 400);
       }
     }
 
@@ -1075,35 +1103,11 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
         assignments.push(`online_price_satang=$${values.length}`);
       }
     }
-    const allowPartialDraftPrices = action === 'save_draft';
-    if (roundBefore.round_type !== 'HEAT') {
-      if (allowPartialDraftPrices && (Object.hasOwn(patch, 'packagePrices') || Object.hasOwn(patch, 'guestPrice'))) {
-        if (Object.hasOwn(patch, 'packagePrices')) {
-          const sanitized = {};
-          for (const [k, v] of Object.entries(patch.packagePrices || {})) {
-            if (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0) {
-              sanitized[k] = Math.round(Number(v) * 100);
-            }
-          }
-          values.push(Object.keys(sanitized).length ? JSON.stringify(sanitized) : null);
-          assignments.push(`final_package_prices=$${values.length}::jsonb`);
-        }
-        if (Object.hasOwn(patch, 'guestPrice')) {
-          const gp = patch.guestPrice;
-          values.push(gp !== '' && gp !== null && gp !== undefined && Number.isFinite(Number(gp)) && Number(gp) >= 0 ? Math.round(Number(gp) * 100) : null);
-          assignments.push(`final_guest_price_satang=$${values.length}`);
-        }
-      } else {
-        const finalPrices = finalPackagePriceColumns(roundBefore.competition_id, roundBefore.round_type, patch);
-        if (finalPrices.packagePrices !== undefined) {
-          values.push(finalPrices.packagePrices);
-          assignments.push(`final_package_prices=$${values.length}`);
-        }
-        if (finalPrices.guestPrice !== undefined) {
-          values.push(finalPrices.guestPrice);
-          assignments.push(`final_guest_price_satang=$${values.length}`);
-        }
-      }
+    if (roundBefore.round_type !== 'HEAT' && parsedFinalPrices.hasPricingUpdate) {
+      values.push(JSON.stringify(parsedFinalPrices.packagePrices));
+      assignments.push(`final_package_prices=$${values.length}::jsonb`);
+      values.push(parsedFinalPrices.guestPrice);
+      assignments.push(`final_guest_price_satang=$${values.length}`);
     }
 
     if (assignments.length) {

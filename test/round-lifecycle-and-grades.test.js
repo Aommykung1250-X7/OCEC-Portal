@@ -123,7 +123,27 @@ test('round lifecycle handles draft, scheduled, waiting_source_results, open, ma
   assert.equal(finalDraftPublished.status, 'draft');
   assert.equal(finalDraftPublished.isOpen, false);
   assert.ok(finalDraftPublished.configBlockers.includes('กรอกชื่อสถานที่จัดสอบ'));
-  assert.ok(finalDraftPublished.configBlockers.includes('กรอกราคาแพ็กเกจให้ครบ'));
+  assert.ok(finalDraftPublished.configBlockers.some((msg) => msg.includes('ตั้งราคาอย่างน้อย 1 แพ็กเกจสำหรับผู้สมัคร')));
+
+  // Guest-only draft Final cannot open and shows clear reason
+  const guestOnlyFinal = computeRoundLifecycle({
+    competitionId: 'bbb',
+    year: '2026',
+    roundType: 'FINAL',
+    openDate: '2026-12-01',
+    closeDate: '2026-12-20',
+    examDate: '2027-01-10',
+    venueName: 'Bangkok Hall',
+    packagePrices: {},
+    guestPrice: 4500,
+    scheduleConfirmed: true,
+    sourceResultsPublished: true,
+  }, { today: '2026-12-05' });
+  assert.equal(guestOnlyFinal.status, 'draft');
+  assert.equal(guestOnlyFinal.isOpen, false);
+  assert.equal(guestOnlyFinal.canConfirmSchedule, false);
+  assert.equal(guestOnlyFinal.canOpenNow, false);
+  assert.ok(guestOnlyFinal.configBlockers.some((msg) => msg.includes('มีเฉพาะราคา Guest')));
 });
 
 test('payment account catalog enforces independent Heat and Final / Final X active account selections', () => {

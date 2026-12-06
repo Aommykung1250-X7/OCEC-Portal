@@ -13,7 +13,7 @@ import { FINAL_ONSITE_CENTER } from '../../../shared/finalPackages.js';
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { FinalPackageFields } from './FinalPackageFields.jsx';
 import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
-import { getFinalPackageOptions,resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
+import { formatFinalPrice, getFinalPackageOptions, isConfiguredFinalPrice, resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
 
 export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, navigate, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false }) {
   const isFinal = kind === "Final";
@@ -119,10 +119,21 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const centersForCompetition = (competitionId) => getCommonCenters([competitionId], examCatalog, activeCenterCatalog, { year: examYear, roundType: examRoundType, roundId: roundIdForCompetition(competitionId) });
   const finalValue=id=>finalSelections[id] || {packageCode:'',shirtSize:'',guests:[]};
   const competitionRound=competition=>(examCatalog || []).find(exam=>exam.id===competition.roundId);
-  const guestFeeFor=competition=>finalValue(competition.id).packageCode==='onsite_ceremony'?Number(competitionRound(competition)?.guestPrice || 0)*finalValue(competition.id).guests.length:0;
-  const priceForCompetition = (competition, format = formatForCompetition(competition.id)) => isFinal
-    ? Number(competitionRound(competition)?.packagePrices?.[finalValue(competition.id).packageCode] || 0)+guestFeeFor(competition)
-    : getCompetitionExamPrice(examCatalog, competition.id, examRoundType, format, competitionFees, examYear, competition.roundId);
+  const guestFeeFor = (competition) => {
+    const selection = finalValue(competition.id);
+    const round = competitionRound(competition);
+    if (selection.packageCode !== 'onsite_ceremony' || !isConfiguredFinalPrice(round?.guestPrice)) return 0;
+    return (Math.round(Number(round.guestPrice) * 100) * selection.guests.length) / 100;
+  };
+  const priceForCompetition = (competition, format = formatForCompetition(competition.id)) => {
+    if (!isFinal) {
+      return getCompetitionExamPrice(examCatalog, competition.id, examRoundType, format, competitionFees, examYear, competition.roundId);
+    }
+    const selection = finalValue(competition.id);
+    const round = competitionRound(competition);
+    if (!selection.packageCode || !isConfiguredFinalPrice(round?.packagePrices?.[selection.packageCode])) return 0;
+    return (Math.round(Number(round.packagePrices[selection.packageCode]) * 100) + Math.round(guestFeeFor(competition) * 100)) / 100;
+  };
   const pastPapersTotal = allPastPapers.filter((paper) => form.pastPaperIds.includes(paper.id)).reduce((sum, paper) => sum + paper.price, 0);
   const registrationFee = selectedCompetitions.reduce((sum, competition) => sum + priceForCompetition(competition), 0);
   const guestFeesTotal=isFinal?selectedCompetitions.reduce((sum,competition)=>sum+guestFeeFor(competition),0):0;
@@ -336,7 +347,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                 const onlinePrice = priceForCompetition(competition, "Online");
                 const competitionCenters = selected && format === "Paper-Based" ? centersForCompetition(competition.id) : [];
                 return <article className={`competition-card min-w-0 rounded-xl border border-ocec-border bg-white p-3 transition-colors motion-reduce:transition-none sm:p-4${selected ? " competition-card-selected border-ocec-accent bg-ocec-brand-soft shadow-[inset_0_0_0_1px_var(--color-ocec-accent)]" : ""}`} key={competition.id}>
-                  <label className="competition-select"><input type="checkbox" checked={selected} onChange={() => toggleCompetition(competition.id)} /><span className="competition-check-mark" aria-hidden="true" /><span><strong>{competition.name}</strong><small>{competition.subject}</small><small className="competition-session"><Icon name="clock" size={12} />สอบ {formatExamSession(competitionExam)}</small></span>{isFinal ? <span className="competition-fee grid gap-1 text-right text-sm font-semibold text-ocec-brand"><small>{getFinalPackageOptions(competition.id,examRoundType).find(option=>option.code===finalValue(competition.id).packageCode)?.label || "เลือกแพ็กเกจ"}</small><strong>฿{priceForCompetition(competition).toLocaleString()}</strong></span> : <CompetitionPriceSummary selected={selected} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} />}</label>
+                  <label className="competition-select"><input type="checkbox" checked={selected} onChange={() => toggleCompetition(competition.id)} /><span className="competition-check-mark" aria-hidden="true" /><span><strong>{competition.name}</strong><small>{competition.subject}</small><small className="competition-session"><Icon name="clock" size={12} />สอบ {formatExamSession(competitionExam)}</small></span>{isFinal ? <span className="competition-fee grid gap-1 text-right text-sm font-semibold text-ocec-brand"><small>{getFinalPackageOptions(competition.id,examRoundType).find(option=>option.code===finalValue(competition.id).packageCode)?.label || "เลือกแพ็กเกจ"}</small><strong>{finalValue(competition.id).packageCode ? formatFinalPrice(priceForCompetition(competition)) : "—"}</strong></span> : <CompetitionPriceSummary selected={selected} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} />}</label>
                   {selected ? <div className="competition-card-options mt-3 grid min-w-0 grid-cols-1 gap-3 border-t border-ocec-border pt-3 min-[701px]:ml-[27px] min-[701px]:grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)]">
                     {isFinal ? <FinalPackageFields competitionId={competition.id} roundType={examRoundType} competitionLabel={competition.short} packagePrices={competitionExam?.packagePrices} guestPrice={competitionExam?.guestPrice} value={finalValue(competition.id)} onChange={value=>updateFinalSelection(competition.id,value)} /> : <CompetitionFormatPicker variant="application" competitionId={competition.id} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} onChange={(nextFormat) => updateCompetitionFormat(competition.id, nextFormat)} />}
                     {format === "Paper-Based" ? isFinal ? <p className="col-span-full m-0 rounded-lg border border-ocec-border bg-ocec-background px-3 py-2 text-sm text-ocec-ink"><strong className="text-ocec-brand">สถานที่จัดสอบ:</strong> {competitionExam?.venueName || "Onsite"}</p> : <ApplicationField label={`ศูนย์สอบ ${competition.short}`} required className="competition-center-field col-span-full"><select value={centerForCompetition(competition.id)} onChange={(event) => updateCompetitionCenter(competition.id, event.target.value)} required><option value="">เลือกศูนย์สอบ</option>{centerForCompetition(competition.id) && !isOnlineCenter(centerForCompetition(competition.id)) && !competitionCenters.some((center) => center.name === centerForCompetition(competition.id)) ? <option value={centerForCompetition(competition.id)}>{centerForCompetition(competition.id)} · กรุณาเลือกศูนย์ที่เปิด</option> : null}{competitionCenters.map((center) => <option key={center.id} value={center.name}>{center.name}</option>)}</select>{!competitionCenters.length ? <small className="field-hint-error">ยังไม่มีศูนย์สอบที่เปิดรับสำหรับรายการนี้</small> : null}</ApplicationField> : <div className="competition-online-fields col-span-full grid min-w-0 grid-cols-1 gap-3"><ApplicationField label={`อีเมลเข้าสอบ ${competition.short}`} required className="competition-exam-email min-w-0" hint="สามารถใช้ที่อยู่อีเมลเดียวกับรายการสอบอื่นได้ หากใช้บัญชีเดียวกัน"><input type="email" autoComplete="email" value={examEmailForCompetition(competition.id)} onChange={(event) => updateCompetitionExamEmail(competition.id, event.target.value)} placeholder="student@gmail.com" required /></ApplicationField></div>}

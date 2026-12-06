@@ -68,7 +68,7 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้')).toHaveValue('PRIMARY 1');
 
-  await selectedFinal.getByRole('radio', { name: /Onsite \+ เข้าร่วมรับรางวัล/ }).check();
+  await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   const examFee = (await selectedFinal.locator('.competition-fee').innerText()).match(/฿[\d,]+/)?.[0];
   expect(examFee).toBe('฿7,900');
@@ -193,7 +193,7 @@ test('Final form allows choosing a new destination grade when original grade is 
   await expect(gradeSelect).toContainText('PRIMARY 3');
   await gradeSelect.selectOption('PRIMARY 2');
 
-  await selectedFinal.getByRole('radio', { name: /Onsite \+ เข้าร่วมรับรางวัล/ }).check();
+  await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ทดสอบ');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('เปลี่ยนชั้น');

@@ -8,7 +8,7 @@ import { FinalPackagePriceFields } from "./FinalPackagePriceFields.jsx";
 import { RoundShirtImageUploader } from "./RoundShirtImageUploader.jsx";
 import { HeatExamNumberDialog, ReopenRoundDialog, TempLinkManagerDialog } from "./RoundPostCloseDialogs.jsx";
 import { computeRoundLifecycle, getExpectedYearlyRoundTypes } from "../../../shared/roundLifecycle.js";
-import { getFinalPackageOptions } from "../../../shared/finalPackages.js";
+import { formatFinalPrice, getAvailableFinalPackageOptions, isConfiguredFinalPrice, normalizeFinalPackagePricing } from "../../../shared/finalPackages.js";
 
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
 
@@ -51,16 +51,15 @@ function getRoundFieldErrors(draft, roundType) {
     if (!String(draft.venueName || "").trim()) {
       errors.venueName = "กรุณากรอกชื่อสถานที่จัดสอบ";
     }
-    const options = getFinalPackageOptions(draft.competitionId, roundType);
-    const pkgPrices = draft.packagePrices || {};
-    const missingPkg = options.some((opt) => {
-      const value = pkgPrices[opt.code];
-      return value === "" || value === null || value === undefined || !Number.isFinite(Number(value)) || Number(value) < 0;
-    });
-    const hasCeremony = options.some((opt) => opt.code === "onsite_ceremony");
-    const guestMissing = hasCeremony && (draft.guestPrice === "" || draft.guestPrice === null || draft.guestPrice === undefined || !Number.isFinite(Number(draft.guestPrice)) || Number(draft.guestPrice) < 0);
-    if (missingPkg || guestMissing) {
-      errors.packagePrices = "กรุณากรอกราคาแพ็กเกจและราคา Guest ให้ครบถ้วน";
+    try {
+      normalizeFinalPackagePricing(
+        draft.competitionId,
+        roundType,
+        { packagePrices: draft.packagePrices, guestPrice: draft.guestPrice },
+        { requireAtLeastOne: true, requireStudentPackage: true },
+      );
+    } catch (pricingError) {
+      errors.packagePrices = pricingError?.message || "กรุณาตั้งราคาอย่างน้อย 1 แพ็กเกจสำหรับผู้สมัครก่อนเปิดรับสมัคร";
     }
   }
   return errors;
@@ -346,16 +345,44 @@ export function AdminRoundPage({
     if (!roundDraft) return;
     setActionError("");
     const roundType = getExamRoundType(roundDraft);
+    let normalizedFinalPricing = null;
     if (action === "confirm_schedule") {
       const errors = getRoundFieldErrors(roundDraft, roundType);
       if (Object.keys(errors).length) {
         setFieldErrors(errors);
-        setActionError("กรุณาตรวจสอบข้อมูลให้ครบถ้วนก่อนยืนยันกำหนดการ");
+        setActionError(errors.packagePrices || "กรุณาตรวจสอบข้อมูลให้ครบถ้วนก่อนยืนยันกำหนดการ");
         return;
       }
-    } else if (roundDraft.openDate && roundDraft.closeDate && roundDraft.openDate > roundDraft.closeDate) {
-      setFieldErrors({ closeDate: "วันปิดรับสมัครต้องไม่อยู่ก่อนวันเปิดรับสมัคร" });
-      return;
+      if (roundType !== "HEAT") {
+        normalizedFinalPricing = normalizeFinalPackagePricing(
+          roundDraft.competitionId,
+          roundType,
+          { packagePrices: roundDraft.packagePrices, guestPrice: roundDraft.guestPrice },
+          { requireAtLeastOne: true, requireStudentPackage: true },
+        );
+      }
+    } else {
+      const draftErrors = {};
+      if (roundDraft.openDate && roundDraft.closeDate && roundDraft.openDate > roundDraft.closeDate) {
+        draftErrors.closeDate = "วันปิดรับสมัครต้องไม่อยู่ก่อนวันเปิดรับสมัคร";
+      }
+      if (roundType !== "HEAT") {
+        try {
+          normalizedFinalPricing = normalizeFinalPackagePricing(
+            roundDraft.competitionId,
+            roundType,
+            { packagePrices: roundDraft.packagePrices, guestPrice: roundDraft.guestPrice },
+            { requireAtLeastOne: true, requireStudentPackage: false },
+          );
+        } catch (pricingError) {
+          draftErrors.packagePrices = pricingError?.message || "กรุณากรอกราคาอย่างน้อย 1 ช่อง";
+        }
+      }
+      if (Object.keys(draftErrors).length) {
+        setFieldErrors(draftErrors);
+        setActionError(draftErrors.packagePrices || draftErrors.closeDate || "กรุณาตรวจสอบข้อมูลก่อนบันทึก");
+        return;
+      }
     }
     setFieldErrors({});
     setRoundActionBusy(`${roundDraft.id}:${action}`);
@@ -379,10 +406,8 @@ export function AdminRoundPage({
           }
           : {
             venueName: String(roundDraft.venueName || "").trim(),
-            packagePrices: roundDraft.packagePrices || {},
-            guestPrice: roundDraft.guestPrice === "" || roundDraft.guestPrice === null || roundDraft.guestPrice === undefined
-              ? null
-              : Number(roundDraft.guestPrice),
+            packagePrices: normalizedFinalPricing ? normalizedFinalPricing.packagePrices : {},
+            guestPrice: normalizedFinalPricing ? normalizedFinalPricing.guestPrice : null,
           }),
       };
       const outcome = await onSaveExam(roundDraft.id, patch);
@@ -572,7 +597,8 @@ export function AdminRoundPage({
               const badgeCls = LIFECYCLE_BADGE[lifecycle.status] || LIFECYCLE_BADGE.draft;
               const isEditingThis = editingRoundId === exam.id;
               const isBusy = roundActionBusy.startsWith(`${exam.id}:`);
-              const pkgOptions = roundType !== "HEAT" ? getFinalPackageOptions(exam.competitionId, roundType) : [];
+              const pkgOptions = roundType !== "HEAT" ? getAvailableFinalPackageOptions(exam.competitionId, roundType, exam.packagePrices) : [];
+              const hasGuest = roundType !== "HEAT" && isConfiguredFinalPrice(exam.guestPrice);
 
               return (
                 <article
@@ -633,9 +659,14 @@ export function AdminRoundPage({
                           <div className="flex items-center justify-between gap-2">
                             <dt className="text-[#5a6782]">แพ็กเกจ</dt>
                             <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                              {pkgOptions.every((opt) => exam.packagePrices?.[opt.code] !== undefined && exam.packagePrices?.[opt.code] !== null)
-                                ? `${pkgOptions.length} แพ็กเกจ · Guest ฿${Number(exam.guestPrice || 0).toLocaleString()}`
-                                : "ยังกรอกราคาไม่ครบ"}
+                              {pkgOptions.length > 0
+                                ? [
+                                  ...pkgOptions.map((opt) => `${opt.shortLabel} ${formatFinalPrice(exam.packagePrices?.[opt.code])}`),
+                                  ...(hasGuest ? [`Guest ${formatFinalPrice(exam.guestPrice)}`] : []),
+                                ].join(" · ")
+                                : hasGuest
+                                  ? `เฉพาะ Guest ${formatFinalPrice(exam.guestPrice)} (ยังไม่ตั้งแพ็กเกจผู้สมัคร)`
+                                  : "ยังไม่ตั้งราคา"}
                             </dd>
                           </div>
                           <div className="flex items-center justify-between gap-2">

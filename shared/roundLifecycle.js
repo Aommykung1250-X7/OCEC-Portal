@@ -1,4 +1,4 @@
-import { getFinalPackageOptions } from './finalPackages.js';
+import { hasConfiguredGuestPrice, hasConfiguredStudentFinalPackage } from './finalPackages.js';
 
 export const ROUND_STATUS_LABELS = Object.freeze({
   draft: 'ร่าง',
@@ -77,13 +77,13 @@ export function getRoundConfigBlockers(round) {
   } else {
     const venueName = String(round?.venueName ?? round?.venue_name ?? '').trim();
     if (!venueName) blockers.push('กรอกชื่อสถานที่จัดสอบ');
-    const options = getFinalPackageOptions(round?.competitionId || round?.competition_id, roundType);
-    const packagePrices = round?.packagePrices || round?.final_package_prices || {};
-    const missingPackagePrice = options.some((option) => !isNonNegativeNumber(packagePrices?.[option.code]));
-    const hasCeremony = options.some((option) => option.code === 'onsite_ceremony');
-    const guestPrice = round?.guestPrice ?? (round?.final_guest_price_satang !== undefined && round?.final_guest_price_satang !== null ? Number(round.final_guest_price_satang) / 100 : null);
-    if (missingPackagePrice || (hasCeremony && !isNonNegativeNumber(guestPrice))) {
-      blockers.push('กรอกราคาแพ็กเกจให้ครบ');
+    const hasStudentPackage = hasConfiguredStudentFinalPackage(round);
+    if (!hasStudentPackage) {
+      blockers.push(
+        hasConfiguredGuestPrice(round)
+          ? 'มีเฉพาะราคา Guest · กรุณาตั้งราคาอย่างน้อย 1 แพ็กเกจสำหรับผู้สมัคร (Competition Only, Full Student หรือ Online) ก่อนเปิดรับสมัคร'
+          : 'กรุณาตั้งราคาอย่างน้อย 1 แพ็กเกจสำหรับผู้สมัคร (Competition Only, Full Student หรือ Online)',
+      );
     }
   }
   return blockers;
@@ -111,6 +111,8 @@ export function computeRoundLifecycle(round, options = {}) {
         : true;
 
   const configBlockers = getRoundConfigBlockers(round);
+  const hasExplicitFinalPricingField = roundType !== 'HEAT' && round && (Object.hasOwn(round, 'packagePrices') || Object.hasOwn(round, 'final_package_prices'));
+  const missingFinalStudentPackage = hasExplicitFinalPricingField && !hasConfiguredStudentFinalPackage(round);
   const sourceBlocker = sourceRoundType && !sourceResultsPublished
     ? (sourceRoundType === 'FINAL' ? 'รอประกาศผล Final' : 'รอประกาศผล Heat')
     : '';
@@ -124,7 +126,7 @@ export function computeRoundLifecycle(round, options = {}) {
     status = 'closed';
     reason = 'ปิดรับสมัครโดยผู้ดูแลระบบ';
     nextStep = 'ใช้คำสั่ง “เปิดรับสมัครต่อ” หรือ “สร้างลิงก์สมัครชั่วคราว” หากต้องการรับสมัครเพิ่มเติม';
-  } else if (!scheduleConfirmed && !manualOpenOverride) {
+  } else if ((!scheduleConfirmed && !manualOpenOverride) || missingFinalStudentPackage) {
     status = 'draft';
     if (blockers.length) {
       reason = `ฉบับร่าง · ${blockers[0]}`;

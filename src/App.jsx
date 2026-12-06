@@ -403,10 +403,13 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
     const round=roundFor(competition) || {};
     const previous=savedCompetitions.find(item=>item.id===competition.id);
     const same=Boolean(previous?.packageCode && previous.packageCode===finalValue(competition.id).packageCode);
-    const prices=Object.fromEntries(getFinalPackageOptions(competition.id,roundType).map(option=>[option.code,round.packagePrices?.[option.code] ?? option.defaultPrice]));
+    const prices={...(round.packagePrices || {})};
+    if(previous?.packageCode && previous.packageFee !== undefined && previous.packageFee !== null && !Object.hasOwn(prices, previous.packageCode)){
+      prices[previous.packageCode]=previous.packageFee;
+    }
     return {...round,competitionId:competition.id,roundType,
-      packagePrices:same?{...prices,[previous.packageCode]:previous.packageFee}:prices,
-      guestPrice:same?previous.guestUnitPrice:round.guestPrice ?? 4500};
+      packagePrices:same && previous.packageFee !== undefined && previous.packageFee !== null ? {...prices,[previous.packageCode]:previous.packageFee} : prices,
+      guestPrice:same && previous.guestUnitPrice !== undefined ? previous.guestUnitPrice : (round.guestPrice ?? null)};
   };
   const feeForCompetition = (competition) => {
     const previous = savedCompetitions.find((item) => item.id === competition.id);
