@@ -24,7 +24,7 @@ export function FinalPackagePriceFields({ exam = null, competitionId, roundType,
           <span>{field.label} (บาท)</span>
           <input
             aria-label={field.label}
-            className="min-h-11 w-full min-w-0 rounded-lg border border-[#dce4f5] bg-white px-3 text-base text-[#0f1b44]"
+            className="min-h-11 w-full min-w-0 rounded-lg border border-solid border-[#dce4f5] bg-white px-3 text-base text-[#0f1b44] shadow-none outline-none focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none"
             type="number"
             min="0"
             step="0.01"

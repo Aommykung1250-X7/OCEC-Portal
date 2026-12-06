@@ -414,7 +414,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
             <label className="grid gap-1.5 text-xs font-semibold text-[#3d4f70]">
               <span>เหตุผลการลบ (ไม่บังคับ)</span>
               <input
-                className="min-h-10 rounded-lg border border-[#dce4f5] px-3 text-sm text-[#0f1b44]"
+                className="min-h-10 rounded-lg border border-[#dce4f5] bg-white px-3 text-sm text-[#0f1b44] outline-none focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none"
                 value={deleteReason}
                 maxLength={240}
                 placeholder="เช่น สมัครซ้ำหรือผู้สมัครขอยกเลิก"

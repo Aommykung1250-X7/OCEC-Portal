@@ -9,24 +9,36 @@ async function roundsPage(page) {
 async function formOptionsPage(page) {
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/form-options')}&testPersona=admin`);
   await expect(page).toHaveURL(/\/portal-admin\/form-options/);
-  await expect(page.locator('.admin-options-grid')).toBeVisible();
+  await expect(page.locator('.admin-form-options-accordions')).toBeVisible();
+}
+
+async function openAccordion(page, title) {
+  const accordion = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: title }) });
+  await expect(accordion).toBeVisible();
+  if (!(await accordion.evaluate((el) => el.open))) {
+    await accordion.locator('summary').click();
+  }
+  await expect(accordion.locator('.admin-form-option-panel')).toBeVisible();
+  return accordion;
 }
 
 test('center catalog changes save and remain available after reload', async ({ page }) => {
   await formOptionsPage(page);
-  await page.getByLabel('รหัสศูนย์สอบใหม่').fill('998');
-  await page.getByLabel('ชื่อศูนย์สอบใหม่').fill('Browser Test Center');
+  let centers = await openAccordion(page, 'ศูนย์สอบกลาง');
+  await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('998');
+  await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Browser Test Center');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await page.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
   await saved;
-  await expect(page.locator('.catalog-center-list')).toContainText('Browser Test Center');
+  await expect(centers.locator('.catalog-center-list')).toContainText('Browser Test Center');
   await page.reload();
-  await expect(page.locator('.catalog-center-list')).toContainText('Browser Test Center');
+  centers = await openAccordion(page, 'ศูนย์สอบกลาง');
+  await expect(centers.locator('.catalog-center-list')).toContainText('Browser Test Center');
 });
 
 test('payment account selection saves only the chosen account and survives reload', async ({ page }) => {
   await formOptionsPage(page);
-  const section = page.locator('#payment-accounts-settings');
+  let section = await openAccordion(page, 'บัญชีรับชำระเงิน');
   const initialCount = await section.getByRole('radio', { name: 'แสดงในฟอร์ม Heat' }).count();
   await section.getByLabel('ชื่อธนาคารใหม่').fill('Browser Bank');
   await section.getByLabel('ชื่อบัญชีใหม่').fill('Portal Test Account');
@@ -43,6 +55,7 @@ test('payment account selection saves only the chosen account and survives reloa
   await expect(finalRadios.last()).not.toBeChecked();
 
   await page.reload();
+  section = await openAccordion(page, 'บัญชีรับชำระเงิน');
   heatRadios = section.getByRole('radio', { name: 'แสดงในฟอร์ม Heat' });
   finalRadios = section.getByRole('radio', { name: 'แสดงในฟอร์ม Final / Final X' });
   await expect(heatRadios).toHaveCount(initialCount + 1);
@@ -53,11 +66,12 @@ test('payment account selection saves only the chosen account and survives reloa
 
 test('competition choice edits save to the catalog and load into the round form', async ({ page }) => {
   await formOptionsPage(page);
-  const timoInput = page.getByLabel('ชื่อย่อ TIMO');
+  const competitions = await openAccordion(page, 'รายการสอบทั้งหมด');
+  const timoInput = competitions.getByLabel('ชื่อย่อ TIMO');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await timoInput.fill('TIMO-QA');
   await saved;
-  await expect(page.getByLabel('ชื่อย่อ TIMO-QA')).toHaveValue('TIMO-QA');
+  await expect(competitions.getByLabel('ชื่อย่อ TIMO-QA')).toHaveValue('TIMO-QA');
 
   await roundsPage(page);
   await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
@@ -116,20 +130,21 @@ test('admin can add an exam round and close an open round with confirmation', as
 
 test('catalog dirty state survives failed automatic save and blocks accidental navigation', async ({ page }) => {
   await formOptionsPage(page);
+  const centers = await openAccordion(page, 'ศูนย์สอบกลาง');
   await page.route('**/api/admin/catalog/options', async (route) => {
     if (route.request().method() === 'PUT') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'save blocked by test' }) });
     return route.continue();
   });
-  await page.getByLabel('รหัสศูนย์สอบใหม่').fill('887');
-  await page.getByLabel('ชื่อศูนย์สอบใหม่').fill('Unsaved Dirty Center');
-  await page.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('887');
+  await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Unsaved Dirty Center');
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
   await expect(page.getByRole('alert')).toContainText('save blocked by test');
   await page.locator('.sidebar a[href="#admin-review"]').click();
   const confirmation = page.getByRole('dialog', { name: 'ออกจากหน้านี้?' });
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: 'ยกเลิก' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/form-options/);
-  await expect(page.locator('.catalog-center-list')).toContainText('Unsaved Dirty Center');
+  await expect(centers.locator('.catalog-center-list')).toContainText('Unsaved Dirty Center');
   await page.locator('.sidebar a[href="#admin-review"]').click();
   await confirmation.getByRole('button', { name: 'ออกจากหน้า' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/review/);
@@ -137,25 +152,28 @@ test('catalog dirty state survives failed automatic save and blocks accidental n
 
 test('saved catalog remains after reload', async ({ page }) => {
   await formOptionsPage(page);
+  let centers = await openAccordion(page, 'ศูนย์สอบกลาง');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await page.getByLabel('รหัสศูนย์สอบใหม่').fill('886');
-  await page.getByLabel('ชื่อศูนย์สอบใหม่').fill('Persisted Browser Center');
-  await page.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+  await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('886');
+  await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Persisted Browser Center');
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
   await saved;
   await expect(page.getByRole('status').filter({ hasText: 'บันทึกแล้ว' })).toBeVisible();
   await page.reload();
-  await expect(page.locator('.catalog-center-list')).toContainText('Persisted Browser Center');
+  centers = await openAccordion(page, 'ศูนย์สอบกลาง');
+  await expect(centers.locator('.catalog-center-list')).toContainText('Persisted Browser Center');
 });
 
 test('past paper sale toggle is a button and deletion stays deleted after reload', async ({ page }) => {
   await formOptionsPage(page);
+  let papers = await openAccordion(page, 'ข้อสอบเก่าและราคา');
   const name = `Browser Delete Paper ${Date.now()}`;
-  await page.getByLabel('ชื่อชุดข้อสอบเก่าใหม่').fill(name);
+  await papers.getByLabel('ชื่อชุดข้อสอบเก่าใหม่').fill(name);
   let saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await page.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
+  await papers.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
   await saved;
 
-  const row = page.locator('.catalog-paper-row').filter({ has: page.locator(`input[value="${name}"]`) });
+  const row = papers.locator('.catalog-paper-row').filter({ has: page.locator(`input[value="${name}"]`) });
   const toggleBtn = row.getByRole('button', { name: 'แสดงในแบบฟอร์ม' });
   saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await toggleBtn.click();
@@ -168,22 +186,43 @@ test('past paper sale toggle is a button and deletion stays deleted after reload
   await expect(row).toHaveCount(0);
 
   await page.reload();
-  await expect(page.locator(`input[value="${name}"]`)).toHaveCount(0);
+  papers = await openAccordion(page, 'ข้อสอบเก่าและราคา');
+  await expect(papers.locator(`input[value="${name}"]`)).toHaveCount(0);
 });
 
 test('catalog panels keep actions in bounds on mobile and desktop', async ({ page }) => {
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await formOptionsPage(page);
-    const dimensions = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      content: document.documentElement.scrollWidth,
-    }));
-    expect(dimensions.content, `page overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport + 1);
-    await expect(page.getByText('ระดับชั้น', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'ศูนย์สอบทั้งหมด' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'ข้อสอบเก่าและราคา' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'บัญชีรับชำระเงินแยกตามกลุ่มฟอร์ม' })).toBeVisible();
+    const expectNoOverflow = async () => {
+      const dimensions = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        content: document.documentElement.scrollWidth,
+      }));
+      expect(dimensions.content, `page overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport + 1);
+    };
+    await expectNoOverflow();
+    // Collapsed by default
+    await expect(page.locator('.admin-form-option-accordion')).toHaveCount(4);
+    await expect(page.locator('.admin-form-option-accordion[open]')).toHaveCount(0);
+    await expect(page.locator('summary strong', { hasText: 'ระดับชั้น' })).toHaveCount(0);
+    await expect(page.locator('summary strong', { hasText: 'เสื้อรอบ Final' })).toHaveCount(0);
+
+    for (const title of ['บัญชีรับชำระเงิน', 'ข้อสอบเก่าและราคา', 'ศูนย์สอบกลาง', 'รายการสอบทั้งหมด']) {
+      const panel = await openAccordion(page, title);
+      await expectNoOverflow();
+      // Verify inputs use clean solid styled borders instead of native browser inset gray frames
+      const sampleInput = panel.locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"])').first();
+      if (await sampleInput.count()) {
+        const style = await sampleInput.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return { borderStyle: cs.borderTopStyle, borderWidth: cs.borderTopWidth, bg: cs.backgroundColor };
+        });
+        expect(style.borderStyle, `${title} input borderStyle`).toBe('solid');
+        expect(style.borderWidth, `${title} input borderWidth`).toBe('1px');
+        expect(style.bg, `${title} input background`).toBe('rgb(255, 255, 255)');
+      }
+    }
   }
 });
 

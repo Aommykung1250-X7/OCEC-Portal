@@ -53,10 +53,12 @@ test('two admin sessions: stale browser save shows conflict alert with reload an
     });
     expect(saveA.status()).toBe(200);
 
-    // Admin B (who opened the page BEFORE Admin A saved) adds a center from stale state
-    await pageB.getByLabel('รหัสศูนย์สอบใหม่').fill('772');
-    await pageB.getByLabel('ชื่อศูนย์สอบใหม่').fill('ศูนย์สอบจากแท็บเก่า');
-    await pageB.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
+    // Admin B (who opened the page BEFORE Admin A saved) expands ศูนย์สอบกลาง and adds a center from stale state
+    const centersAccordion = pageB.locator('.admin-form-option-accordion').filter({ has: pageB.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
+    await centersAccordion.locator('summary').click();
+    await centersAccordion.getByLabel('รหัสศูนย์สอบใหม่').fill('772');
+    await centersAccordion.getByLabel('ชื่อศูนย์สอบใหม่').fill('ศูนย์สอบจากแท็บเก่า');
+    await centersAccordion.getByRole('button', { name: 'เพิ่มศูนย์สอบ' }).click();
 
     // Auto-save fires with stale If-Match -> UI displays conflict alert & reload button
     const conflictAlert = pageB.getByRole('alert').filter({ hasText: 'โหลดข้อมูลล่าสุด' });
@@ -71,7 +73,9 @@ test('two admin sessions: stale browser save shows conflict alert with reload an
     // Admin B clicks โหลดข้อมูลล่าสุด -> fresh catalog loads including Admin A's payment account
     await conflictAlert.getByRole('button', { name: 'โหลดข้อมูลล่าสุด' }).click();
     await expect(conflictAlert).toHaveCount(0);
-    await expect(pageB.locator(`input[value="${freshAccountNumber}"]`)).toBeVisible();
+    const paymentAccordion = pageB.locator('.admin-form-option-accordion').filter({ has: pageB.locator('summary', { hasText: 'บัญชีรับชำระเงิน' }) });
+    await paymentAccordion.locator('summary').click();
+    await expect(paymentAccordion.locator(`input[value="${freshAccountNumber}"]`)).toBeVisible();
   } finally {
     await sessionA.context.close();
     await sessionB.context.close();
