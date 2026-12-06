@@ -50,8 +50,8 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   await page.mouse.click(1, 1);
   await expect(rejectDialog).not.toBeVisible();
 
-  await page.getByRole('button', { name: `ขยายดูสลิปของ ${fixture.name}` }).click();
-  const slipDialog = page.getByRole('dialog', { name: `สลิปโอนเงินของ ${fixture.name}` });
+  await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
+  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` });
   await expect(slipDialog).toBeVisible();
   const slipBox = await slipDialog.boundingBox();
   expect(slipBox).not.toBeNull();
@@ -60,10 +60,10 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   expect(slipBox.y).toBeGreaterThanOrEqual(0);
   expect(slipBox.x + slipBox.width).toBeLessThanOrEqual(320);
   expect(slipBox.y + slipBox.height).toBeLessThanOrEqual(800);
-  await slipDialog.getByRole('button', { name: 'ปิดภาพสลิป' }).click();
+  await slipDialog.getByRole('button', { name: 'ปิดภาพหลักฐานการชำระเงิน' }).click();
   await expect(slipDialog).not.toBeVisible();
 
-  await page.getByRole('button', { name: `ขยายดูสลิปของ ${fixture.name}` }).click();
+  await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   await expect(slipDialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(slipDialog).not.toBeVisible();
@@ -109,7 +109,7 @@ test('review queue keeps a long list of pending and approved applications inside
     await expect(row).toHaveCount(1);
     await expect(row.locator('.review-status-avatar')).toHaveAttribute(
       'aria-label',
-      index < 2 ? 'ยืนยันใบสมัคร' : 'มียอดชำระรอตรวจสอบ',
+      index < 2 ? 'ยืนยันใบสมัคร' : 'มีรายการชำระเงินรอตรวจสอบ',
     );
   }
   await page.setViewportSize({ width: 320, height: 800 });
@@ -132,7 +132,7 @@ test('admin can reject with reason and applicant receives same reason by email',
   await page.getByRole('button', { name: 'ไม่อนุมัติใบสมัคร' }).click();
   const dialog = page.getByRole('dialog', { name: 'ไม่อนุมัติใบสมัคร?' });
   await dialog.getByLabel('เหตุผลที่ไม่อนุมัติ').fill('ข้อมูลไม่ครบสำหรับรอบนี้');
-  await dialog.getByRole('button', { name: 'ยืนยันไม่อนุมัติ' }).click();
+  await dialog.getByRole('button', { name: 'ยืนยันการไม่อนุมัติ' }).click();
   await expect(dialog).not.toBeVisible();
   const response = await page.request.post('/api/public/applications/status', { data: { name: fixture.name } });
   expect(response.ok()).toBeTruthy();
@@ -140,8 +140,8 @@ test('admin can reject with reason and applicant receives same reason by email',
   expect(JSON.stringify(status)).toContain('ข้อมูลไม่ครบสำหรับรอบนี้');
   expect(JSON.stringify(status)).not.toContain('adminNotes');
   await page.goto('/status');
-  await page.getByPlaceholder('กรอกชื่อและนามสกุลภาษาอังกฤษ').fill(fixture.name);
-  await page.locator('.lookup-card').getByRole('button', { name: 'ค้นหาสถานะ' }).click();
+  await page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ').fill(fixture.name);
+  await page.locator('.lookup-card').getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
   await expect(page.locator('.status-result')).toContainText('เหตุผล: ข้อมูลไม่ครบสำหรับรอบนี้');
   await expect(page.locator('.status-result')).not.toContainText('บันทึกภายใน');
 });
@@ -160,12 +160,12 @@ test('admin issues a replacement link only after API success', async ({ page }) 
     if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'slip test failure' }) });
     return route.continue();
   });
-  await page.getByRole('button', { name: 'สลิปไม่ถูกต้อง' }).click();
+  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง' }).click();
   await expect(page.locator('.toast')).toContainText('slip test failure');
-  await expect(page.locator('.review-detail')).not.toContainText('สลิปมีปัญหา');
+  await expect(page.locator('.review-detail')).not.toContainText('หลักฐานการชำระเงินมีปัญหา');
   await page.unroute(`**/api/admin/applications/${fixture.id}/review`);
-  await page.getByRole('button', { name: 'สลิปไม่ถูกต้อง' }).click();
-  await expect(page.locator('.review-detail')).toContainText('สลิปมีปัญหา');
+  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง' }).click();
+  await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
   await expect(page.locator('.toast')).toContainText('สร้างลิงก์ใช้ครั้งเดียว');
 });
 
@@ -174,7 +174,9 @@ test('approve action shows success only after API response', async ({ page }) =>
   await adminPage(page, fixture.id);
   const approve = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
   await expect(approve).toBeDisabled();
-  await page.getByRole('button', { name: 'ยืนยันว่าตรวจหลักฐานการชำระเงินแล้ว' }).click();
+  await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
+  await page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` })
+    .getByRole('button', { name: 'ยืนยันว่าตรวจสลิปแล้ว' }).click();
   await expect(approve).toBeEnabled();
   await page.route(`**/api/admin/applications/${fixture.id}/review`, async (route) => {
     if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'approval blocked by test' }) });
@@ -194,13 +196,13 @@ test('approve action shows success only after API response', async ({ page }) =>
 test('replacement link uploads once and rejects replay', async ({ page }) => {
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
-  await page.getByRole('button', { name: 'สลิปไม่ถูกต้อง', exact: true }).click();
-  await expect(page.locator('.review-detail')).toContainText('สลิปมีปัญหา');
+  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true }).click();
+  await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
   const token = await replacementTokenFor(fixture.email);
   await page.goto(`/slip-replacement?token=${encodeURIComponent(token)}`);
   await page.locator('.file-drop input[type="file"]').setInputFiles({ name: 'new-slip.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]) });
-  await page.getByRole('button', { name: 'ส่งสลิปใหม่' }).click();
-  await expect(page.locator('.upload-success')).toContainText('ได้รับสลิปใหม่แล้ว');
+  await page.getByRole('button', { name: 'ส่งหลักฐานฉบับใหม่' }).click();
+  await expect(page.locator('.upload-success')).toContainText('ได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว');
   const replay = await page.request.post('/api/slip-replacements/submit', { data: { token, slip: { fileName: 'new-slip.png', mimeType: 'image/png', dataBase64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } } });
   expect(replay.status()).toBe(410);
   const invalid = await page.request.post('/api/slip-replacements/validate', { data: { token } });
@@ -232,8 +234,8 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
     sent = route.request().postDataJSON();
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ selected: 1, inserted: 1, updated: 0, tab: 'BBB - Mock', spreadsheetUrl: 'https://sheets.google.test/mock#gid=8' }) });
   });
-  await page.getByRole('button', { name: 'เพิ่มเข้า Google Sheet' }).first().click();
-  await expect(page.getByRole('link', { name: 'เปิด Google Sheet' })).toHaveAttribute('href', 'https://sheets.google.test/mock#gid=8');
+  await page.getByRole('button', { name: 'เพิ่มรายชื่อใน Google Sheets' }).first().click();
+  await expect(page.getByRole('link', { name: 'เปิด Google Sheets' })).toHaveAttribute('href', 'https://sheets.google.test/mock#gid=8');
   expect(sent).toEqual({ year: '2569', competition: 'BBB', grade: 'Primary 1', startDate: today, endDate: today });
 });
 
@@ -241,7 +243,7 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
   const fixture = await createPastPaperFixture();
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/mock-papers')}&testPersona=admin`);
   await page.getByRole('tab', { name: /รายการซื้อข้อสอบเก่า/ }).click();
-  await page.getByPlaceholder('ค้นหาชื่อ โรงเรียน หรือข้อสอบเก่า').fill(fixture.firstName);
+  await page.getByPlaceholder('ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า').fill(fixture.firstName);
   await expect(page.locator('.admin-mock-table-wrap tbody tr')).toHaveCount(1);
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก Excel' }).first().click();

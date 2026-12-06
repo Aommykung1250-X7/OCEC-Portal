@@ -41,6 +41,7 @@ export async function withRoundEditWindow(roundId, offsetDays, run) {
 
 export async function approveApplicationFixture(applicationId) {
   await pool.query("UPDATE applications SET status='approved', approved_at=now() WHERE id=$1", [applicationId]);
+  await pool.query("UPDATE payments SET status='confirmed', confirmed_at=now() WHERE application_id=$1", [applicationId]);
 }
 
 export async function rejectApplicationFixture(applicationId, reason) {
@@ -53,19 +54,25 @@ export async function closeFixtures() {
   pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 }
 
-export async function createReviewFixture({ mimeType = 'image/png' } = {}) {
+export async function createReviewFixture({ mimeType = 'image/png', source = 'self', roundId = 'bbb-heat-2569', schoolName = 'Review School' } = {}) {
   const suffix = randomBytes(5).toString('hex');
   const firstName = `Review${suffix}`;
   const owner = await pool.query(`INSERT INTO users(google_sub,email,display_name)
     VALUES($1,$2,'Review Owner') RETURNING id`, [`review-${suffix}`, `review-owner-${suffix}@example.test`]);
   const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,date_of_birth,school_name,contact_email,contact_phone)
-    VALUES($1,'Student','2017-01-01','Review School',$2,'0812345678') RETURNING id`, [firstName, `review-${suffix}@example.test`]);
-  const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,source,status,registration_total_satang,submitted_at)
-    VALUES($1,$2,'self','pending',75500,now()) RETURNING id`, [applicant.rows[0].id, owner.rows[0].id]);
+    VALUES($1,'Student','2017-01-01',$2,$3,'0812345678') RETURNING id`, [firstName, schoolName, `review-${suffix}@example.test`]);
+  let schoolBatchId = null;
+  if (source === 'school') {
+    const batch = await pool.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
+      VALUES($1,$2,$3,'manual',75500,'pending') RETURNING id`, [owner.rows[0].id, `review-owner-${suffix}@example.test`, schoolName]);
+    schoolBatchId = batch.rows[0].id;
+  }
+  const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,submitted_at)
+    VALUES($1,$2,$3,$4,'pending',75500,now()) RETURNING id`, [applicant.rows[0].id, owner.rows[0].id, schoolBatchId, source]);
   const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='Primary 1'");
   const center = await pool.query("SELECT id FROM exam_centers WHERE code='554'");
   await pool.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key)
-    VALUES($1,'bbb-heat-2569',$2,'paper',$3,75500,'{}',$4)`, [application.rows[0].id, grade.rows[0].id, center.rows[0].id, `review-${suffix}`]);
+    VALUES($1,$2,$3,'paper',$4,75500,'{}',$5)`, [application.rows[0].id, roundId, grade.rows[0].id, center.rows[0].id, `review-${suffix}`]);
   const payment = await pool.query(`INSERT INTO payments(application_id,expected_satang,status) VALUES($1,75500,'pending') RETURNING id`, [application.rows[0].id]);
   const isPdf = mimeType === 'application/pdf';
   const fileName = isPdf ? 'review.pdf' : 'review.png';
@@ -73,7 +80,7 @@ export async function createReviewFixture({ mimeType = 'image/png' } = {}) {
     ? Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'ascii')
     : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const slip = await pool.query(`INSERT INTO payment_slips(payment_id,file_name,mime_type,content_bytes,version) VALUES($1,$2,$3,$4,1) RETURNING id,version`, [payment.rows[0].id, fileName, mimeType, contentBytes]);
-  return { id: application.rows[0].id, name: `${firstName} Student`, firstName, email: `review-${suffix}@example.test`, paymentId: payment.rows[0].id, slipId: slip.rows[0].id, slipVersion: slip.rows[0].version };
+  return { id: application.rows[0].id, name: `${firstName} Student`, firstName, schoolName, email: `review-${suffix}@example.test`, paymentId: payment.rows[0].id, slipId: slip.rows[0].id, slipVersion: slip.rows[0].version };
 }
 
 export async function createPastPaperFixture() {

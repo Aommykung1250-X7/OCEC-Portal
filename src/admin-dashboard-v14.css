@@ -1,5 +1,5 @@
-/* Shared skin for legacy admin views while each page moves to Tailwind. */
-.admin-shell .surface { border: 1px solid #efedf0; border-radius: 24px; box-shadow: 0 12px 36px rgba(38,32,37,.035); }
-.admin-shell .eyebrow { color: #b96246; font-size: 11px; letter-spacing: .105em; }
-.admin-shell .section-heading h2 { color: var(--admin-ink); font-size: 19px; }
-.admin-shell .page-description { color: var(--admin-muted); }
+/* Shared Pearl & Cobalt skin for admin views. */
+.admin-shell .surface { border: 1px solid #e2e8f4; border-radius: 20px; box-shadow: 0 6px 22px rgba(15, 27, 68, .04); }
+.admin-shell .eyebrow { color: #1d39a8; font-size: 11px; letter-spacing: .105em; }
+.admin-shell .section-heading h2 { color: var(--admin-ink, #0f1b44); font-size: 19px; }
+.admin-shell .page-description { color: var(--admin-muted, #5a6782); }

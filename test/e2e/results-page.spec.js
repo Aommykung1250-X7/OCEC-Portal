@@ -19,11 +19,17 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   const unpublished = await createSchoolFinalFixture({ examNumber: '00998', published: false });
 
   await page.goto('/results');
+  // Announcement table and table-specific tabs/controls must not be rendered
+  await expect(page.locator('table')).toHaveCount(0);
+  await expect(page.locator('.pc-results-table, .pc-results-tabs')).toHaveCount(0);
+  await expect(page.getByText(/ตารางประกาศผลสอบ|ดูประกาศผลทั้งหมด/)).toHaveCount(0);
+
   const input = page.getByLabel('เลขประจำตัวสอบ');
 
   // Exact match with leading zeros via Enter key
   await input.fill(published.examNumber);
   await input.press('Enter');
+  await expect(page.locator('table')).toHaveCount(0);
   const card = page.locator('.pc-result-individual-card');
   await expect(card).toHaveCount(1);
   await expect(card).toContainText('00421');

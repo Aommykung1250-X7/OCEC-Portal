@@ -1,26 +1,55 @@
 import { useEffect, useRef, useState } from "react";
 import { BrandMark, Button, GoogleMark, Icon, PageHeading, ProfileAvatar } from "../../components/ui/index.jsx";
 
-export function Sidebar({ page, persona, applications = [], competitionCatalog = [], selectedAdminCompetitionId = "", adminReviewSourceFilter = "all", navigate, open, onClose, notify, activeYear }) {
+export function Sidebar({ page, persona, applications = [], competitionCatalog = [], selectedAdminCompetitionId = "", adminReviewSourceFilter = "all", adminReviewStatusFilter = "pending", navigate, open, onClose, notify, activeYear }) {
   const [examMenuOpen, setExamMenuOpen] = useState(true);
-  const [reviewMenuOpen, setReviewMenuOpen] = useState(true);
+  const [reviewMenuOpen, setReviewMenuOpen] = useState(false);
+  const [selfReviewMenuOpen, setSelfReviewMenuOpen] = useState(false);
+  const [schoolReviewMenuOpen, setSchoolReviewMenuOpen] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [adminTooltip, setAdminTooltip] = useState(null);
   const sidebarRef = useRef(null);
   const isAdmin = persona === "admin";
-  const pendingReviewCount = applications.filter((item) => item.status === "pending").length;
+  const hasUnreviewedPayment = (item) => (item.paymentRecords || []).some((payment) => payment.status === "pending");
+  const pendingReviewCount = applications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item)).length;
+  const collapseReviewMenus = () => {
+    setReviewMenuOpen(false);
+    setSelfReviewMenuOpen(false);
+    setSchoolReviewMenuOpen(false);
+  };
   const adminNavWidthClass = sidebarExpanded
-    ? "min-[801px]:w-[230px] min-[801px]:min-w-[230px] min-[801px]:justify-start min-[801px]:px-[14px]"
+    ? "min-[801px]:w-[234px] min-[801px]:min-w-[234px] min-[801px]:justify-start min-[801px]:px-[14px]"
     : "min-[801px]:w-[54px] min-[801px]:min-w-[54px] min-[801px]:justify-center min-[801px]:px-0";
   const sidebarClass = isAdmin
-    ? `z-30 overflow-hidden border-r border-[#ecebee] bg-white transition-[width,box-shadow,transform] duration-[220ms] motion-reduce:transition-none min-[801px]:px-[13px] min-[801px]:py-[22px] ${sidebarExpanded ? "min-[801px]:w-[260px] min-[801px]:shadow-[14px_0_34px_rgba(28,26,35,.085)]" : "min-[801px]:w-[82px]"} max-[800px]:z-[60] max-[800px]:w-[280px] max-[800px]:max-w-[calc(100vw-55px)] max-[800px]:-translate-x-[105%] max-[800px]:transition-transform max-[800px]:shadow-[12px_0_35px_rgba(24,43,75,.12)]`
+    ? `z-30 overflow-hidden border-r border-[#e2e8f4] bg-white transition-[width,box-shadow,transform] duration-[220ms] motion-reduce:transition-none min-[801px]:px-[13px] min-[801px]:py-[20px] ${sidebarExpanded ? "min-[801px]:w-[264px] min-[801px]:shadow-[14px_0_34px_rgba(15,27,68,.09)]" : "min-[801px]:w-[82px]"} max-[800px]:z-[60] max-[800px]:w-[284px] max-[800px]:max-w-[calc(100vw-48px)] max-[800px]:-translate-x-[105%] max-[800px]:transition-transform max-[800px]:shadow-[12px_0_35px_rgba(15,27,68,.14)]`
     : "";
   const competitionMenuClass = examMenuOpen
     ? `mt-1 grid gap-1 pl-1 ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} max-[800px]:grid`
     : "hidden";
   const reviewMenuClass = reviewMenuOpen
-    ? `mt-1 grid gap-1 pl-1 ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} max-[800px]:grid`
+    ? `mt-1 grid gap-1 border-l border-[#e2e8f4] ml-[18px] pl-2 ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} max-[800px]:grid`
     : "hidden";
+  const reviewTreeGroups = [
+    {
+      source: "self",
+      label: "สมัครแบบบุคคล",
+      controlsId: "admin-review-self-items",
+      isOpen: selfReviewMenuOpen,
+      toggle: () => setSelfReviewMenuOpen((current) => !current),
+    },
+    {
+      source: "school",
+      label: "สมัครแบบโรงเรียน",
+      controlsId: "admin-review-school-items",
+      isOpen: schoolReviewMenuOpen,
+      toggle: () => setSchoolReviewMenuOpen((current) => !current),
+    },
+  ];
+  const reviewStatusLeaves = [
+    { status: "all", label: "ทั้งหมด" },
+    { status: "pending", label: "รอตรวจสอบ" },
+    { status: "confirmed", label: "ยืนยันแล้ว" },
+  ];
   const showAdminTooltip = (event, label) => {
     if (!isAdmin || sidebarExpanded || window.innerWidth < 801) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -28,10 +57,15 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   };
   const hideAdminTooltip = () => setAdminTooltip(null);
   useEffect(() => {
+    if (!isAdmin) return;
+    if (!open) collapseReviewMenus();
+  }, [isAdmin, open]);
+  useEffect(() => {
     if (!isAdmin || !sidebarExpanded) return undefined;
     const collapseOnOutsideClick = (event) => {
       if (!sidebarRef.current?.contains(event.target)) {
         setSidebarExpanded(false);
+        collapseReviewMenus();
         setAdminTooltip(null);
       }
     };
@@ -57,7 +91,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   const renderItems = (items) => items.map((item) => (
     <a
       href={"#" + item.id}
-      className={`nav-link relative flex min-h-12 w-full items-center justify-start gap-3 overflow-hidden rounded-[15px] px-[13px] text-[13px] font-medium text-[#706f78] transition-[width,background-color,color,transform] duration-200 hover:bg-[#f6f5f6] hover:text-[#29252a] ${isAdmin ? adminNavWidthClass : "min-[801px]:w-[54px] min-[801px]:min-w-[54px] min-[801px]:justify-center min-[801px]:gap-3 min-[801px]:px-0 min-[801px]:group-hover:w-[230px] min-[801px]:group-focus-within:w-[230px] min-[801px]:group-hover:justify-start min-[801px]:group-focus-within:justify-start min-[801px]:group-hover:px-[14px] min-[801px]:group-focus-within:px-[14px]"} motion-reduce:transition-none ${page === item.id ? "nav-link-active bg-ocec-brand-soft text-ocec-brand font-bold shadow-none hover:bg-ocec-brand-soft hover:text-ocec-brand" : ""}`}
+      className={`nav-link relative flex min-h-12 w-full items-center justify-start gap-3 overflow-hidden rounded-[14px] px-[13px] text-[13px] font-medium text-[#4a5975] transition-[width,background-color,color,transform] duration-200 hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${isAdmin ? adminNavWidthClass : "min-[801px]:w-[54px] min-[801px]:min-w-[54px] min-[801px]:justify-center min-[801px]:gap-3 min-[801px]:px-0 min-[801px]:group-hover:w-[230px] min-[801px]:group-focus-within:w-[230px] min-[801px]:group-hover:justify-start min-[801px]:group-focus-within:justify-start min-[801px]:group-hover:px-[14px] min-[801px]:group-focus-within:px-[14px]"} motion-reduce:transition-none ${page === item.id ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold shadow-none hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
       key={item.id}
       aria-label={isAdmin ? item.label : undefined}
       aria-describedby={adminTooltip?.label === item.label ? "admin-sidebar-tooltip" : undefined}
@@ -68,32 +102,61 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
       onBlur={hideAdminTooltip}
       onClick={(event) => { hideAdminTooltip(); event.preventDefault(); navigate(item.id); }}
     >
-      <Icon name={item.icon} size={18} className={page === item.id && isAdmin ? "text-ocec-brand" : ""} />
+      <Icon name={item.icon} size={18} className={page === item.id && isAdmin ? "text-[#1d39a8]" : ""} />
       <span className={`min-w-0 whitespace-nowrap ${isAdmin ? sidebarExpanded ? "min-[801px]:inline max-[800px]:inline" : "min-[801px]:hidden max-[800px]:inline" : "min-[801px]:hidden min-[801px]:group-hover:inline min-[801px]:group-focus-within:inline"}`}>{item.label}</span>
-      {item.count ? <span className={`nav-count absolute right-0 top-0 grid min-w-[17px] h-[17px] place-items-center rounded-[7px] bg-[#ffdf9e] px-[3px] text-[10px] font-bold text-[#6f4a00] ${isAdmin ? sidebarExpanded ? "min-[801px]:static min-[801px]:ml-auto min-[801px]:h-[21px] min-[801px]:min-w-[22px] min-[801px]:text-xs" : "" : "min-[801px]:group-hover:static min-[801px]:group-focus-within:static min-[801px]:group-hover:ml-auto min-[801px]:group-focus-within:ml-auto min-[801px]:group-hover:h-[21px] min-[801px]:group-focus-within:h-[21px] min-[801px]:group-hover:min-w-[22px] min-[801px]:group-focus-within:min-w-[22px] min-[801px]:group-hover:text-xs min-[801px]:group-focus-within:text-xs"}`}>{item.count}</span> : null}
+      {item.count ? <span className={`nav-count absolute right-0 top-0 grid min-w-[17px] h-[17px] place-items-center rounded-[7px] bg-[#fff4d9] px-[3px] text-[10px] font-bold text-[#8a5610] ${isAdmin ? sidebarExpanded ? "min-[801px]:static min-[801px]:ml-auto min-[801px]:h-[21px] min-[801px]:min-w-[22px] min-[801px]:text-xs" : "" : "min-[801px]:group-hover:static min-[801px]:group-focus-within:static min-[801px]:group-hover:ml-auto min-[801px]:group-focus-within:ml-auto min-[801px]:group-hover:h-[21px] min-[801px]:group-focus-within:h-[21px] min-[801px]:group-hover:min-w-[22px] min-[801px]:group-focus-within:min-w-[22px] min-[801px]:group-hover:text-xs min-[801px]:group-focus-within:text-xs"}`}>{item.count}</span> : null}
     </a>
   ));
 
   return (
     <>
-      <button className={`sidebar-scrim fixed inset-0 z-[55] border-0 bg-[rgba(18,32,54,.32)] ${open ? "block" : "hidden"}`} aria-label="ปิดเมนู" onClick={onClose} />
+      <button className={`sidebar-scrim fixed inset-0 z-[55] border-0 bg-[rgba(15,27,68,.38)] ${open ? "block" : "hidden"}`} aria-label="ปิดเมนู" onClick={onClose} />
       <aside ref={sidebarRef} className={`sidebar ${sidebarClass} ${open ? "sidebar-open max-[800px]:translate-x-0" : ""}`}>
-        <div className={`brand-lockup ${isAdmin ? sidebarExpanded ? "min-w-[234px] w-full flex-row gap-[14px] px-[7px] pb-7 max-[800px]:min-w-0" : "min-w-0 w-full flex-col items-center gap-3 px-0 pb-7 max-[800px]:flex-row max-[800px]:justify-start max-[800px]:gap-[14px] max-[800px]:px-[7px]" : ""}`}>
-          {isAdmin ? <span className="admin-brand-symbol grid size-[46px] shrink-0 place-items-center rounded-[17px] bg-ocec-accent text-[27px] font-bold leading-none text-ocec-brand shadow-[0_7px_15px_rgba(255,45,149,.18)] max-[800px]:size-10 max-[800px]:rounded-[13px] max-[800px]:text-[22px]" aria-hidden="true">O</span> : <BrandMark />}
-          <div className={isAdmin ? `min-w-0 flex-1 flex-col leading-[1.3] ${sidebarExpanded ? "flex" : "hidden max-[800px]:flex"}` : ""}>
-            <strong className={isAdmin ? "text-[15px] text-[#202027]" : ""}>OCEC Portal</strong>
-            <span className={isAdmin ? "mt-[3px] text-xs text-[#75747c]" : ""}>ระบบสมัครสอบ</span>
-          </div>
+        <div className={`brand-lockup ${isAdmin ? sidebarExpanded ? "min-w-[238px] w-full flex-row items-center gap-2.5 px-[4px] pb-6 max-[800px]:min-w-0" : "min-w-0 w-full flex-col items-center gap-3 px-0 pb-6 max-[800px]:flex-row max-[800px]:justify-start max-[800px]:gap-2.5 max-[800px]:px-[4px]" : ""}`}>
+          {isAdmin ? (
+            <a
+              href="#admin-home"
+              className={`admin-sidebar-brand-link flex min-w-0 items-center gap-2.5 no-underline ${sidebarExpanded ? "min-[801px]:flex-1" : "min-[801px]:justify-center"} max-[800px]:flex-1`}
+              aria-label="OCEC Portal ผู้ดูแลระบบ"
+              onClick={(event) => {
+                hideAdminTooltip();
+                event.preventDefault();
+                navigate("admin-home");
+              }}
+            >
+              <span className={`admin-brand-logo-wrap ${sidebarExpanded ? "is-expanded" : "is-collapsed"}`}>
+                <img src="/ocec-logo.png" alt="OCEC" className="admin-brand-logo-img" />
+              </span>
+              <span className={`min-w-0 flex-1 flex-col leading-[1.2] ${sidebarExpanded ? "flex" : "hidden max-[800px]:flex"}`}>
+                <strong className="truncate text-[13px] font-bold text-[#0f1b44]">Portal</strong>
+                <span className="truncate text-[11px] font-medium text-[#5a6782]">ผู้ดูแลระบบ</span>
+              </span>
+            </a>
+          ) : (
+            <>
+              <BrandMark />
+              <div>
+                <strong>OCEC Portal</strong>
+                <span>ระบบสมัครสอบ</span>
+              </div>
+            </>
+          )}
           {isAdmin ? <button
             type="button"
-            className={`grid size-10 shrink-0 place-items-center rounded-xl border border-[#e7e5f0] bg-[#f8f7ff] text-[#68658a] transition-colors hover:bg-[#f0effb] hover:text-ocec-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ocec-brand max-[800px]:hidden ${sidebarExpanded ? "ml-auto" : ""}`}
+            className={`grid size-9 shrink-0 place-items-center rounded-xl border border-[#d7e2f6] bg-[#f4f7fd] text-[#1d39a8] transition-colors hover:border-[#1d39a8] hover:bg-[#e9effc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8] max-[800px]:hidden ${sidebarExpanded ? "ml-auto" : ""}`}
             aria-label={sidebarExpanded ? "ย่อแถบเมนู" : "ขยายแถบเมนู"}
             aria-expanded={sidebarExpanded}
             aria-controls="admin-sidebar-nav"
             title={sidebarExpanded ? "ย่อแถบเมนู" : "ขยายแถบเมนู"}
-            onClick={() => { hideAdminTooltip(); setSidebarExpanded((isExpanded) => !isExpanded); }}
-          ><Icon name="chevron" size={17} className={`transition-transform duration-200 motion-reduce:transition-none ${sidebarExpanded ? "rotate-180" : ""}`} /></button> : null}
-          <button className={`icon-button sidebar-close max-[800px]:!inline-grid ${isAdmin ? "border-white/20 bg-white/10 text-white" : ""}`} aria-label="ปิดเมนู" onClick={onClose}><Icon name="close" /></button>
+            onClick={() => {
+              hideAdminTooltip();
+              setSidebarExpanded((isExpanded) => {
+                collapseReviewMenus();
+                return !isExpanded;
+              });
+            }}
+          ><Icon name="chevron" size={16} className={`transition-transform duration-200 motion-reduce:transition-none ${sidebarExpanded ? "rotate-180" : ""}`} /></button> : null}
+          <button className={`icon-button sidebar-close max-[800px]:!inline-grid ${isAdmin ? "border-[#d7dfef] bg-[#f6f8fc] text-[#0f1b44] hover:border-[#1d39a8] hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`} aria-label="ปิดเมนู" onClick={onClose}><Icon name="close" /></button>
         </div>
         {!isAdmin ? <div className="round-switch">
           <span className="round-icon"><Icon name="calendar" size={17} /></span>
@@ -108,17 +171,17 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
           {persona === "admin" ? (
             <div className="grid gap-[7px]">
               <section className="min-w-0" aria-label="ภาพรวม">
-                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#928d98] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>ภาพรวม</p>
+                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#7a89a6] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>ภาพรวม</p>
                 <div className="nav-list grid gap-[5px]">{renderItems(adminItems.slice(0, 1))}</div>
               </section>
-              <section className={`min-w-0 ${sidebarExpanded ? "" : "min-[801px]:border-t min-[801px]:border-[#ecebee] min-[801px]:pt-2"}`} aria-label="งานสอบ">
-                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#928d98] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>งานสอบ</p>
+              <section className={`min-w-0 ${sidebarExpanded ? "" : "min-[801px]:border-t min-[801px]:border-[#e2e8f4] min-[801px]:pt-2"}`} aria-label="งานสอบ">
+                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#7a89a6] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>งานสอบ</p>
                 <div className="nav-list grid gap-[5px]">
                   <section className="grid min-w-0" aria-label="รายการสอบ">
                     <div className="flex min-h-12 min-w-0 items-center gap-0">
                       <a
                         href="#admin-round"
-                        className={`nav-link relative flex min-h-12 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[15px] text-[13px] font-medium text-[#706f78] transition-colors hover:bg-[#f6f5f6] hover:text-[#29252a] ${sidebarExpanded ? "min-[801px]:justify-start min-[801px]:gap-3 min-[801px]:px-[14px]" : "min-[801px]:justify-center min-[801px]:px-0"} ${page === "admin-round" ? "nav-link-active bg-ocec-brand-soft text-ocec-brand font-bold hover:bg-ocec-brand-soft hover:text-ocec-brand" : ""}`}
+                        className={`nav-link relative flex min-h-12 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[14px] text-[13px] font-medium text-[#4a5975] transition-colors hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${sidebarExpanded ? "min-[801px]:justify-start min-[801px]:gap-3 min-[801px]:px-[14px]" : "min-[801px]:justify-center min-[801px]:px-0"} ${page === "admin-round" ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
                         aria-label="รายการสอบ"
                         aria-describedby={adminTooltip?.label === "รายการสอบ" ? "admin-sidebar-tooltip" : undefined}
                         aria-current={page === "admin-round" ? "page" : undefined}
@@ -133,7 +196,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                       </a>
                       <button
                         type="button"
-                        className={`grid size-8 max-[800px]:size-11 shrink-0 place-items-center rounded-md text-[#85828e] transition-colors hover:bg-[#f0effb] hover:text-ocec-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ocec-brand ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} ${page === "admin-round" ? "text-ocec-brand" : ""}`}
+                        className={`grid size-8 max-[800px]:size-10 shrink-0 place-items-center rounded-lg text-[#6a7a99] transition-colors hover:bg-[#eef3fc] hover:text-[#1d39a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1d39a8] ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} ${page === "admin-round" ? "text-[#1d39a8]" : ""}`}
                         aria-expanded={examMenuOpen && (sidebarExpanded || open)}
                         aria-controls="admin-exam-nav-items"
                         aria-label={`${examMenuOpen ? "ยุบ" : "ขยาย"}เมนูรายการสอบ`}
@@ -152,33 +215,41 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                           key={competition.id}
                           title={label}
                           aria-current={selected ? "page" : undefined}
-                          className={`admin-exam-nav-link appearance-none flex min-h-11 w-full min-w-0 items-center rounded-xl border-0 px-3 text-left text-xs font-semibold shadow-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ocec-brand ${sidebarExpanded ? "min-[801px]:flex" : "min-[801px]:hidden"} max-[800px]:flex ${selected ? "bg-ocec-brand-soft text-ocec-brand hover:bg-ocec-brand-soft hover:text-ocec-brand" : "bg-transparent text-[#615663] hover:bg-[#f7f5f7] hover:text-ocec-brand"}`}
+                          className={`admin-exam-nav-link appearance-none flex min-h-10 w-full min-w-0 items-center rounded-xl border-0 px-3 text-left text-xs font-semibold shadow-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1d39a8] ${sidebarExpanded ? "min-[801px]:flex" : "min-[801px]:hidden"} max-[800px]:flex ${selected ? "bg-[#eef3fc] text-[#1d39a8] hover:bg-[#eef3fc] hover:text-[#1d39a8]" : "bg-transparent text-[#4f5e7b] hover:bg-[#f2f6fd] hover:text-[#1d39a8]"}`}
                           onClick={() => navigate("admin-round", "", competition.id)}
                         >{label}</button>;
-                      }) : <p className={`px-3 py-2 text-[11px] leading-5 text-[#8d8b95] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>ไม่พบรายการสอบ</p>}
+                      }) : <p className={`px-3 py-2 text-[11px] leading-5 text-[#7a89a6] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>ไม่พบรายการสอบ</p>}
                     </div>
                   </section>
                   <section className="grid min-w-0" aria-label="ตรวจใบสมัคร">
                     <div className="flex min-h-12 min-w-0 items-center gap-0">
                       <a
                         href="#admin-review"
-                        className={`nav-link relative flex min-h-12 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[15px] text-[13px] font-medium text-[#706f78] transition-colors hover:bg-[#f6f5f6] hover:text-[#29252a] ${sidebarExpanded ? "min-[801px]:justify-start min-[801px]:gap-3 min-[801px]:px-[14px]" : "min-[801px]:justify-center min-[801px]:px-0"} ${page === "admin-review" ? "nav-link-active bg-ocec-brand-soft text-ocec-brand font-bold hover:bg-ocec-brand-soft hover:text-ocec-brand" : ""}`}
+                        className={`nav-link relative flex min-h-12 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[14px] text-[13px] font-medium text-[#4a5975] transition-colors hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${sidebarExpanded ? "min-[801px]:justify-start min-[801px]:gap-3 min-[801px]:px-[14px]" : "min-[801px]:justify-center min-[801px]:px-0"} ${page === "admin-review" ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
                         aria-label="ตรวจใบสมัคร"
                         aria-describedby={adminTooltip?.label === "ตรวจใบสมัคร" ? "admin-sidebar-tooltip" : undefined}
-                        aria-current={page === "admin-review" ? "page" : undefined}
+                        aria-current={page === "admin-review" && adminReviewSourceFilter === "all" ? "page" : undefined}
                         onMouseEnter={(event) => showAdminTooltip(event, "ตรวจใบสมัคร")}
                         onMouseLeave={hideAdminTooltip}
                         onFocus={(event) => showAdminTooltip(event, "ตรวจใบสมัคร")}
                         onBlur={hideAdminTooltip}
-                        onClick={(event) => { hideAdminTooltip(); event.preventDefault(); navigate("admin-review", "", "", "all"); }}
+                        onClick={(event) => {
+                          hideAdminTooltip();
+                          event.preventDefault();
+                          if (page === "admin-review" && (sidebarExpanded || open)) {
+                            setReviewMenuOpen((isOpen) => !isOpen);
+                          } else {
+                            navigate("admin-review");
+                          }
+                        }}
                       >
                         <Icon name="file" size={18} className="shrink-0" />
                         <span className={`min-w-0 whitespace-nowrap ${sidebarExpanded ? "min-[801px]:inline max-[800px]:inline" : "min-[801px]:hidden max-[800px]:inline"}`}>ตรวจใบสมัคร</span>
-                        <span className={`nav-count absolute right-0 top-0 grid min-w-[17px] h-[17px] place-items-center rounded-[7px] bg-[#ffdf9e] px-[3px] text-[10px] font-bold text-[#6f4a00] ${sidebarExpanded ? "min-[801px]:static min-[801px]:ml-auto min-[801px]:h-[21px] min-[801px]:min-w-[22px] min-[801px]:text-xs" : ""}`}>{pendingReviewCount}</span>
+                        <span className={`nav-count absolute right-0 top-0 grid min-w-[17px] h-[17px] place-items-center rounded-[7px] bg-[#fff4d9] px-[4px] text-[10px] font-bold text-[#8a5610] ${sidebarExpanded ? "min-[801px]:static min-[801px]:ml-auto min-[801px]:h-[21px] min-[801px]:min-w-[22px] min-[801px]:text-xs" : ""}`}>{pendingReviewCount}</span>
                       </a>
                       <button
                         type="button"
-                        className={`grid size-8 max-[800px]:size-11 shrink-0 place-items-center rounded-md text-[#85828e] transition-colors hover:bg-[#f0effb] hover:text-ocec-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ocec-brand ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} ${page === "admin-review" ? "text-ocec-brand" : ""}`}
+                        className={`admin-review-root-toggle grid size-8 max-[800px]:size-10 shrink-0 place-items-center rounded-lg text-[#6a7a99] transition-colors hover:bg-[#eef3fc] hover:text-[#1d39a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1d39a8] ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} ${page === "admin-review" ? "text-[#1d39a8]" : ""}`}
                         aria-expanded={reviewMenuOpen && (sidebarExpanded || open)}
                         aria-controls="admin-review-nav-items"
                         aria-label={`${reviewMenuOpen ? "ยุบ" : "ขยาย"}เมนูตรวจใบสมัคร`}
@@ -189,39 +260,66 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                       </button>
                     </div>
                     <div id="admin-review-nav-items" className={reviewMenuClass}>
-                      {[
-                        { source: "self", label: "สมัครด้วยตนเอง" },
-                        { source: "school", label: "ผ่านโรงเรียน" },
-                      ].map(({ source, label }) => {
-                        const selected = page === "admin-review" && adminReviewSourceFilter === source;
-                        return <button
-                          type="button"
-                          key={source}
-                          title={label}
-                          aria-current={selected ? "page" : undefined}
-                          className={`admin-review-nav-link appearance-none flex min-h-11 w-full min-w-0 items-center rounded-xl border-0 px-3 text-left text-xs font-semibold shadow-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ocec-brand ${sidebarExpanded ? "min-[801px]:flex" : "min-[801px]:hidden"} max-[800px]:flex ${selected ? "bg-ocec-brand-soft text-ocec-brand hover:bg-ocec-brand-soft hover:text-ocec-brand" : "bg-transparent text-[#615663] hover:bg-[#f7f5f7] hover:text-ocec-brand"}`}
-                          onClick={() => navigate("admin-review", "", "", source)}
-                        >{label}</button>;
+                      {reviewTreeGroups.map((group) => {
+                        const groupActive = page === "admin-review" && adminReviewSourceFilter === group.source;
+                        const groupLeavesClass = group.isOpen
+                          ? `mt-0.5 grid gap-0.5 border-l border-[#dbe4f5] ml-3 pl-2 ${sidebarExpanded ? "min-[801px]:grid" : "min-[801px]:hidden"} max-[800px]:grid`
+                          : "hidden";
+                        return (
+                          <div className="grid min-w-0" key={group.source}>
+                            <button
+                              type="button"
+                              aria-expanded={group.isOpen && reviewMenuOpen && (sidebarExpanded || open)}
+                              aria-controls={group.controlsId}
+                              className={`admin-review-group-toggle appearance-none flex min-h-10 w-full min-w-0 items-center justify-between gap-2 rounded-xl border-0 px-2.5 text-left text-xs font-semibold shadow-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1d39a8] ${sidebarExpanded ? "min-[801px]:flex" : "min-[801px]:hidden"} max-[800px]:flex ${groupActive ? "bg-[#f2f6fe] text-[#1d39a8]" : "bg-transparent text-[#3d4c69] hover:bg-[#f2f6fd] hover:text-[#1d39a8]"}`}
+                              onClick={group.toggle}
+                            >
+                              <span className="truncate">{group.label}</span>
+                              <Icon name="chevron" size={13} className={`shrink-0 text-[#6a7a99] transition-transform duration-200 motion-reduce:transition-none ${group.isOpen ? "rotate-90 text-[#1d39a8]" : ""}`} />
+                            </button>
+                            <div id={group.controlsId} className={groupLeavesClass}>
+                              {reviewStatusLeaves.map((leaf) => {
+                                const selected = page === "admin-review"
+                                  && adminReviewSourceFilter === group.source
+                                  && adminReviewStatusFilter === leaf.status;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={`${group.source}-${leaf.status}`}
+                                    data-review-source={group.source}
+                                    data-review-status={leaf.status}
+                                    aria-current={selected ? "page" : undefined}
+                                    className={`admin-review-nav-link appearance-none flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg border-0 px-2.5 text-left text-xs shadow-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1d39a8] ${selected ? "bg-[#e9effc] font-semibold text-[#1d39a8] hover:bg-[#e9effc] hover:text-[#1d39a8]" : "bg-transparent font-medium text-[#556582] hover:bg-[#f4f7fd] hover:text-[#1d39a8]"}`}
+                                    onClick={() => navigate("admin-review", "", "", group.source, { reviewStatus: leaf.status })}
+                                  >
+                                    <span className={`size-1.5 shrink-0 rounded-full ${selected ? "bg-[#1d39a8]" : "bg-[#cbd5e1]"}`} aria-hidden="true" />
+                                    <span className="truncate">{leaf.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
                       })}
                     </div>
                   </section>
                 </div>
               </section>
-              <section className={`min-w-0 ${sidebarExpanded ? "" : "min-[801px]:border-t min-[801px]:border-[#ecebee] min-[801px]:pt-2"}`} aria-label="เครื่องมือผู้ดูแลระบบ">
-                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#928d98] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>เครื่องมือผู้ดูแลระบบ</p>
+              <section className={`min-w-0 ${sidebarExpanded ? "" : "min-[801px]:border-t min-[801px]:border-[#e2e8f4] min-[801px]:pt-2"}`} aria-label="เครื่องมือผู้ดูแลระบบ">
+                <p className={`m-0 mb-1 px-[14px] pt-1 text-[10px] font-semibold tracking-[.08em] text-[#7a89a6] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>เครื่องมือผู้ดูแลระบบ</p>
                 <div className="nav-list grid gap-[5px]">{renderItems(adminItems.slice(1))}</div>
               </section>
             </div>
           ) : null}
         </nav>
-        <div className={`sidebar-bottom ${isAdmin ? "mt-[18px] text-[#75747c]" : ""}`}>
+        <div className={`sidebar-bottom ${isAdmin ? "mt-[18px] text-[#5a6782]" : ""}`}>
           {persona !== "admin" ? <div className="help-card">
             <span className="help-icon"><Icon name="help" size={17} /></span>
             <strong>ต้องการความช่วยเหลือหรือไม่?</strong>
             <p>ดูคำแนะนำการสมัครและการใช้งาน</p>
             <a href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">ศูนย์ช่วยเหลือ <Icon name="arrow" size={14} /></a>
           </div> : null}
-          <div role={isAdmin ? "status" : undefined} aria-label={isAdmin ? "ระบบพร้อมใช้งาน" : undefined} title={isAdmin && !sidebarExpanded ? "ระบบพร้อมใช้งาน" : undefined} className={`sidebar-version ${isAdmin ? `flex items-center gap-[7px] border-t border-[#ecebee] pt-[13px] text-xs text-[#75747c] ${sidebarExpanded ? "justify-start" : "justify-center"}` : ""}`}>
+          <div role={isAdmin ? "status" : undefined} aria-label={isAdmin ? "ระบบพร้อมใช้งาน" : undefined} title={isAdmin && !sidebarExpanded ? "ระบบพร้อมใช้งาน" : undefined} className={`sidebar-version ${isAdmin ? `flex items-center gap-[7px] border-t border-[#e2e8f4] pt-[13px] text-xs text-[#5a6782] ${sidebarExpanded ? "justify-start" : "justify-center"}` : ""}`}>
             <span className="online-dot" />
             <span className={isAdmin ? `${sidebarExpanded ? "min-[801px]:inline" : "min-[801px]:hidden"} max-[800px]:inline` : ""}>ระบบพร้อมใช้งาน</span>
             <span className={isAdmin ? `ml-auto ${sidebarExpanded ? "min-[801px]:inline" : "min-[801px]:hidden"} max-[800px]:inline` : ""}>v1.0</span>
@@ -231,7 +329,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
       {adminTooltip ? <div
         id="admin-sidebar-tooltip"
         role="tooltip"
-        className="pointer-events-none fixed z-[70] -translate-y-1/2 rounded-md bg-[#302e35] px-2.5 py-1.5 text-xs font-medium text-white shadow-[0_4px_12px_rgba(23,20,28,.18)]"
+        className="pointer-events-none fixed z-[70] -translate-y-1/2 rounded-lg bg-[#142254] px-2.5 py-1.5 text-xs font-medium text-white shadow-[0_6px_16px_rgba(15,27,68,.22)]"
         style={{ top: adminTooltip.top, left: adminTooltip.left }}
       >{adminTooltip.label}</div> : null}
     </>
@@ -246,7 +344,7 @@ export function Topbar({ title, persona, setPersona, menuOpen, setMenuOpen, navi
     admin: "ผู้ดูแลระบบ",
   };
   return (
-    <header className={`topbar ${persona === "admin" ? "sticky top-0 z-20 flex min-h-[72px] items-center justify-between gap-4 border-[#ecebee] bg-[rgba(250,249,250,.9)] px-[34px] backdrop-blur-[12px] max-[800px]:min-h-[68px] max-[800px]:px-5 max-[600px]:min-h-[62px] max-[600px]:px-[13px]" : ""}`}>
+    <header className={`topbar ${persona === "admin" ? "sticky top-0 z-20 flex min-h-[72px] items-center justify-between gap-4 border-[#e2e8f4] bg-[rgba(255,255,255,.94)] px-[34px] backdrop-blur-[12px] max-[800px]:min-h-[68px] max-[800px]:px-5 max-[600px]:min-h-[62px] max-[600px]:px-[13px]" : ""}`}>
       <div className={`topbar-left ${persona === "admin" ? "flex min-w-0 items-center gap-[15px] max-[800px]:gap-2.5" : ""}`}>
         <button
           className="icon-button mobile-menu-button max-[800px]:!inline-grid max-[800px]:size-[38px]"
@@ -256,10 +354,10 @@ export function Topbar({ title, persona, setPersona, menuOpen, setMenuOpen, navi
         >
           <Icon name="menu" size={21} />
         </button>
-        <div className={`breadcrumb ${persona === "admin" ? "flex min-w-0 items-center gap-[9px] text-xs text-[#8290a3] max-[800px]:gap-1.5 max-[600px]:gap-0" : ""}`}><span className={persona === "admin" ? "max-[600px]:hidden" : ""}>OCEC Portal</span><Icon className={persona === "admin" ? "max-[600px]:hidden" : ""} name="chevron" size={14} /><strong className={persona === "admin" ? "text-[13px] text-[#2c315b]" : ""}>{title}</strong></div>
+        <div className={`breadcrumb ${persona === "admin" ? "flex min-w-0 items-center gap-[9px] text-xs text-[#6a7a99] max-[800px]:gap-1.5 max-[600px]:gap-0" : ""}`}><span className={persona === "admin" ? "max-[600px]:hidden" : ""}>OCEC Portal</span><Icon className={persona === "admin" ? "max-[600px]:hidden" : ""} name="chevron" size={14} /><strong className={persona === "admin" ? "text-[13px] font-semibold text-[#0f1b44]" : ""}>{title}</strong></div>
       </div>
       <div className={`topbar-actions ${persona === "admin" ? "flex min-w-0 items-center gap-3 max-[800px]:gap-2 max-[600px]:gap-1.5" : ""}`}>
-        <span className={`topbar-round ${persona === "admin" ? "border-[#e7e7f0] bg-[#f7f7fd] text-[#475678] max-[800px]:hidden" : ""}`}><span className="online-dot" />{activeYear ? `รอบสอบ ${activeYear}` : "รอบสอบ"}</span>
+        <span className={`topbar-round ${persona === "admin" ? "border-[#d7e2f6] bg-[#eef3fc] text-[#1d39a8] max-[800px]:hidden" : ""}`}><span className="online-dot" />{activeYear ? `รอบสอบ ${activeYear}` : "รอบสอบ"}</span>
         {backendEnabled && persona === "admin" ? (
           <div className="admin-session-chip">
             <ProfileAvatar src={authProfile?.picture} alt="" />
@@ -329,7 +427,7 @@ export function HomePage({ navigate, persona, applications }) {
         </div>
         <div className="summary-card">
           <span className="summary-icon summary-amber"><Icon name="clock" /></span>
-          <div><span>อยู่ระหว่างตรวจสอบ</span><strong>{activeCount.toString().padStart(2, "0")} <small>ใบ</small></strong></div>
+          <div><span>บันทึกใบสมัคร</span><strong>{activeCount.toString().padStart(2, "0")} <small>ใบ</small></strong></div>
           <span className="summary-trend trend-amber">ต้องติดตาม</span>
         </div>
         <div className="summary-card">
@@ -438,18 +536,18 @@ export function AdminLoginPage({ authProfile, authChecked, backendEnabled, onSig
   );
 }
 
-export function AdminShell({ page, title, persona, applications, competitionCatalog, selectedAdminCompetitionId, adminReviewSourceFilter, navigate, menuOpen, setMenuOpen, onSetPersona, authProfile, onSignOut, activeYear, backendEnabled, children, toast, setToast, notify }) {
+export function AdminShell({ page, title, persona, applications, competitionCatalog, selectedAdminCompetitionId, adminReviewSourceFilter, adminReviewStatusFilter, navigate, menuOpen, setMenuOpen, onSetPersona, authProfile, onSignOut, activeYear, backendEnabled, children, toast, setToast, notify }) {
   const isAdmin = persona === "admin";
   return (
-    <div className={`app-shell min-h-screen ${isAdmin ? "admin-shell bg-[#f6f5f7]" : ""}`}>
+    <div className={`app-shell min-h-screen ${isAdmin ? "admin-shell bg-[#f6f8fc]" : ""}`}>
       <a className="skip-link" href="#main-content">ข้ามไปยังเนื้อหาหลัก</a>
-      <Sidebar page={page} persona={persona} applications={applications} competitionCatalog={competitionCatalog} selectedAdminCompetitionId={selectedAdminCompetitionId} adminReviewSourceFilter={adminReviewSourceFilter} navigate={navigate} open={menuOpen} onClose={() => setMenuOpen(false)} notify={notify} activeYear={activeYear} />
-      <main className={`main-column min-h-screen min-w-0 ${isAdmin ? "min-[801px]:ml-[82px] bg-[radial-gradient(circle_at_100%_150px,rgba(235,225,255,.36),transparent_30%),#f6f5f7]" : ""}`} id="main-content" tabIndex="-1">
+      <Sidebar page={page} persona={persona} applications={applications} competitionCatalog={competitionCatalog} selectedAdminCompetitionId={selectedAdminCompetitionId} adminReviewSourceFilter={adminReviewSourceFilter} adminReviewStatusFilter={adminReviewStatusFilter} navigate={navigate} open={menuOpen} onClose={() => setMenuOpen(false)} notify={notify} activeYear={activeYear} />
+      <main className={`main-column min-h-screen min-w-0 ${isAdmin ? "min-[801px]:ml-[82px] bg-[radial-gradient(circle_at_100%_120px,rgba(29,57,168,.06),transparent_36%),#f6f8fc]" : ""}`} id="main-content" tabIndex="-1">
         <Topbar backendEnabled={backendEnabled} title={title} persona={persona} setPersona={onSetPersona} menuOpen={menuOpen} setMenuOpen={setMenuOpen} navigate={navigate} authProfile={authProfile} onSignOut={onSignOut} activeYear={activeYear} />
         <div className={`content-wrap min-w-0 ${isAdmin ? "mx-auto w-full max-w-[1560px] px-[34px] pt-[30px] max-[1250px]:px-[25px] max-[800px]:px-5 max-[800px]:pt-[19px] max-[600px]:px-[13px] max-[600px]:pt-[13px]" : ""}`}>
-          {!backendEnabled ? <div className={`prototype-banner ${isAdmin ? "mb-[27px] min-h-[42px] rounded-xl border-[#e7e3f3] bg-[#f0effb] text-[#5d5a88]" : ""}`}><Icon name="info" size={15} /><span>โหมดตัวอย่าง · ข้อมูลไม่ได้เชื่อมต่อกับฐานข้อมูลจริง</span><button onClick={(event) => event.currentTarget.parentElement.remove()} aria-label="ปิดข้อความ"><Icon name="close" size={14} /></button></div> : null}
+          {!backendEnabled ? <div className={`prototype-banner ${isAdmin ? "mb-[27px] min-h-[42px] rounded-xl border border-[#d7e2f6] bg-[#eef3fc] text-[#1e3570]" : ""}`}><Icon name="info" size={15} /><span>โหมดตัวอย่าง · ข้อมูลไม่ได้เชื่อมต่อกับฐานข้อมูลจริง</span><button onClick={(event) => event.currentTarget.parentElement.remove()} aria-label="ปิดข้อความ"><Icon name="close" size={14} /></button></div> : null}
           {children}
-          <footer className={`page-footer ${isAdmin ? "text-[#79859b]" : ""}`}><span>© 2569 OCEC Portal</span><span>หากมีข้อสงสัย โปรดติดต่อฝ่ายประสานงานโครงการ</span><a href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">ศูนย์ช่วยเหลือ</a><a className="flaticon-attribution" href="https://www.flaticon.com/uicons" target="_blank" rel="noreferrer">UIcons by Flaticon</a></footer>
+          <footer className={`page-footer ${isAdmin ? "text-[#5a6782]" : ""}`}><span>© 2569 OCEC Portal</span><span>หากมีข้อสงสัย โปรดติดต่อฝ่ายประสานงานโครงการ</span><a href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">ศูนย์ช่วยเหลือ</a><a className="flaticon-attribution" href="https://www.flaticon.com/uicons" target="_blank" rel="noreferrer">UIcons by Flaticon</a></footer>
         </div>
       </main>
       {toast ? <div className="toast" role="status" aria-live="polite"><span><Icon name="check" size={16} /></span><p>{toast}</p><button aria-label="ปิดการแจ้งเตือน" onClick={() => setToast("")}><Icon name="close" size={16} /></button></div> : null}

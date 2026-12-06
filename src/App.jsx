@@ -904,7 +904,11 @@ function App() {
   const [adminPortalPath, setAdminPortalPath] = useState(isAdminPortalPath);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedAdminCompetitionId, setSelectedAdminCompetitionId] = useState("");
-  const [adminReviewNavigation, setAdminReviewNavigation] = useState({ source: "all", revision: 0 });
+  const [adminReviewNavigation, setAdminReviewNavigation] = useState(() => ({
+    source: "all",
+    status: routeFromLocation().applicationId ? "all" : "pending",
+    revision: 0,
+  }));
   const [calendarDay, setCalendarDay] = useState(getBangkokTodayISO);
   const [centerCatalog, setCenterCatalog] = useState(BACKEND_ENABLED ? [] : DEFAULT_CENTER_CATALOG);
   const [centerPosterVersion, setCenterPosterVersion] = useState(null);
@@ -1084,6 +1088,9 @@ function App() {
       setAdminPortalPath(isAdminPortalPath() || route.page.startsWith('admin-'));
       setPage(route.page);
       setActiveApplicationId(route.applicationId || "");
+      if (route.page === "admin-review" && route.applicationId) {
+        setAdminReviewNavigation((current) => ({ ...current, source: "all", status: "all" }));
+      }
       if (route.page !== "edit-application") {
         setPublicEditApplication(null);
         setPublicEditCredentials(null);
@@ -1131,10 +1138,24 @@ function App() {
       setPublicEditCredentials(null);
     }
     if (resolvedPage === "admin-review") {
-      setAdminReviewNavigation((current) => ({
-        source: reviewSource ?? (page === "admin-application-edit" ? current.source : "all"),
-        revision: current.revision + 1,
-      }));
+      setAdminReviewNavigation((current) => {
+        const keepCurrent = page === "admin-application-edit" || (page === "admin-review" && reviewSource === undefined && options?.reviewStatus === undefined && !applicationId);
+        const nextSource = reviewSource !== undefined
+          ? reviewSource
+          : applicationId
+            ? "all"
+            : (keepCurrent ? current.source : "all");
+        const nextStatus = options?.reviewStatus !== undefined
+          ? options.reviewStatus
+          : applicationId
+            ? "all"
+            : (keepCurrent ? current.status : "pending");
+        return {
+          source: nextSource,
+          status: nextStatus,
+          revision: current.revision + 1,
+        };
+      });
     }
     setSelectedAdminCompetitionId(resolvedPage === "admin-round" ? competitionId : "");
     if (applicationId !== undefined) setActiveApplicationId(applicationId || "");
@@ -2041,13 +2062,28 @@ function App() {
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
         if (BACKEND_ENABLED && !authProfile) {
-          return <div className="page-stack">
-            <PageHeading
-              title="ใบสมัครของฉัน"
-              description={authChecked ? "เข้าสู่ระบบด้วยบัญชี Google ที่ใช้สมัครสอบเพื่อเปิดดูรายละเอียดใบสมัคร" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}
-              action={authChecked ? <Button icon="user" onClick={signInWithGoogleDemo}>เข้าสู่ระบบด้วย Google</Button> : null}
-            />
-          </div>;
+          return (
+            <div className="pc-results-wrap pc-service-wrap pc-apps-page">
+              <div className="pc-results-container">
+                <header className="pc-results-header">
+                  <p className="pc-results-eyebrow">บัญชีของฉัน</p>
+                  <h1>ใบสมัครของฉัน</h1>
+                  <p className="pc-results-lead">{authChecked ? "เข้าสู่ระบบด้วยบัญชี Google ที่ใช้สมัครสอบเพื่อเปิดดูรายละเอียดใบสมัคร" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}</p>
+                </header>
+                <section className="pc-results-empty-card pc-service-gate-card">
+                  <span className="pc-results-empty-icon"><Icon name="user" size={22} /></span>
+                  <strong>{authChecked ? "เข้าสู่ระบบเพื่อดูใบสมัครของคุณ" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}</strong>
+                  <small>{authChecked ? "ใช้บัญชี Google เดียวกับที่ส่งใบสมัครเพื่อตรวจสอบสถานะและรายละเอียดทั้งหมด" : "โปรดรอสักครู่"}</small>
+                  {authChecked ? (
+                    <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={signInWithGoogleDemo}>
+                      <Icon name="user" size={17} />
+                      <span>เข้าสู่ระบบด้วย Google</span>
+                    </button>
+                  ) : null}
+                </section>
+              </div>
+            </div>
+          );
         }
         return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
       case "school-application-group":
@@ -2112,7 +2148,7 @@ function App() {
       case "admin-home":
         return <AdminHomePage applications={applications} examCatalog={effectiveExamCatalog} resultWorkflows={resultWorkflows} navigate={navigate} resultPublished={resultPublished} backendEnabled={BACKEND_ENABLED} />;
       case "admin-review":
-        return <AdminReviewPage key={adminReviewNavigation.revision} sourceFilter={adminReviewNavigation.source} backendEnabled={BACKEND_ENABLED} applications={applications} schoolBatches={schoolBatches} onApprove={approveApplication} onReject={rejectApplication} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} />;
+        return <AdminReviewPage sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} applications={applications} schoolBatches={schoolBatches} onApprove={approveApplication} onReject={rejectApplication} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} />;
       case "admin-application-edit":
         return adminEditApplication
           ? <AdminApplicationEditPage key={activeApplicationId} application={adminEditApplication} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
@@ -2187,6 +2223,7 @@ function App() {
     competitionCatalog={competitionCatalog}
     selectedAdminCompetitionId={selectedAdminCompetitionId}
     adminReviewSourceFilter={adminReviewNavigation.source}
+    adminReviewStatusFilter={adminReviewNavigation.status}
     navigate={navigate}
     menuOpen={menuOpen}
     setMenuOpen={setMenuOpen}

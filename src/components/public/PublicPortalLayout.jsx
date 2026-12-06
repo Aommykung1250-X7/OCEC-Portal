@@ -4,7 +4,7 @@ import { PublicPortalFooter } from "./PublicPortalFooter.jsx";
 import { PublicPortalHeader } from "./PublicPortalHeader.jsx";
 import { PublicGradientBackground } from "./PublicGradientBackground.jsx";
 
-const PEARL_SERVICE_PAGES = ["results", "check-status", "lookup-choice", "edit-method", "edit-verify", "edit-application"];
+const PEARL_SERVICE_PAGES = ["results", "check-status", "lookup-choice", "edit-method", "edit-verify", "edit-application", "applications", "application-detail", "school-application-group"];
 const FORM_PAGES = ["apply-heat", "apply-final", "slip-upload", "slip-replacement"];
 
 export function PublicPortalLayout({

@@ -1,0 +1,232 @@
+import { expect, test } from '@playwright/test';
+import { approveApplicationFixture, closeFixtures, createReviewFixture } from './fixtures.js';
+
+test.afterAll(closeFixtures);
+
+async function expectNoHorizontalOverflow(page) {
+  const bounds = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+  }));
+  expect(bounds.document).toBeLessThanOrEqual(bounds.viewport);
+}
+
+test('admin login and sidebar display OCEC logo and Pearl & Cobalt styling across collapsed, expanded, and mobile viewports', async ({ page }) => {
+  // 1) Admin login page (unauthenticated)
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/portal-admin');
+  await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบผู้ดูแลระบบ' })).toBeVisible();
+  const loginLogo = page.locator('.admin-login-brand img[src="/ocec-logo.png"]');
+  await expect(loginLogo).toBeVisible();
+  expect(await loginLogo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const loginButtonBg = await page.locator('.admin-login-button').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(loginButtonBg).toBe('rgb(29, 57, 168)');
+
+  // 2) Signed-in admin dashboard — collapsed desktop sidebar (82px)
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
+  await expect(page.locator('.admin-home-page')).toBeVisible();
+  const sidebar = page.locator('.sidebar');
+  const sidebarLogo = sidebar.locator('img.admin-brand-logo-img[src="/ocec-logo.png"]');
+  await expect(sidebarLogo).toBeVisible();
+  expect(await sidebarLogo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const collapsedWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();
+  expect(collapsedWrapBox).not.toBeNull();
+  expect(collapsedWrapBox.width).toBeLessThanOrEqual(60);
+  expect(collapsedWrapBox.x).toBeGreaterThanOrEqual(0);
+  await expectNoHorizontalOverflow(page);
+
+  // Verify Pearl & Cobalt palette on dashboard (no legacy purple/pink primary)
+  const navActiveBg = await page.locator('.admin-home-nav a.active').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(navActiveBg).toBe('rgb(29, 57, 168)');
+
+  // 3) Expanded desktop sidebar (264px)
+  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  const expandedWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();
+  expect(expandedWrapBox).not.toBeNull();
+  expect(expandedWrapBox.width).toBeGreaterThanOrEqual(80);
+  expect(expandedWrapBox.width).toBeLessThanOrEqual(120);
+  await expectNoHorizontalOverflow(page);
+
+  // 4) Mobile drawer (390x844)
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+  await expect(sidebarLogo).toBeVisible();
+  const mobileWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();
+  expect(mobileWrapBox).not.toBeNull();
+  expect(mobileWrapBox.width).toBeGreaterThanOrEqual(80);
+  await expectNoHorizontalOverflow(page);
+});
+
+test('admin sidebar 3-level review menu starts collapsed, expands independently and simultaneously, filters all 6 leaf combinations, preserves filter on collapse/expand, and leaves only 2 filters in the queue on desktop and mobile', async ({ page }) => {
+  const selfPending = await createReviewFixture({ source: 'self', roundId: 'bbb-heat-2569', schoolName: 'Alpha Self School' });
+  const selfConfirmed = await createReviewFixture({ source: 'self', roundId: 'hkiso-heat-2569', schoolName: 'Beta Self School' });
+  await approveApplicationFixture(selfConfirmed.id);
+  const schoolPending = await createReviewFixture({ source: 'school', roundId: 'bbb-heat-2569', schoolName: 'Gamma School Batch' });
+  const schoolConfirmed = await createReviewFixture({ source: 'school', roundId: 'hkiso-heat-2569', schoolName: 'Delta School Batch' });
+  await approveApplicationFixture(schoolConfirmed.id);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/review&testPersona=admin');
+  await expect(page.locator('.review-queue')).toBeVisible();
+
+  // Verify ONLY 2 filters remain in review queue (search input + combined exam & round dropdown)
+  const queue = page.locator('.review-queue');
+  await expect(queue.locator('.admin-review-mode')).toHaveCount(0);
+  await expect(queue.locator('.review-filter-row')).toHaveCount(0);
+  await expect(queue.locator('.review-competition-filter')).toHaveCount(0);
+  await expect(queue.locator('input')).toHaveCount(1);
+  await expect(queue.locator('select')).toHaveCount(1);
+  const searchInput = queue.getByPlaceholder('ค้นหาชื่อ โรงเรียน หรือเลขประจำตัวสอบ');
+  const examRoundSelect = queue.getByLabel('รายการสอบและรอบสอบ');
+  await expect(searchInput).toBeVisible();
+  await expect(examRoundSelect).toBeVisible();
+  const dropdownTexts = await examRoundSelect.locator('option').allTextContents();
+  expect(dropdownTexts).toContain('ทั้งหมด');
+  expect(dropdownTexts).toContain('BBB HEAT 2569');
+  expect(dropdownTexts).toContain('HKISO HEAT 2569');
+
+  // Expand desktop sidebar -> "ตรวจใบสมัคร" must start COLLAPSED
+  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  const reviewToggle = page.locator('.admin-review-root-toggle');
+  await expect(reviewToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#admin-review-nav-items')).toBeHidden();
+
+  // Expand "ตรวจใบสมัคร" -> both level-2 groups visible and start COLLAPSED
+  await reviewToggle.click();
+  await expect(reviewToggle).toHaveAttribute('aria-expanded', 'true');
+  const selfGroupToggle = page.locator('#admin-review-nav-items').getByRole('button', { name: 'สมัครแบบบุคคล', exact: true });
+  const schoolGroupToggle = page.locator('#admin-review-nav-items').getByRole('button', { name: 'สมัครแบบโรงเรียน', exact: true });
+  await expect(selfGroupToggle).toBeVisible();
+  await expect(schoolGroupToggle).toBeVisible();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#admin-review-self-items')).toBeHidden();
+  await expect(page.locator('#admin-review-school-items')).toBeHidden();
+
+  // Expand "สมัครแบบบุคคล" independently -> "สมัครแบบโรงเรียน" stays collapsed
+  await selfGroupToggle.click();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#admin-review-self-items')).toBeVisible();
+  await expect(page.locator('#admin-review-school-items')).toBeHidden();
+
+  // Expand "สมัครแบบโรงเรียน" while "สมัครแบบบุคคล" stays open -> BOTH expanded simultaneously
+  await schoolGroupToggle.click();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#admin-review-self-items')).toBeVisible();
+  await expect(page.locator('#admin-review-school-items')).toBeVisible();
+
+  const selfLeaf = (label) => page.locator('#admin-review-self-items').getByRole('button', { name: label, exact: true });
+  const schoolLeaf = (label) => page.locator('#admin-review-school-items').getByRole('button', { name: label, exact: true });
+  const reviewList = page.locator('.review-list');
+
+  // Test all 6 leaf filters
+  // 1) สมัครแบบบุคคล -> ทั้งหมด
+  await selfLeaf('ทั้งหมด').click();
+  await expect(selfLeaf('ทั้งหมด')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(selfPending.name);
+  await expect(reviewList).toContainText(selfConfirmed.name);
+  await expect(reviewList).not.toContainText(schoolPending.name);
+  await expect(reviewList).not.toContainText(schoolConfirmed.name);
+
+  // 2) สมัครแบบบุคคล -> รอตรวจสอบ
+  await selfLeaf('รอตรวจสอบ').click();
+  await expect(selfLeaf('รอตรวจสอบ')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(selfPending.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+  await expect(reviewList).not.toContainText(schoolPending.name);
+
+  // 3) สมัครแบบบุคคล -> ยืนยันแล้ว
+  await selfLeaf('ยืนยันแล้ว').click();
+  await expect(selfLeaf('ยืนยันแล้ว')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(selfConfirmed.name);
+  await expect(reviewList).not.toContainText(selfPending.name);
+  await expect(reviewList).not.toContainText(schoolConfirmed.name);
+
+  // 4) สมัครแบบโรงเรียน -> ทั้งหมด
+  await schoolLeaf('ทั้งหมด').click();
+  await expect(schoolLeaf('ทั้งหมด')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(schoolPending.name);
+  await expect(reviewList).toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(selfPending.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+
+  // 5) สมัครแบบโรงเรียน -> รอตรวจสอบ
+  await schoolLeaf('รอตรวจสอบ').click();
+  await expect(schoolLeaf('รอตรวจสอบ')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(schoolPending.name);
+  await expect(reviewList).not.toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(selfPending.name);
+
+  // 6) สมัครแบบโรงเรียน -> ยืนยันแล้ว
+  await schoolLeaf('ยืนยันแล้ว').click();
+  await expect(schoolLeaf('ยืนยันแล้ว')).toHaveAttribute('aria-current', 'page');
+  await expect(reviewList).toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(schoolPending.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+
+  // Collapsing "สมัครแบบบุคคล" independently keeps "สมัครแบบโรงเรียน" open & preserves active filter
+  await selfGroupToggle.click();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(reviewList).toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(schoolPending.name);
+
+  // Collapsing and re-expanding desktop sidebar starts "ตรวจใบสมัคร" collapsed again AND preserves active filter
+  await page.getByRole('button', { name: 'ย่อแถบเมนู' }).click();
+  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  await expect(reviewToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#admin-review-nav-items')).toBeHidden();
+  await expect(reviewList).toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(schoolPending.name);
+
+  // Combine sidebar filter (สมัครแบบบุคคล > ทั้งหมด) + dropdown (BBB HEAT 2569) + search input
+  await reviewToggle.click();
+  await selfGroupToggle.click();
+  await selfLeaf('ทั้งหมด').click();
+  await page.getByRole('button', { name: 'ย่อแถบเมนู' }).click();
+
+  await examRoundSelect.selectOption({ label: 'BBB HEAT 2569' });
+  await expect(reviewList).toContainText(selfPending.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+
+  await examRoundSelect.selectOption({ label: 'HKISO HEAT 2569' });
+  await expect(reviewList).toContainText(selfConfirmed.name);
+  await expect(reviewList).not.toContainText(selfPending.name);
+
+  await examRoundSelect.selectOption('all');
+  await searchInput.fill(selfPending.firstName);
+  await expect(reviewList).toContainText(selfPending.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+  await searchInput.fill('');
+
+  // Verify viewing detail & confirming slip + approving still works on filtered item
+  await reviewList.locator('.review-list-item').filter({ hasText: selfPending.name }).click();
+  await expect(page.locator('.review-detail')).toContainText(selfPending.name);
+  await page.getByRole('button', { name: 'ยืนยันว่าตรวจหลักฐานการชำระเงินแล้ว' }).click();
+  const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
+  await expect(approveButton).toBeEnabled();
+  await approveButton.click();
+  await expect(page.locator('.toast')).toContainText('อนุมัติใบสมัครแล้ว');
+
+  // Mobile verification (390x844): drawer starts collapsed, expands independently/simultaneously, filters accurately
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+  await expect(reviewToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#admin-review-nav-items')).toBeHidden();
+
+  await reviewToggle.click();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'false');
+  await selfGroupToggle.click();
+  await schoolGroupToggle.click();
+  await expect(selfGroupToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(schoolGroupToggle).toHaveAttribute('aria-expanded', 'true');
+
+  await schoolLeaf('รอตรวจสอบ').click();
+  await expect(reviewList).toContainText(schoolPending.name);
+  await expect(reviewList).not.toContainText(schoolConfirmed.name);
+  await expect(reviewList).not.toContainText(selfConfirmed.name);
+  await expectNoHorizontalOverflow(page);
+});

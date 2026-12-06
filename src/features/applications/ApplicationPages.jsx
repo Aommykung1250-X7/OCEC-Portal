@@ -100,73 +100,130 @@ function getSchoolApplicationGroups(applications) {
 
 export function SchoolApplicationGroupPage({ applications, groupKey, navigate }) {
   const group = getSchoolApplicationGroups(applications).find((item) => item.key === groupKey);
-  if (!group) return <div className="page-stack"><PageHeading eyebrow="ใบสมัครของฉัน" title="ไม่พบข้อมูลชุดใบสมัคร" action={<Button variant="outline" icon="arrow" onClick={() => navigate("applications")}>กลับไปยังใบสมัครของฉัน</Button>} /></div>;
-  return <div className="page-stack">
-    <PageHeading eyebrow={`สมัครผ่านโรงเรียน · ปีการศึกษา ${group.year}`} title={`${group.competition.name || group.competition.short} · รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"}`} description={`${group.school || "ไม่ระบุโรงเรียน"} · ผู้สมัคร ${group.rows.length} คน`} action={<Button variant="outline" icon="arrow" onClick={() => navigate("applications")}>กลับไปยังใบสมัครของฉัน</Button>} />
-    <section className="surface school-application-detail" aria-label="รายชื่อผู้สมัครผ่านโรงเรียน">
-      <div className="school-application-detail-heading"><span className="school-application-card-icon"><Icon name="users" size={23} /></span><div><strong>รายชื่อผู้สมัคร</strong><small>{group.competition.short} · {EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.rows.length} คน</small></div></div>
-      <div className="school-application-table-wrap"><table className="school-application-table"><thead><tr><th>เลขประจำตัวสอบ</th><th>ชื่อผู้สมัคร</th><th>ระดับชั้น</th><th>หมายเลขโทรศัพท์</th><th>สถานะ</th><th><span className="sr-only">รายละเอียด</span></th></tr></thead><tbody>{group.rows.map(({ application, competition }) => (
-        <tr key={`${application.id}:${competition.applicationItemId || competition.id}`}>
-          <td data-label="เลขประจำตัวสอบ"><strong className="mono-number">{competition.examNumber || "รอจัดสรรเลขประจำตัวสอบ"}</strong></td>
-          <td data-label="ชื่อผู้สมัคร"><strong>{application.candidate}</strong></td>
-          <td data-label="ระดับชั้น">{competition.grade || "—"}</td>
-          <td data-label="หมายเลขโทรศัพท์">{getApplicationPhone(application) || "—"}</td>
-          <td data-label="สถานะ"><StatusBadge status={application.status} /></td>
-          <td><button type="button" className="school-application-open" onClick={() => navigate("application-detail", application.id)} aria-label={`ดูใบสมัครของ ${application.candidate}`}>ดูรายละเอียด <Icon name="arrow" size={15} /></button></td>
-        </tr>
-      ))}</tbody></table></div>
-    </section>
-  </div>;
+  if (!group) {
+    return (
+      <div className="pc-results-wrap pc-service-wrap pc-apps-page">
+        <div className="pc-results-container">
+          <header className="pc-results-header pc-service-header-row">
+            <div>
+              <p className="pc-results-eyebrow">ใบสมัครของฉัน</p>
+              <h1>ไม่พบข้อมูลชุดใบสมัคร</h1>
+            </div>
+            <button type="button" className="pc-service-outline-btn" onClick={() => navigate("applications")}>
+              <Icon name="arrow" size={15} className="pc-icon-flip" />
+              <span>กลับไปยังใบสมัครของฉัน</span>
+            </button>
+          </header>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="pc-results-wrap pc-service-wrap pc-apps-page">
+      <div className="pc-results-container">
+        <header className="pc-results-header pc-service-header-row">
+          <div>
+            <p className="pc-results-eyebrow">สมัครผ่านโรงเรียน · ปีการศึกษา {group.year}</p>
+            <h1>{group.competition.name || group.competition.short} · รอบ {EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"}</h1>
+            <p className="pc-results-lead">{group.school || "ไม่ระบุโรงเรียน"} · ผู้สมัคร {group.rows.length} คน</p>
+          </div>
+          <button type="button" className="pc-service-outline-btn" onClick={() => navigate("applications")}>
+            <Icon name="arrow" size={15} className="pc-icon-flip" />
+            <span>กลับไปยังใบสมัครของฉัน</span>
+          </button>
+        </header>
+        <section className="pc-results-card surface school-application-detail" aria-label="รายชื่อผู้สมัครผ่านโรงเรียน">
+          <div className="school-application-detail-heading">
+            <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
+            <div><strong>รายชื่อผู้สมัคร</strong><small>{group.competition.short} · {EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.rows.length} คน</small></div>
+          </div>
+          <div className="school-application-table-wrap">
+            <table className="school-application-table">
+              <thead><tr><th>เลขประจำตัวสอบ</th><th>ชื่อผู้สมัคร</th><th>ระดับชั้น</th><th>หมายเลขโทรศัพท์</th><th>สถานะ</th><th><span className="sr-only">รายละเอียด</span></th></tr></thead>
+              <tbody>{group.rows.map(({ application, competition }) => (
+                <tr key={`${application.id}:${competition.applicationItemId || competition.id}`}>
+                  <td data-label="เลขประจำตัวสอบ"><strong className="mono-number">{competition.examNumber || "รอจัดสรรเลขประจำตัวสอบ"}</strong></td>
+                  <td data-label="ชื่อผู้สมัคร"><strong>{application.candidate}</strong></td>
+                  <td data-label="ระดับชั้น">{competition.grade || "—"}</td>
+                  <td data-label="หมายเลขโทรศัพท์">{getApplicationPhone(application) || "—"}</td>
+                  <td data-label="สถานะ"><StatusBadge status={application.status} /></td>
+                  <td><button type="button" className="school-application-open" onClick={() => navigate("application-detail", application.id)} aria-label={`ดูใบสมัครของ ${application.candidate}`}>ดูรายละเอียด <Icon name="arrow" size={15} /></button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }
 
 export function ApplicationsPage({ applications, navigate, resultRows = [], examCatalog = [], today, authProfile, onConfirmFinal }) {
   const [filter, setFilter] = useState("ทั้งหมด");
-  const filters = ["ทั้งหมด", "อยู่ระหว่างตรวจสอบ", "อนุมัติแล้ว"];
-  const matchesFilter = (application) => filter === "ทั้งหมด" || (filter === "อยู่ระหว่างตรวจสอบ" ? application.status === "pending" : application.status === "confirmed");
+  const filters = ["ทั้งหมด", "บันทึกใบสมัคร", "อนุมัติแล้ว"];
+  const matchesFilter = (application) => filter === "ทั้งหมด" || (filter === "บันทึกใบสมัคร" ? application.status === "pending" : application.status === "confirmed");
   const visibleSchoolGroups = getSchoolApplicationGroups(applications).filter((group) => group.rows.some(({ application }) => matchesFilter(application)));
   const visibleIndividuals = applications.filter((application) => !(application.source === "school" && application.batchId) && matchesFilter(application));
   const visibleCount = visibleSchoolGroups.length + visibleIndividuals.length;
   return (
-    <div className="page-stack">
-      <PageHeading
-        eyebrow="บัญชีของฉัน"
-        title="ใบสมัครของฉัน"
-        description="ตรวจสอบสถานะและรายละเอียดใบสมัครของคุณ"
-      />
-      <div className="flex items-center justify-between gap-4 max-[600px]:flex-col max-[600px]:items-start max-[600px]:gap-2">
-        <div className="inline-flex items-center gap-[3px] rounded-[10px] border border-[#e5eaf1] bg-white p-1" role="group" aria-label="กรองตามสถานะใบสมัคร">
-          {filters.map((item) => <button key={item} className={filter === item ? "min-h-[34px] min-w-[68px] rounded-[7px] px-[11px] text-xs font-semibold text-ocec-brand bg-[#f0effa]" : "min-h-[34px] min-w-[68px] rounded-[7px] border-0 bg-transparent px-[11px] text-xs text-[#75849a] hover:bg-[#f6f8fb] hover:text-[#304766]"} onClick={() => setFilter(item)}>{item}</button>)}
+    <div className="pc-results-wrap pc-service-wrap pc-apps-page">
+      <div className="pc-results-container">
+        <header className="pc-results-header">
+          <p className="pc-results-eyebrow">บัญชีของฉัน</p>
+          <h1>ใบสมัครของฉัน</h1>
+          <p className="pc-results-lead">ตรวจสอบสถานะและรายละเอียดใบสมัครของคุณ</p>
+        </header>
+        <div className="pc-apps-toolbar flex items-center justify-between gap-4 max-[600px]:flex-col max-[600px]:items-start max-[600px]:gap-2.5">
+          <div className="pc-apps-filter-group inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[#e2e8f4] bg-white p-1 shadow-[0_2px_8px_rgba(15,27,68,0.03)]" role="group" aria-label="กรองตามสถานะใบสมัคร">
+            {filters.map((item) => (
+              <button
+                type="button"
+                key={item}
+                aria-pressed={filter === item}
+                className={filter === item
+                  ? "min-h-[36px] min-w-[74px] rounded-[9px] border border-[#c7d6f5] bg-[#eef3fc] px-3 text-[13px] font-semibold text-[#1d39a8] transition-colors"
+                  : "min-h-[36px] min-w-[74px] rounded-[9px] border border-transparent bg-transparent px-3 text-[13px] font-medium text-[#5a6782] transition-colors hover:bg-[#f6f8fc] hover:text-[#0f1b44]"}
+                onClick={() => setFilter(item)}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          <span className="pc-apps-count text-[13px] font-medium text-[#5a6782]">พบ {visibleCount} รายการ</span>
         </div>
-        <span className="text-xs text-[#8290a2]">พบ {visibleCount} รายการ</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 min-[601px]:grid-cols-2">
-        {visibleSchoolGroups.map((group) => (
-          <button type="button" className="school-application-card" key={group.key} onClick={() => navigate("school-application-group", group.key)} aria-label={`ดูผู้สมัคร ${group.competition.name || group.competition.short} รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} โรงเรียน ${group.school} ${group.rows.length} คน`}>
-            <span className="school-application-card-summary">
-              <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
-              <span className="school-application-card-heading"><small>สมัครผ่านโรงเรียน · ปีการศึกษา {group.year}</small><strong>{group.competition.name || group.competition.short}</strong><span>{EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.competition.short}</span></span>
-              <span className="school-application-card-count"><strong>{group.rows.length}</strong><small>คน</small></span>
-              <span className="school-application-card-school"><Icon name="building" size={17} /><span>{group.school || "ไม่ระบุโรงเรียน"}</span></span>
-              <span className="school-application-card-action">ดูรายชื่อ <Icon name="arrow" size={15} /></span>
-            </span>
-          </button>
-        ))}
-        {visibleIndividuals.map((application) => (
-          <ApplicationCard
-            key={application.id}
-            application={application}
-            onOpen={() => navigate("application-detail", application.id)}
-            resultRows={resultRows}
-            examCatalog={examCatalog}
-            today={today}
-            authProfile={authProfile}
-            hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === application.id)}
-            onConfirmFinal={onConfirmFinal}
-          />
-        ))}
-        {visibleCount === 0 ? (
-          <div className="empty-inline application-list-empty"><Icon name="file" size={17} />{filter === "ทั้งหมด" ? "ยังไม่มีใบสมัครในบัญชีนี้" : "ไม่พบใบสมัครตามสถานะที่เลือก"}</div>
-        ) : null}
+        <div className="pc-apps-grid grid grid-cols-1 gap-4 min-[760px]:grid-cols-2">
+          {visibleSchoolGroups.map((group) => (
+            <button type="button" className="school-application-card" key={group.key} onClick={() => navigate("school-application-group", group.key)} aria-label={`ดูผู้สมัคร ${group.competition.name || group.competition.short} รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} โรงเรียน ${group.school} ${group.rows.length} คน`}>
+              <span className="school-application-card-summary">
+                <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
+                <span className="school-application-card-heading"><small>สมัครผ่านโรงเรียน · ปีการศึกษา {group.year}</small><strong>{group.competition.name || group.competition.short}</strong><span>{EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.competition.short}</span></span>
+                <span className="school-application-card-count"><strong>{group.rows.length}</strong><small>คน</small></span>
+                <span className="school-application-card-school"><Icon name="building" size={17} /><span>{group.school || "ไม่ระบุโรงเรียน"}</span></span>
+                <span className="school-application-card-action">ดูรายชื่อ <Icon name="arrow" size={15} /></span>
+              </span>
+            </button>
+          ))}
+          {visibleIndividuals.map((application) => (
+            <ApplicationCard
+              key={application.id}
+              application={application}
+              onOpen={() => navigate("application-detail", application.id)}
+              resultRows={resultRows}
+              examCatalog={examCatalog}
+              today={today}
+              authProfile={authProfile}
+              hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === application.id)}
+              onConfirmFinal={onConfirmFinal}
+            />
+          ))}
+          {visibleCount === 0 ? (
+            <div className="pc-results-empty-card empty-inline application-list-empty col-span-full">
+              <span className="pc-results-empty-icon"><Icon name="file" size={20} /></span>
+              <strong>{filter === "ทั้งหมด" ? "ยังไม่มีใบสมัครในบัญชีนี้" : "ไม่พบใบสมัครตามสถานะที่เลือก"}</strong>
+              <small>{filter === "ทั้งหมด" ? "เมื่อคุณส่งใบสมัครสอบ ข้อมูลและสถานะจะแสดงที่หน้านี้" : "ลองเปลี่ยนตัวกรองสถานะเพื่อดูใบสมัครรายการอื่น"}</small>
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -180,7 +237,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
   const editable = isApplicationEditable(application, examCatalog);
   const updateField = (key, value) => { setForm((current) => ({ ...current, [key]: value })); setError(""); };
   const editReason = application.status === "pending"
-    ? "ใบสมัครอยู่ระหว่างการตรวจสอบ คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้"
+    ? "ใบสมัครอยู่ในสถานะบันทึกใบสมัครและเจ้าหน้าที่กำลังตรวจสอบข้อมูล คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้"
     : !application.canEdit
       ? "ยังไม่อนุญาตให้แก้ไขข้อมูลในใบสมัครนี้"
       : !editDeadline
@@ -422,7 +479,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
             <div className="pc-results-card pc-edit-footer">
               <p className="pc-edit-footer-note">
                 <Icon name="info" size={15} />
-                <span>แก้ไขได้ถึง {formatThaiDate(editDeadline)} · การแก้ไขข้อมูลจะไม่เปลี่ยนสถานะใบสมัครกลับเป็นอยู่ระหว่างการตรวจสอบ</span>
+                <span>แก้ไขได้ถึง {formatThaiDate(editDeadline)} · การแก้ไขข้อมูลจะไม่เปลี่ยนสถานะใบสมัครกลับเป็น “บันทึกใบสมัคร”</span>
               </p>
               <div className="pc-edit-footer-actions">
                 <button
@@ -452,7 +509,22 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
 }
 
 export function ApplicationDetailPage({ application, navigate, resultRows = [], examCatalog, today, authProfile, hasFinalApplication = false, onConfirmFinal, onSaveCertificatePhoto, finalShirtImages, onSaveShirtSizes }) {
-  if (!application) return <div className="surface empty-state">ไม่พบใบสมัครที่เลือก</div>;
+  if (!application) {
+    return (
+      <div className="pc-results-wrap pc-service-wrap pc-app-detail-page">
+        <div className="pc-results-container">
+          <div className="pc-results-empty-card surface empty-state">
+            <span className="pc-results-empty-icon"><Icon name="file" size={20} /></span>
+            <strong>ไม่พบใบสมัครที่เลือก</strong>
+            <button type="button" className="pc-service-outline-btn mt-4" onClick={() => navigate("applications")}>
+              <Icon name="arrow" size={15} className="pc-icon-flip" />
+              <span>กลับไปยังใบสมัครของฉัน</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const canEdit = isApplicationEditable(application, examCatalog);
   const applicationResults = resultRows.filter((result) => result.applicationId === application.id);
   const certificatePhotoAvailability = getCertificatePhotoAvailability(application, examCatalog, today);
@@ -469,50 +541,62 @@ export function ApplicationDetailPage({ application, navigate, resultRows = [], 
     ? applicationResults.map((result) => `${result.competitionTitle} ${EXAM_ROUND_LABELS[result.roundType] || result.roundType}: ${result.award || (result.result === "pass" ? "ผ่าน" : "ไม่ผ่าน")}`).join(" · ")
     : "ยังไม่มีการประกาศผล";
   return (
-    <div className="page-stack">
-      <PageHeading eyebrow={(getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind) + " · ปีการศึกษา " + application.year} title="รายละเอียดใบสมัคร" description={application.candidate + " · " + application.school} action={<Button variant="outline" icon="arrow" onClick={() => navigate("applications")}>กลับไปยังใบสมัครของฉัน</Button>} />
-      <div className="grid grid-cols-[minmax(0,1fr)_292px] items-start gap-[15px] max-[960px]:grid-cols-1">
-        <div className="grid gap-3.5">
-          <section className="surface detail-summary grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-[17px] max-[600px]:grid-cols-[auto_minmax(0,1fr)]">
-            <div className="detail-avatar">{application.candidate.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
-            <div className="detail-ident min-w-0"><span className="application-kind">{application.exam}</span><h2>{application.candidate}</h2><p>{application.school}</p></div>
-            <div className="max-[600px]:col-span-full max-[600px]:justify-self-start"><StatusBadge status={application.status} /></div>
-            <div className="exam-number-box"><span>เลขประจำตัวสอบ</span><strong>{application.kind === "Final" ? (application.finalId || "รอจัดสรรเลขประจำตัวสอบ") : (application.heatId || "รอจัดสรรเลขประจำตัวสอบ")}</strong></div>
-          </section>
-          {application.status === "pending" ? <div className="notice notice-amber"><Icon name="clock" /><div><strong>ใบสมัครอยู่ระหว่างการตรวจสอบ</strong><p>คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้</p></div></div> : null}
-          <section className="surface detail-section p-[18px]">
-            <div className="section-heading"><div><p className="eyebrow">ข้อมูลใบสมัคร</p><h2>ข้อมูลผู้เข้าสอบ</h2></div>{canEdit ? <Button variant="outline" icon="edit" onClick={() => navigate("edit-application", application.id)}>แก้ไขข้อมูล</Button> : null}</div>
-            <div className="detail-info-grid grid grid-cols-2 gap-x-[18px] gap-y-4 mt-[18px] max-[600px]:gap-x-[10px] max-[600px]:gap-y-[13px]">
-              <div><span>ชื่อภาษาอังกฤษ</span><strong>{application.candidate}</strong></div>
-              <div><span>ชื่อภาษาไทย</span><strong>{[studentInformation.thaiFirstName, studentInformation.thaiLastName].filter(Boolean).join(" ") || "ยังไม่ได้ระบุ"}</strong></div>
-              <div><span>โรงเรียน</span><strong>{application.school}</strong></div>
-              <div><span>ระดับชั้น</span><strong>{application.grade}</strong></div>
-              <div><span>รูปแบบการสอบ</span><strong>{getApplicationFormatSummary(application)}</strong></div>
-              <div><span>ศูนย์สอบ</span><strong>{getApplicationCenterSummary(application)}</strong></div>
-              <div><span>อีเมลติดต่อ</span><strong>{application.contactEmail}</strong></div>
-              <div><span>หมายเลขโทรศัพท์</span><strong>{getApplicationPhone(application)}</strong></div>
-              <div><span>ที่อยู่</span><strong>{applicantAddress || "ไม่มีข้อมูลที่อยู่"}</strong></div>
-              <div><span>วันที่ส่งใบสมัคร</span><strong>{application.submitted}</strong></div>
-              <div><span>สถานะผลสอบ</span><strong>{resultSummary}</strong></div>
-            </div>
-            <div className="detail-competition-list">{(application.competitions || []).map((competition) => { const online = getApplicationCompetitionFormat(application, competition) === "Online"; const examEmail = getApplicationCompetitionExamEmail(application, competition); return <div className="detail-competition-item" key={competition.id}><strong>{competition.short || competition.name}</strong><span>{competition.grade || "ไม่ระบุระดับชั้น"}</span><span>{online ? "Online Exam" : "Paper-Based"}</span><small>{getApplicationCompetitionCenter(application, competition) || "—"}</small>{online ? <small>อีเมลเข้าสอบ: {examEmail || "ยังไม่ได้ระบุ"}</small> : null}</div>; })}</div>
-          </section>
-          {(application.competitions || []).map(competition=><FinalBookingSummary key={competition.applicationItemId || competition.id} competition={competition}/>)}
-          {(application.status === "confirmed" || (["FINAL","FINAL_X"].includes(getApplicationRoundType(application)) && ["pending","slip_issue"].includes(application.status))) ? <CertificatePhotoSection application={application} availability={certificatePhotoAvailability} onSave={(certificatePhoto) => onSaveCertificatePhoto(application.id, certificatePhoto)}><FinalShirtSection key={application.id} application={application} availability={certificatePhotoAvailability} images={finalShirtImages} onSave={(items) => onSaveShirtSizes(application.id,items)} /></CertificatePhotoSection> : null}
-        </div>
-        <aside className="surface timeline-card p-[18px] max-[960px]:order-[-1]">
-          <p className="eyebrow">ความคืบหน้า</p><h2>ขั้นตอนใบสมัคร</h2>
-          <div className="timeline grid gap-0 my-5 mb-[15px] max-[960px]:grid-cols-3 max-[960px]:gap-2 max-[960px]:mb-2.5 max-[600px]:grid-cols-1">
-            <div className="timeline-item timeline-done relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px]"><span><Icon name="check" size={13} /></span><div className="flex flex-col gap-[3px] pt-px"><strong>ส่งใบสมัครแล้ว</strong><small>{application.submitted}</small></div></div>
-            <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (application.status === "confirmed" ? "timeline-done" : "timeline-current")}><span>{application.status === "confirmed" ? <Icon name="check" size={13} /> : "2"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>{application.status === "confirmed" ? "ผู้สมัครตรวจสอบและยืนยันข้อมูลแล้ว" : "อยู่ระหว่างตรวจสอบใบสมัครและหลักฐานการชำระเงิน"}</strong><small>{application.status === "confirmed" ? "ตรวจสอบเรียบร้อย" : "เจ้าหน้าที่อยู่ระหว่างตรวจสอบ"}</small></div></div>
-            <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (applicationResults.length ? "timeline-done" : "")}><span>{applicationResults.length ? <Icon name="check" size={13} /> : "3"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>ประกาศผลสอบ</strong><small>{applicationResults.length ? resultSummary : "รอประกาศผลการสอบ"}</small></div></div>
+    <div className="pc-results-wrap pc-service-wrap pc-app-detail-page">
+      <div className="pc-results-container">
+        <header className="pc-results-header pc-service-header-row">
+          <div>
+            <p className="pc-results-eyebrow">{(getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind) + " · ปีการศึกษา " + application.year}</p>
+            <h1>รายละเอียดใบสมัคร</h1>
+            <p className="pc-results-lead">{application.candidate + " · " + application.school}</p>
           </div>
-          {canConfirmFinal ? <div className="detail-final-confirm grid gap-[11px] mb-[14px] rounded-[10px] border border-[#a9dcbb] bg-[#edfaf1] p-3">
-            <div className="flex items-center gap-[9px]"><span className="detail-final-confirm-icon"><Icon name="award" size={18} /></span><span className="grid min-w-0 gap-[3px]"><strong>ได้รับสิทธิ์สมัครรอบ {nextRoundLabel}</strong><small>ยืนยันสิทธิ์เพื่อไปสมัครสอบ {nextRoundLabel}</small></span></div>
-            <Button className="w-full min-h-[42px]" icon="arrow" onClick={() => onConfirmFinal(application, finalRounds)}>ยืนยันสิทธิ์ {nextRoundLabel}</Button>
-          </div> : null}
-          <div className="timeline-contact flex items-start gap-[7px] rounded-lg bg-[#f3f7fd] p-2.5 text-xs leading-[1.55] text-[#496489]"><Icon name="mail" size={16} /><span>แจ้งเตือนส่งไปที่<br /><strong>{application.contactEmail}</strong></span></div>
-        </aside>
+          <button type="button" className="pc-service-outline-btn" onClick={() => navigate("applications")}>
+            <Icon name="arrow" size={15} className="pc-icon-flip" />
+            <span>กลับไปยังใบสมัครของฉัน</span>
+          </button>
+        </header>
+        <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-[18px] max-[960px]:grid-cols-1">
+          <div className="grid gap-4">
+            <section className="pc-results-card surface detail-summary grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 p-5 max-[600px]:grid-cols-[auto_minmax(0,1fr)]">
+              <div className="detail-avatar">{application.candidate.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
+              <div className="detail-ident min-w-0"><span className="application-kind">{application.exam}</span><h2>{application.candidate}</h2><p>{application.school}</p></div>
+              <div className="max-[600px]:col-span-full max-[600px]:justify-self-start"><StatusBadge status={application.status} /></div>
+              <div className="exam-number-box"><span>เลขประจำตัวสอบ</span><strong>{application.kind === "Final" ? (application.finalId || "รอจัดสรรเลขประจำตัวสอบ") : (application.heatId || "รอจัดสรรเลขประจำตัวสอบ")}</strong></div>
+            </section>
+            {application.status === "pending" ? <div className="pc-service-notice is-warning notice notice-amber mb-0"><Icon name="clock" size={18} /><div><strong>สถานะ: บันทึกใบสมัคร</strong><p>เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้</p></div></div> : null}
+            <section className="pc-results-card surface detail-section p-6 max-[600px]:p-[18px]">
+              <div className="section-heading"><div><p className="eyebrow">ข้อมูลใบสมัคร</p><h2>ข้อมูลผู้เข้าสอบ</h2></div>{canEdit ? <Button variant="outline" icon="edit" onClick={() => navigate("edit-application", application.id)}>แก้ไขข้อมูล</Button> : null}</div>
+              <div className="detail-info-grid grid grid-cols-2 gap-x-5 gap-y-4 mt-[18px] max-[600px]:grid-cols-1 max-[600px]:gap-y-3">
+                <div><span>ชื่อภาษาอังกฤษ</span><strong>{application.candidate}</strong></div>
+                <div><span>ชื่อภาษาไทย</span><strong>{[studentInformation.thaiFirstName, studentInformation.thaiLastName].filter(Boolean).join(" ") || "ยังไม่ได้ระบุ"}</strong></div>
+                <div><span>โรงเรียน</span><strong>{application.school}</strong></div>
+                <div><span>ระดับชั้น</span><strong>{application.grade}</strong></div>
+                <div><span>รูปแบบการสอบ</span><strong>{getApplicationFormatSummary(application)}</strong></div>
+                <div><span>ศูนย์สอบ</span><strong>{getApplicationCenterSummary(application)}</strong></div>
+                <div><span>อีเมลติดต่อ</span><strong>{application.contactEmail}</strong></div>
+                <div><span>หมายเลขโทรศัพท์</span><strong>{getApplicationPhone(application)}</strong></div>
+                <div><span>ที่อยู่</span><strong>{applicantAddress || "ไม่มีข้อมูลที่อยู่"}</strong></div>
+                <div><span>วันที่ส่งใบสมัคร</span><strong>{application.submitted}</strong></div>
+                <div><span>สถานะผลสอบ</span><strong>{resultSummary}</strong></div>
+              </div>
+              <div className="detail-competition-list">{(application.competitions || []).map((competition) => { const online = getApplicationCompetitionFormat(application, competition) === "Online"; const examEmail = getApplicationCompetitionExamEmail(application, competition); return <div className="detail-competition-item" key={competition.id}><strong>{competition.short || competition.name}</strong><span>{competition.grade || "ไม่ระบุระดับชั้น"}</span><span>{online ? "Online Exam" : "Paper-Based"}</span><small>{getApplicationCompetitionCenter(application, competition) || "—"}</small>{online ? <small>อีเมลเข้าสอบ: {examEmail || "ยังไม่ได้ระบุ"}</small> : null}</div>; })}</div>
+            </section>
+            {(application.competitions || []).map(competition=><FinalBookingSummary key={competition.applicationItemId || competition.id} competition={competition}/>)}
+            {(application.status === "confirmed" || (["FINAL","FINAL_X"].includes(getApplicationRoundType(application)) && ["pending","slip_issue"].includes(application.status))) ? <CertificatePhotoSection application={application} availability={certificatePhotoAvailability} onSave={(certificatePhoto) => onSaveCertificatePhoto(application.id, certificatePhoto)}><FinalShirtSection key={application.id} application={application} availability={certificatePhotoAvailability} images={finalShirtImages} onSave={(items) => onSaveShirtSizes(application.id,items)} /></CertificatePhotoSection> : null}
+          </div>
+          <aside className="pc-results-card surface timeline-card p-5 max-[960px]:order-[-1]">
+            <p className="eyebrow">ความคืบหน้า</p><h2>ขั้นตอนใบสมัคร</h2>
+            <div className="timeline grid gap-0 my-5 mb-[15px] max-[960px]:grid-cols-3 max-[960px]:gap-2 max-[960px]:mb-2.5 max-[600px]:grid-cols-1">
+              <div className="timeline-item timeline-done relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px]"><span><Icon name="check" size={13} /></span><div className="flex flex-col gap-[3px] pt-px"><strong>ส่งใบสมัครแล้ว</strong><small>{application.submitted}</small></div></div>
+              <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (application.status === "confirmed" ? "timeline-done" : "timeline-current")}><span>{application.status === "confirmed" ? <Icon name="check" size={13} /> : "2"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>{application.status === "confirmed" ? "ผู้สมัครตรวจสอบและยืนยันข้อมูลแล้ว" : "บันทึกใบสมัครแล้ว · รอตรวจข้อมูลและหลักฐาน"}</strong><small>{application.status === "confirmed" ? "ตรวจสอบเรียบร้อย" : "เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน"}</small></div></div>
+              <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (applicationResults.length ? "timeline-done" : "")}><span>{applicationResults.length ? <Icon name="check" size={13} /> : "3"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>ประกาศผลสอบ</strong><small>{applicationResults.length ? resultSummary : "รอประกาศผลการสอบ"}</small></div></div>
+            </div>
+            {canConfirmFinal ? <div className="detail-final-confirm grid gap-[11px] mb-[14px] rounded-[12px] border border-[#bbf7d0] bg-[#f0fdf4] p-3.5">
+              <div className="flex items-center gap-[9px]"><span className="detail-final-confirm-icon"><Icon name="award" size={18} /></span><span className="grid min-w-0 gap-[3px]"><strong>ได้รับสิทธิ์สมัครรอบ {nextRoundLabel}</strong><small>ยืนยันสิทธิ์เพื่อไปสมัครสอบ {nextRoundLabel}</small></span></div>
+              <Button className="w-full min-h-[42px]" icon="arrow" onClick={() => onConfirmFinal(application, finalRounds)}>ยืนยันสิทธิ์ {nextRoundLabel}</Button>
+            </div> : null}
+            <div className="timeline-contact flex items-start gap-[7px] rounded-[10px] border border-[#e2e8f4] bg-[#f6f8fc] p-3 text-xs leading-[1.55] text-[#455675]"><Icon name="mail" size={16} /><span>แจ้งเตือนส่งไปที่<br /><strong>{application.contactEmail}</strong></span></div>
+          </aside>
+        </div>
       </div>
     </div>
   );

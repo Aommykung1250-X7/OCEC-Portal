@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  approveApplicationFixture,
   closeFixtures,
   createReviewFixture,
   createSchoolFinalFixture,
@@ -103,9 +104,11 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
   await expect(accountMenu).toBeVisible();
   await accountMenu.getByRole('button', { name: 'ใบสมัครของฉัน' }).click();
   await expect(page).toHaveURL(/\/applications$/);
+  await expect(page.locator('.pc-pearl-page')).toBeVisible();
   const applicationCard = page.locator('.application-card').filter({ hasText: fixture.name });
   await expect(applicationCard).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).locator('[aria-current="page"]')).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
 
   // Open detail and return
   await page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
@@ -113,8 +116,10 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
   await expect(page).toHaveURL('/applications');
   await applicationCard.getByRole('button', { name: 'ดูรายละเอียด' }).click();
   await expect(page).toHaveURL(`/applications/${fixture.id}`);
+  await expect(page.locator('.pc-pearl-page')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.locator('.detail-summary')).toContainText(fixture.name);
+  await expectNoHorizontalOverflow(page);
   await page.getByRole('button', { name: 'กลับไปยังใบสมัครของฉัน' }).click();
   await expect(page).toHaveURL('/applications');
 
@@ -475,4 +480,113 @@ test('mobile bottom nav stays visible immediately on route change and Back/Forwa
 
   await page.mouse.wheel(0, -240);
   await expectNavVisibleInViewport();
+});
+
+test('pending status displays as บันทึกใบสมัคร across status lookup, applicant pages, filters, and admin pages', async ({ page }) => {
+  const pendingFixture = await createReviewFixture();
+  const approvedFixture = await createReviewFixture();
+  await approveApplicationFixture(approvedFixture.id);
+
+  // 1) Public /status page legend and search result card
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/status');
+  await expect(page.locator('.pc-status-legend-card .status-badge').first()).toHaveText('บันทึกใบสมัคร');
+
+  const statusInput = page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ');
+  await statusInput.fill(pendingFixture.name);
+  await statusInput.press('Enter');
+  const pendingCard = page.locator('.pc-status-card.status-result').filter({ hasText: pendingFixture.name });
+  await expect(pendingCard).toBeVisible();
+  await expect(pendingCard.locator('.status-badge')).toHaveText('บันทึกใบสมัคร');
+  await expect(pendingCard).toContainText('เจ้าหน้าที่กำลังตรวจสอบข้อมูลใบสมัครและหลักฐานการชำระเงิน');
+
+  // 2) Signed-in /applications cards, filter buttons, and detail page
+  await page.goto('/api/auth/google/start?returnTo=/applications&testPersona=candidate');
+  await makeHeatSelfOwned(pendingFixture.id);
+  await makeHeatSelfOwned(approvedFixture.id);
+  await page.goto('/applications');
+
+  const pendingAppCard = page.locator('.application-card').filter({ hasText: pendingFixture.name });
+  const approvedAppCard = page.locator('.application-card').filter({ hasText: approvedFixture.name });
+  await expect(pendingAppCard).toBeVisible();
+  await expect(approvedAppCard).toBeVisible();
+  await expect(pendingAppCard.locator('.status-badge')).toHaveText('บันทึกใบสมัคร');
+
+  const filterGroup = page.getByRole('group', { name: 'กรองตามสถานะใบสมัคร' });
+  await filterGroup.getByRole('button', { name: 'บันทึกใบสมัคร', exact: true }).click();
+  await expect(pendingAppCard).toBeVisible();
+  await expect(approvedAppCard).toHaveCount(0);
+
+  await filterGroup.getByRole('button', { name: 'อนุมัติแล้ว', exact: true }).click();
+  await expect(approvedAppCard).toBeVisible();
+  await expect(pendingAppCard).toHaveCount(0);
+
+  await filterGroup.getByRole('button', { name: 'ทั้งหมด', exact: true }).click();
+  await pendingAppCard.getByRole('button', { name: 'ดูรายละเอียด' }).click();
+  await expect(page).toHaveURL(`/applications/${pendingFixture.id}`);
+  await expect(page.locator('.detail-summary .status-badge')).toHaveText('บันทึกใบสมัคร');
+  await expect(page.locator('.notice-amber')).toContainText('เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน');
+
+  // 3) Admin dashboard & review detail preserve บันทึกใบสมัคร badge while sidebar filters pending via รอตรวจสอบ
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
+  await expect(page.locator('.admin-status-legend')).toContainText('บันทึกใบสมัคร');
+
+  await page.goto('/portal-admin/review');
+  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  await page.getByRole('button', { name: 'ขยายเมนูตรวจใบสมัคร' }).click();
+  await page.getByRole('button', { name: 'สมัครแบบบุคคล' }).click();
+  await page.locator('#admin-review-self-items').getByRole('button', { name: 'รอตรวจสอบ', exact: true }).click();
+  await expect(page.locator('.review-list')).toContainText(pendingFixture.name);
+  await expect(page.locator('.review-list')).not.toContainText(approvedFixture.name);
+  await page.locator('.review-list-item').filter({ hasText: pendingFixture.name }).click();
+  await expect(page.locator('.review-detail .status-badge')).toHaveText('บันทึกใบสมัคร');
+});
+
+test('login popup uses Pearl & Cobalt palette, preserves Google sign-in, and handles Escape/close/backdrop cleanly', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+
+  const trigger = page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true });
+  await trigger.click();
+
+  const dialog = page.getByRole('dialog', { name: 'เข้าสู่ระบบ OCEC Portal' });
+  await expect(dialog).toBeVisible();
+  const styles = await dialog.evaluate((el) => {
+    const dialogStyle = getComputedStyle(el);
+    const titleStyle = getComputedStyle(el.querySelector('#auth-dialog-title'));
+    const googleBtn = el.querySelector('.demo-account-choice');
+    const googleBtnStyle = getComputedStyle(googleBtn);
+    return {
+      borderColor: dialogStyle.borderColor,
+      backgroundColor: dialogStyle.backgroundColor,
+      titleColor: titleStyle.color,
+      googleBtnBorder: googleBtnStyle.borderColor,
+    };
+  });
+  expect(styles.backgroundColor).toBe('rgb(255, 255, 255)');
+  expect(styles.borderColor).toBe('rgb(215, 226, 246)');
+  expect(styles.titleColor).toBe('rgb(15, 27, 68)');
+  expect(styles.googleBtnBorder).toBe('rgb(203, 214, 236)');
+
+  // Escape dismisses and restores focus to trigger
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  // Backdrop click dismisses
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(dialog).toHaveCount(0);
+
+  // Close button dismisses
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'ปิดหน้าต่างเข้าสู่ระบบ' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Google login flow still works end-to-end
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' }).click();
+  await expect(page.locator('.pc-account-trigger')).toBeVisible();
 });
