@@ -117,3 +117,41 @@ test("filterSelectablePastPapers and groupPastPaperCatalog show only saved selec
   const grouped = groupPastPaperCatalog(pastPapers, { examCatalog, competitionCatalog, year: "2026" });
   assert.deepEqual(grouped.flatMap((g) => g.items.map((i) => i.id)), ["timo-2026", "bbb-2026"]);
 });
+
+test("HEAT and FINAL rounds of the same competition and year maintain independent past paper selections", () => {
+  const competitionCatalog = [{ id: "timo", short: "TIMO", name: "TIMO" }];
+  const examCatalog = [
+    {
+      id: "timo-heat-2026",
+      competitionId: "timo",
+      year: "2026",
+      roundType: "HEAT",
+      pastPapersConfigured: true,
+      selectedPastPaperIds: ["timo-2026"],
+      excludedPastPaperIds: ["timo-2025"],
+    },
+    {
+      id: "timo-final-2026",
+      competitionId: "timo",
+      year: "2026",
+      roundType: "FINAL",
+      pastPapersConfigured: true,
+      selectedPastPaperIds: ["timo-2025"],
+      excludedPastPaperIds: ["timo-2026"],
+    },
+  ];
+  const pastPapers = [
+    { id: "timo-2025", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2025", price: 250, active: true },
+    { id: "timo-2026", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2026", price: 300, active: true },
+  ];
+
+  const heatConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog, competitionCatalog, year: "2026", roundType: "HEAT" });
+  const finalConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog, competitionCatalog, year: "2026", roundType: "FINAL" });
+  assert.deepEqual(heatConfig.selectedPastPaperIds, ["timo-2026"]);
+  assert.deepEqual(finalConfig.selectedPastPaperIds, ["timo-2025"]);
+
+  const heatSelectable = filterSelectablePastPapers(pastPapers, { examCatalog, competitionCatalog, year: "2026", roundType: "HEAT" });
+  const finalSelectable = filterSelectablePastPapers(pastPapers, { examCatalog, competitionCatalog, year: "2026", roundType: "FINAL" });
+  assert.deepEqual(heatSelectable.map((p) => p.id), ["timo-2026"]);
+  assert.deepEqual(finalSelectable.map((p) => p.id), ["timo-2025"]);
+});

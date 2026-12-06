@@ -434,7 +434,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
          FROM competitions`,
       ),
       client.query(
-        `SELECT id, competition_id AS "competitionId", year,
+        `SELECT id, competition_id AS "competitionId", year, round_type AS "roundType",
                 past_papers_configured AS "pastPapersConfigured",
                 selected_past_paper_ids AS "selectedPastPaperIds",
                 excluded_past_paper_ids AS "excludedPastPaperIds"
@@ -442,6 +442,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
       ),
     ]);
     const appYear = resolved[0]?.round?.year || '';
+    const appRoundType = resolved[0]?.round?.round_type || 'HEAT';
     for (const paper of papers.rows) {
       const allowed = isPastPaperSelectable(
         {
@@ -452,7 +453,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
           detail: paper.detail,
           active: paper.active,
         },
-        { examCatalog: roundsRes.rows, competitionCatalog: compsRes.rows, year: appYear },
+        { examCatalog: roundsRes.rows, competitionCatalog: compsRes.rows, year: appYear, roundType: appRoundType },
       );
       if (!allowed) {
         throw invalid('Past paper is not enabled for this competition');

@@ -177,18 +177,13 @@ async function loadCatalogWithClient(client) {
       const gradeOptions = boundGrades.length ? boundGrades : (competitionGrades[row.competition_id] || getCompetitionGradeLabels(row.competition_id));
       const pkgFields = finalPackageCatalogFields(row);
       const roundConfigured = Boolean(row.past_papers_configured);
-      const compConfigured = Boolean(compRow?.past_papers_configured);
-      const pastPapersConfigured = Boolean(roundConfigured || compConfigured);
+      const pastPapersConfigured = roundConfigured;
       const selectedPastPaperIds = roundConfigured
         ? (Array.isArray(row.selected_past_paper_ids) ? row.selected_past_paper_ids : [])
-        : compConfigured
-          ? (Array.isArray(compRow.selected_past_paper_ids) ? compRow.selected_past_paper_ids : [])
-          : null;
+        : null;
       const excludedPastPaperIds = roundConfigured
         ? (Array.isArray(row.excluded_past_paper_ids) ? row.excluded_past_paper_ids : [])
-        : compConfigured
-          ? (Array.isArray(compRow.excluded_past_paper_ids) ? compRow.excluded_past_paper_ids : [])
-          : [];
+        : [];
       const roundBase = {
         ...pkgFields,
         id: row.id,
@@ -541,18 +536,6 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
       [cleanCompetitionId, cleanYear],
     );
     const existingByType = new Map(existingRes.rows.map((row) => [row.round_type, row.id]));
-    const existingPaperRound = existingRes.rows.find((row) => row.past_papers_configured);
-    const initialPastPapersConfigured = Boolean(existingPaperRound?.past_papers_configured || comp.past_papers_configured);
-    const initialSelectedPastPaperIds = existingPaperRound
-      ? (Array.isArray(existingPaperRound.selected_past_paper_ids) ? existingPaperRound.selected_past_paper_ids : [])
-      : comp.past_papers_configured
-        ? (Array.isArray(comp.selected_past_paper_ids) ? comp.selected_past_paper_ids : [])
-        : null;
-    const initialExcludedPastPaperIds = existingPaperRound
-      ? (Array.isArray(existingPaperRound.excluded_past_paper_ids) ? existingPaperRound.excluded_past_paper_ids : [])
-      : comp.past_papers_configured
-        ? (Array.isArray(comp.excluded_past_paper_ids) ? comp.excluded_past_paper_ids : [])
-        : [];
     const gradeIds = await resolveCompetitionGradeIds(client, cleanCompetitionId);
     if (!gradeIds.length) {
       throw fail(`ไม่พบชุดระดับชั้นในฐานข้อมูลสำหรับรายการ ${comp.name}`);
@@ -600,9 +583,9 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
           type === 'HEAT' ? 75500 : 0,
           type === 'HEAT' ? 65500 : 0,
           `${comp.name} · ${roundLabel} · ปีการศึกษา ${cleanYear}`,
-          initialPastPapersConfigured,
-          initialSelectedPastPaperIds ? JSON.stringify(initialSelectedPastPaperIds) : null,
-          JSON.stringify(initialExcludedPastPaperIds || []),
+          false,
+          null,
+          '[]',
         ],
       );
       for (const gradeId of gradeIds) {
@@ -1204,9 +1187,9 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
     }
 
     if (Array.isArray(patch.selectedPastPaperIds)) {
-      await persistCompetitionPastPaperSettingsInTx(client, {
+      await persistRoundPastPaperSettingsInTx(client, {
+        roundId: id,
         competitionId: roundBefore.competition_id,
-        year: roundBefore.year,
         selectedPastPaperIds: patch.selectedPastPaperIds,
         excludedPastPaperIds: patch.excludedPastPaperIds,
       });
@@ -1228,7 +1211,7 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
   });
 }
 
-async function persistCompetitionPastPaperSettingsInTx(client, { competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
+async function normalizeRoundPastPaperListsInTx(client, competitionId, selectedPastPaperIds = [], excludedPastPaperIds = []) {
   const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
   if (!Array.isArray(selectedPastPaperIds)) throw fail('selectedPastPaperIds must be an array');
   const [papersRes, compsRes] = await Promise.all([
@@ -1250,7 +1233,36 @@ async function persistCompetitionPastPaperSettingsInTx(client, { competitionId, 
     ...(Array.isArray(excludedPastPaperIds) ? excludedPastPaperIds.map((paperId) => safeId(paperId, 'Past paper ID')) : []),
     ...matchingPapers.map((paper) => paper.id).filter((paperId) => !cleanSelected.includes(paperId)),
   ].filter((paperId) => !cleanSelected.includes(paperId)))];
+  return { cleanCompetitionId, cleanSelected, cleanExcluded };
+}
 
+async function persistRoundPastPaperSettingsInTx(client, { roundId, competitionId, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
+  const cleanRoundId = safeId(roundId, 'Exam round ID');
+  const { cleanSelected, cleanExcluded } = await normalizeRoundPastPaperListsInTx(
+    client,
+    competitionId,
+    selectedPastPaperIds,
+    excludedPastPaperIds,
+  );
+  await client.query(
+    `UPDATE exam_rounds
+     SET past_papers_configured=true,
+         selected_past_paper_ids=$2::jsonb,
+         excluded_past_paper_ids=$3::jsonb,
+         updated_at=now()
+     WHERE id=$1`,
+    [cleanRoundId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded)],
+  );
+  return { selectedPastPaperIds: cleanSelected, excludedPastPaperIds: cleanExcluded };
+}
+
+async function persistCompetitionPastPaperSettingsInTx(client, { competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
+  const { cleanCompetitionId, cleanSelected, cleanExcluded } = await normalizeRoundPastPaperListsInTx(
+    client,
+    competitionId,
+    selectedPastPaperIds,
+    excludedPastPaperIds,
+  );
   await client.query(
     `UPDATE competitions
      SET past_papers_configured=true,

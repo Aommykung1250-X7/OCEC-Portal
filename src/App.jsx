@@ -1670,6 +1670,7 @@ function App() {
         open_now: "เปิดรับสมัครรอบสอบทันทีแล้ว",
         close_now: "ปิดรับสมัครรอบสอบแล้ว",
         reopen: "เปิดรับสมัครต่อแล้ว",
+        save_past_papers: "บันทึกการตั้งค่าข้อสอบเก่าของรอบนี้แล้ว",
       };
       notify(actionLabels[patch.action] || `บันทึก ${exam.title} ${exam.round || ""} แล้ว`);
       return { ok: true, exam: result.exam };

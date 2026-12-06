@@ -51,7 +51,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const competitions = isFinal && prefill?.competitions?.length
     ? openCompetitions.filter((competition) => prefill.competitions.some((selected) => selected.id === competition.id))
     : openCompetitions;
-  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog, { examCatalog, competitionCatalog, year: examYear });
+  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog, {
+    examCatalog,
+    competitionCatalog,
+    year: examYear,
+    roundType: examRoundType,
+    ...(selectedRound?.id ? { roundId: selectedRound.id } : {}),
+  });
   const paymentFormGroup = isFinal ? "final" : "heat";
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, paymentFormGroup);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;

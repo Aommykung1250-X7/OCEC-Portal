@@ -102,24 +102,48 @@ if (!testUrl) {
     }, ownerId);
     assert.ok(priorDraft.id);
 
-    // 4. Admin unchecks timo-pp-2025 and keeps only timo-pp-2026 selected
+    // 4. Admin unchecks timo-pp-2025 on timo-heat-2026 only, keeping timo-pp-2026 selected
     const saveRes = await app.inject({
-      method: 'PUT',
-      url: '/api/admin/competitions/timo/past-papers',
+      method: 'PATCH',
+      url: '/api/admin/exams/timo-heat-2026',
       headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(currentRevision) },
       payload: {
-        year: '2026',
+        action: 'save_past_papers',
         selectedPastPaperIds: ['timo-pp-2026'],
         excludedPastPaperIds: ['timo-pp-2025'],
       },
     });
     assert.equal(saveRes.statusCode, 200, saveRes.body);
-    const savedCatalog = saveRes.json().catalog;
+    const savedBody = saveRes.json();
+    currentRevision = savedBody.revision;
+    const timoHeat = savedBody.exams.find((e) => e.id === 'timo-heat-2026');
+    const timoFinal = savedBody.exams.find((e) => e.id === 'timo-final-2026');
+    assert.equal(timoHeat.pastPapersConfigured, true);
+    assert.deepEqual(timoHeat.selectedPastPaperIds, ['timo-pp-2026']);
+    assert.deepEqual(timoHeat.excludedPastPaperIds, ['timo-pp-2025']);
+    // Final round must stay unconfigured / independent from Heat round
+    assert.equal(timoFinal.pastPapersConfigured, false);
+    assert.equal(timoFinal.selectedPastPaperIds, null);
+    assert.deepEqual(timoFinal.excludedPastPaperIds, []);
+
+    // Configure timo-final-2026 independently with timo-pp-2025 only
+    const saveFinalRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/exams/timo-final-2026',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(currentRevision) },
+      payload: {
+        action: 'save_past_papers',
+        selectedPastPaperIds: ['timo-pp-2025'],
+        excludedPastPaperIds: ['timo-pp-2026'],
+      },
+    });
+    assert.equal(saveFinalRes.statusCode, 200, saveFinalRes.body);
+    const afterFinalBody = saveFinalRes.json();
+    currentRevision = afterFinalBody.revision;
+    assert.deepEqual(afterFinalBody.exams.find((e) => e.id === 'timo-heat-2026').selectedPastPaperIds, ['timo-pp-2026']);
+    assert.deepEqual(afterFinalBody.exams.find((e) => e.id === 'timo-final-2026').selectedPastPaperIds, ['timo-pp-2025']);
+    const savedCatalog = await loadCatalog();
     currentRevision = savedCatalog.revision;
-    const timoComp = savedCatalog.competitions.find((c) => c.id === 'timo');
-    assert.equal(timoComp.pastPapersConfigured, true);
-    assert.deepEqual(timoComp.selectedPastPaperIds, ['timo-pp-2026']);
-    assert.deepEqual(timoComp.excludedPastPaperIds, ['timo-pp-2025']);
 
     // 5. Historical application total and past paper rows remain untouched!
     const priorRows = await getPool().query('SELECT past_paper_id FROM application_past_papers WHERE application_id=$1 ORDER BY past_paper_id', [priorDraft.id]);
@@ -150,9 +174,12 @@ if (!testUrl) {
       ],
     }, adminId, { expectedRevision: currentRevision, expectedRevisionSource: 'body' });
 
-    const reloadedTimoComp = withNewPaper.competitions.find((c) => c.id === 'timo');
-    assert.deepEqual(reloadedTimoComp.selectedPastPaperIds, ['timo-pp-2026']);
-    assert.deepEqual(reloadedTimoComp.excludedPastPaperIds, ['timo-pp-2025']);
+    const reloadedTimoHeat = withNewPaper.exams.find((e) => e.id === 'timo-heat-2026');
+    const reloadedTimoFinal = withNewPaper.exams.find((e) => e.id === 'timo-final-2026');
+    assert.deepEqual(reloadedTimoHeat.selectedPastPaperIds, ['timo-pp-2026']);
+    assert.deepEqual(reloadedTimoHeat.excludedPastPaperIds, ['timo-pp-2025']);
+    assert.deepEqual(reloadedTimoFinal.selectedPastPaperIds, ['timo-pp-2025']);
+    assert.deepEqual(reloadedTimoFinal.excludedPastPaperIds, ['timo-pp-2026']);
 
     await assert.rejects(
       () => createIndividualDraft({

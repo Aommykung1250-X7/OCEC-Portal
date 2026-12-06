@@ -3,6 +3,7 @@ import { Button, Icon } from "../../components/ui/index.jsx";
 export function CompetitionPastPaperSection({
   competitionId = "",
   competitionShort = "",
+  roundLabel = "",
   matchingPapers = [],
   selectedIds = [],
   savedKnownIdSet = new Set(),
@@ -20,14 +21,18 @@ export function CompetitionPastPaperSection({
 
   return (
     <section
-      className="admin-competition-past-papers grid min-w-0 gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-4 shadow-portal-card sm:p-5"
+      className="admin-competition-past-papers grid min-w-0 gap-4 rounded-xl border border-[#e2e8f4] bg-[#f9fbff] p-4"
       aria-label="ข้อสอบเก่า"
       data-past-papers-section={competitionId}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8eef8] pb-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8eef8] pb-3">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow m-0">ข้อสอบเก่าประจำรายการสอบ · {competitionShort || competitionId.toUpperCase()}</p>
-          <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">ข้อสอบเก่า</h3>
+          <p className="eyebrow m-0">
+            ข้อสอบเก่าประจำรอบ · {competitionShort || competitionId.toUpperCase()}{roundLabel ? ` · ${roundLabel}` : ""}
+          </p>
+          <h4 className="m-0 mt-1 text-sm font-bold text-[#1d39a8]">
+            4. ข้อสอบเก่าประจำรอบนี้{roundLabel ? ` (${roundLabel})` : ""}
+          </h4>
           <p className="m-0 mt-1 text-xs leading-relaxed text-[#5a6782]">
             ดึงชื่อและราคาจากแค็ตตาล็อกในหน้า “ข้อมูลตัวเลือกในแบบฟอร์ม” อัตโนมัติ (การติ๊กออกมีผลกับใบสมัครใหม่ ยอดและประวัติการซื้อเดิมคงอยู่)
           </p>

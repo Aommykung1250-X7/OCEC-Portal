@@ -86,38 +86,61 @@ export function getMatchingPastPapersForCompetition(pastPaperCatalog = [], compe
   );
 }
 
-export function resolveCompetitionPastPaperConfig(competitionId, { examCatalog = [], competitionCatalog = [], year = "" } = {}) {
+function roundPastPaperConfigFromEntry(entry) {
+  if (entry?.pastPapersConfigured === true) {
+    return {
+      pastPapersConfigured: true,
+      selectedPastPaperIds: Array.isArray(entry.selectedPastPaperIds) ? [...entry.selectedPastPaperIds] : [],
+      excludedPastPaperIds: Array.isArray(entry.excludedPastPaperIds) ? [...entry.excludedPastPaperIds] : [],
+    };
+  }
+  return { pastPapersConfigured: false, selectedPastPaperIds: null, excludedPastPaperIds: [] };
+}
+
+export function resolveCompetitionPastPaperConfig(
+  competitionId,
+  { examCatalog = [], competitionCatalog = [], year = "", roundType = "HEAT", roundId = "" } = {},
+) {
   const targetId = String(competitionId || "").trim().toLowerCase();
   const targetYear = String(year || "").trim();
+  const targetRoundType = String(roundType || "").trim().toUpperCase();
   if (!targetId) {
     return { pastPapersConfigured: false, selectedPastPaperIds: null, excludedPastPaperIds: [] };
   }
 
+  if (roundId) {
+    const exactRound = (examCatalog || []).find(
+      (item) => item?.id === roundId && String(item?.competitionId || "").trim().toLowerCase() === targetId,
+    );
+    if (exactRound) {
+      return roundPastPaperConfigFromEntry(exactRound);
+    }
+  }
+
   const roundsForCompetition = (examCatalog || [])
-    .filter((exam) => String(exam?.competitionId || "").trim().toLowerCase() === targetId && exam?.pastPapersConfigured === true)
+    .filter((exam) => {
+      if (String(exam?.competitionId || "").trim().toLowerCase() !== targetId) return false;
+      if (!targetRoundType) return true;
+      return String(exam?.roundType || "HEAT").trim().toUpperCase() === targetRoundType;
+    })
     .sort((left, right) => Number(right?.year || 0) - Number(left?.year || 0));
 
-  const yearMatchedRound = targetYear
-    ? roundsForCompetition.find((exam) => String(exam?.year || "").trim() === targetYear)
-    : null;
-  const chosenRound = yearMatchedRound || roundsForCompetition[0] || null;
-  if (chosenRound) {
-    return {
-      pastPapersConfigured: true,
-      selectedPastPaperIds: Array.isArray(chosenRound.selectedPastPaperIds) ? [...chosenRound.selectedPastPaperIds] : [],
-      excludedPastPaperIds: Array.isArray(chosenRound.excludedPastPaperIds) ? [...chosenRound.excludedPastPaperIds] : [],
-    };
+  if (roundsForCompetition.length > 0) {
+    if (targetYear) {
+      const exactYearRound = roundsForCompetition.find((exam) => String(exam?.year || "").trim() === targetYear);
+      if (exactYearRound) {
+        return roundPastPaperConfigFromEntry(exactYearRound);
+      }
+    }
+    const configuredRound = roundsForCompetition.find((exam) => exam?.pastPapersConfigured === true);
+    return roundPastPaperConfigFromEntry(configuredRound);
   }
 
   const compEntry = (competitionCatalog || []).find(
     (comp) => String(comp?.id || "").trim().toLowerCase() === targetId && comp?.pastPapersConfigured === true,
   );
   if (compEntry) {
-    return {
-      pastPapersConfigured: true,
-      selectedPastPaperIds: Array.isArray(compEntry.selectedPastPaperIds) ? [...compEntry.selectedPastPaperIds] : [],
-      excludedPastPaperIds: Array.isArray(compEntry.excludedPastPaperIds) ? [...compEntry.excludedPastPaperIds] : [],
-    };
+    return roundPastPaperConfigFromEntry(compEntry);
   }
 
   return { pastPapersConfigured: false, selectedPastPaperIds: null, excludedPastPaperIds: [] };
@@ -137,11 +160,20 @@ export function getInitialSelectedPastPaperIds(matchingPapers = [], config = {})
     .map((paper) => paper.id);
 }
 
-export function isPastPaperSelectable(paper, { examCatalog = [], competitionCatalog = [], year = "" } = {}) {
+export function isPastPaperSelectable(
+  paper,
+  { examCatalog = [], competitionCatalog = [], year = "", roundType = "HEAT", roundId = "" } = {},
+) {
   if (!paper || paper.active === false) return false;
   const compId = getPastPaperCompetitionId(paper, competitionCatalog);
   if (!compId) return true;
-  const config = resolveCompetitionPastPaperConfig(compId, { examCatalog, competitionCatalog, year });
+  const config = resolveCompetitionPastPaperConfig(compId, {
+    examCatalog,
+    competitionCatalog,
+    year,
+    roundType: roundType || "HEAT",
+    roundId: roundId || "",
+  });
   const savedSelected = Array.isArray(config.selectedPastPaperIds) ? config.selectedPastPaperIds : [];
   const savedExcluded = Array.isArray(config.excludedPastPaperIds) ? config.excludedPastPaperIds : [];
   const hasPriorSavedItems = Boolean(config.pastPapersConfigured) && (savedSelected.length > 0 || savedExcluded.length > 0);

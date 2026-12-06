@@ -19,7 +19,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
   const [excelPreview, setExcelPreview] = useState(null);
   const [excelImportMessage, setExcelImportMessage] = useState("");
   const activeExamYear = examYear || getActiveExamYear(examCatalog, "HEAT");
-  const selectablePastPaperCatalog = filterSelectablePastPapers(pastPaperCatalog, { examCatalog, competitionCatalog, year: activeExamYear });
+  const selectablePastPaperCatalog = filterSelectablePastPapers(pastPaperCatalog, { examCatalog, competitionCatalog, year: activeExamYear, roundType: "HEAT" });
   const pastPaperGroups = groupPastPaperCatalog(selectablePastPaperCatalog);
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, "heat");
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
