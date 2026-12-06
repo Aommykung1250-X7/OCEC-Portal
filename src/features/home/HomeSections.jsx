@@ -48,7 +48,7 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
         {isOpen ? "กำลังเปิดรับสมัคร" : "รอบสอบล่าสุด"}
       </span>
       <h2 className="home-featured-title">{meta.short} {displayYear}</h2>
-      <p className="home-featured-subtitle">{meta.englishName || meta.thaiName}</p>
+      <p className="home-featured-subtitle">{meta.featuredName}</p>
       <div className="home-featured-date">
         {dateParts ? (
           <>
@@ -159,7 +159,7 @@ function RoundCard({ exam, competition, year, today, onStartApplication, navigat
         <strong className="home-round-code">{meta.short}</strong>
         <span className={`home-round-badge${isOpen ? " is-open" : ""}`}>{badgeText}</span>
       </div>
-      <h3 className="home-round-title">{meta.thaiName}</h3>
+      <h3 className="home-round-title">{meta.name}</h3>
       <p className="home-round-meta">ปี {thaiYear} / {roundLabel}</p>
       <div className="home-round-date-row">
         <Icon name="calendar" size={16} />

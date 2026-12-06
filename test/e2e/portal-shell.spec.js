@@ -3,6 +3,26 @@ import { closeFixtures, withExamDates, withHeatYear } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
+test('homepage exam cards show full English competition names', async ({ page }) => {
+  const names = [
+    'Thailand International Mathematical Olympiad',
+    'Big Bay Bei Mathematical Olympiad',
+    'Hong Kong International Mathematical Olympiad',
+    'Hong Kong International Science Olympiad',
+    'Hong Kong International Computational Olympiad',
+  ];
+
+  await page.goto('/');
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const headings = page.locator('#open-exams').getByRole('heading', { level: 3 });
+    for (const name of names) {
+      await expect(headings.filter({ hasText: name })).toHaveCount(1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
 test('header and footer help open the configured LINE OA safely', async ({ page }) => {
   await page.goto('/');
   const links = page.getByRole('link', { name: /ศูนย์ช่วยเหลือ/ });

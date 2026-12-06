@@ -28,27 +28,22 @@ export function splitThaiDate(date) {
 const COMPETITION_META = {
   timo: {
     short: 'TIMO',
-    thaiName: 'คณิตศาสตร์นานาชาติ',
     englishName: 'Thailand International Mathematical Olympiad',
   },
   bbb: {
     short: 'BBB',
-    thaiName: 'แข่งขันคณิตศาสตร์ BBB',
     englishName: 'Big Bay Bei Mathematical Olympiad',
   },
   hkimo: {
     short: 'HKIMO',
-    thaiName: 'คณิตศาสตร์โอลิมปิกฮ่องกง',
     englishName: 'Hong Kong International Mathematical Olympiad',
   },
   hkiso: {
     short: 'HKISO',
-    thaiName: 'วิทยาศาสตร์โอลิมปิกฮ่องกง',
     englishName: 'Hong Kong International Science Olympiad',
   },
   hkico: {
     short: 'HKICO',
-    thaiName: 'คอมพิวเตอร์โอลิมปิกฮ่องกง',
     englishName: 'Hong Kong International Computational Olympiad',
   },
 };
@@ -57,7 +52,7 @@ export function getCompetitionDisplayMeta(exam, competition) {
   const id = String(exam?.competitionId || competition?.id || '').toLowerCase();
   const known = COMPETITION_META[id];
   const short = competition?.short || known?.short || (exam?.title || competition?.name || 'OCEC').split(/\s+/)[0];
-  const thaiName = known?.thaiName || competition?.name || exam?.title || short;
-  const englishName = known?.englishName || exam?.description || competition?.name || '';
-  return { id, short, thaiName, englishName };
+  const name = known?.englishName || competition?.name || exam?.title || short;
+  const featuredName = known?.englishName || exam?.description || name;
+  return { id, short, name, featuredName };
 }
