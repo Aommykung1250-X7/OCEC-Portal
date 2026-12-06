@@ -3,6 +3,7 @@ import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENT
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
 import { computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
+import { COMPETITION_PAST_PAPER_GROUP_TITLES, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from '../shared/pastPapers.js';
 
 const date = (value) => value ? (typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10)) : '';
 const time = (value) => value ? String(value).slice(0, 5) : '';
@@ -134,6 +135,7 @@ async function loadCatalogWithClient(client) {
 
   const today = bangkokToday();
   const competitionOrder = ['hkimo', 'hkiso', 'hkico', 'timo', 'bbb'];
+  const compById = new Map(competitions.rows.map((row) => [row.id, row]));
   const onlineCenter = centers.rows.find((center) => center.code === ONLINE_CENTER_CODE || center.id === ONLINE_CENTER_ID);
   const catalogCenters = centers.rows
     .filter((center) => !isOnlineCenter(center) && center.id !== 'center-final-overseas')
@@ -148,6 +150,9 @@ async function loadCatalogWithClient(client) {
       subject: row.subject,
       active: row.active,
       gradeOptions: competitionGrades[row.id] || getCompetitionGradeLabels(row.id),
+      pastPapersConfigured: Boolean(row.past_papers_configured),
+      selectedPastPaperIds: Array.isArray(row.selected_past_paper_ids) ? row.selected_past_paper_ids : null,
+      excludedPastPaperIds: Array.isArray(row.excluded_past_paper_ids) ? row.excluded_past_paper_ids : [],
     })).sort((left, right) => {
       const leftIndex = competitionOrder.indexOf(left.id);
       const rightIndex = competitionOrder.indexOf(right.id);
@@ -155,6 +160,7 @@ async function loadCatalogWithClient(client) {
     }),
     competitionGrades,
     exams: rounds.rows.map((row) => {
+      const compRow = compById.get(row.competition_id);
       const openDate = date(row.open_date);
       const closeDate = date(row.close_date);
       const manuallyClosed = Boolean(row.final_manually_closed);
@@ -170,6 +176,19 @@ async function loadCatalogWithClient(client) {
         .sort((left, right) => (gradeOrder.get(left) ?? 999) - (gradeOrder.get(right) ?? 999));
       const gradeOptions = boundGrades.length ? boundGrades : (competitionGrades[row.competition_id] || getCompetitionGradeLabels(row.competition_id));
       const pkgFields = finalPackageCatalogFields(row);
+      const roundConfigured = Boolean(row.past_papers_configured);
+      const compConfigured = Boolean(compRow?.past_papers_configured);
+      const pastPapersConfigured = Boolean(roundConfigured || compConfigured);
+      const selectedPastPaperIds = roundConfigured
+        ? (Array.isArray(row.selected_past_paper_ids) ? row.selected_past_paper_ids : [])
+        : compConfigured
+          ? (Array.isArray(compRow.selected_past_paper_ids) ? compRow.selected_past_paper_ids : [])
+          : null;
+      const excludedPastPaperIds = roundConfigured
+        ? (Array.isArray(row.excluded_past_paper_ids) ? row.excluded_past_paper_ids : [])
+        : compConfigured
+          ? (Array.isArray(compRow.excluded_past_paper_ids) ? compRow.excluded_past_paper_ids : [])
+          : [];
       const roundBase = {
         ...pkgFields,
         id: row.id,
@@ -197,6 +216,9 @@ async function loadCatalogWithClient(client) {
         gradeOptions,
         centerIds,
         shirtImages: shirtImagesByRound.get(row.id) || {},
+        pastPapersConfigured,
+        selectedPastPaperIds,
+        excludedPastPaperIds,
       };
       const lifecycle = computeRoundLifecycle(roundBase, { today });
       return {
@@ -207,7 +229,24 @@ async function loadCatalogWithClient(client) {
     }),
     grades: grades.rows.map((row) => ({ id: row.id, label: row.label, sortOrder: row.sort_order, active: row.active })),
     centers: catalogCenters,
-    pastPapers: pastPapers.rows.map((row) => ({ id: row.id, competitionId: row.competition_id, group: row.group_name, title: row.title, detail: row.detail, name: `${row.title} — ${row.detail}`, price: row.price_satang / 100, active: row.active })),
+    pastPapers: pastPapers.rows.map((row) => {
+      const competitionId = getPastPaperCompetitionId({
+        competitionId: row.competition_id,
+        group: row.group_name,
+        title: row.title,
+        detail: row.detail,
+      }, competitions.rows);
+      return {
+        id: row.id,
+        competitionId,
+        group: row.group_name,
+        title: row.title,
+        detail: row.detail,
+        name: row.detail ? `${row.title} — ${row.detail}` : row.title,
+        price: row.price_satang / 100,
+        active: row.active,
+      };
+    }),
     paymentAccounts: accounts.rows.map((row) => {
       const showInHeatForm = Boolean(row.show_in_heat_form);
       const showInFinalForm = Boolean(row.show_in_final_form);
@@ -398,8 +437,17 @@ function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false } = 
     const name = String(paper.name || '').trim();
     const title = cleanText(paper.title || name.split(' — ')[0], 'Past paper title', 255);
     const detail = String(paper.detail ?? (name.includes(' — ') ? name.slice(name.indexOf(' — ') + 3) : '')).trim().slice(0, 255);
-    const group = cleanText(paper.group, 'Past paper group', 255);
-    const competitionId = paper.competitionId || null;
+    const rawGroup = cleanText(paper.group, 'Past paper group', 255);
+    const competitionId = getPastPaperCompetitionId({
+      competitionId: paper.competitionId,
+      group: rawGroup,
+      title,
+      detail,
+    }, competitions);
+    const group = competitionId && competitionId !== 'bbb' && rawGroup === 'Big Bay Bei Past Papers'
+      ? (COMPETITION_PAST_PAPER_GROUP_TITLES[competitionId]
+        || `${competitions.find((c) => c.id === competitionId)?.short || competitionId.toUpperCase()} Past Papers`)
+      : rawGroup;
     const priceSatang = Math.round(Number(paper.price) * 100);
     if (!Number.isSafeInteger(priceSatang) || priceSatang < 0) throw fail(`Invalid price for past paper ${title}`);
     return { id, title, detail, group, competitionId, priceSatang, active: paper.active !== false };
@@ -474,7 +522,12 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
 
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
-    const compRes = await client.query('SELECT id, short_name, name, subject, active FROM competitions WHERE id=$1', [cleanCompetitionId]);
+    const compRes = await client.query(
+      `SELECT id, short_name, name, subject, active,
+              past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids
+       FROM competitions WHERE id=$1`,
+      [cleanCompetitionId],
+    );
     const comp = compRes.rows[0];
     if (!comp || comp.active === false) {
       throw fail(`ไม่พบรายการสอบที่เปิดใช้งาน: ${cleanCompetitionId}`, 404);
@@ -482,11 +535,24 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
 
     const expectedTypes = getExpectedYearlyRoundTypes(cleanCompetitionId);
     const existingRes = await client.query(
-      `SELECT id, round_type FROM exam_rounds
+      `SELECT id, round_type, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids
+       FROM exam_rounds
        WHERE competition_id=$1 AND year=$2 AND active=true`,
       [cleanCompetitionId, cleanYear],
     );
     const existingByType = new Map(existingRes.rows.map((row) => [row.round_type, row.id]));
+    const existingPaperRound = existingRes.rows.find((row) => row.past_papers_configured);
+    const initialPastPapersConfigured = Boolean(existingPaperRound?.past_papers_configured || comp.past_papers_configured);
+    const initialSelectedPastPaperIds = existingPaperRound
+      ? (Array.isArray(existingPaperRound.selected_past_paper_ids) ? existingPaperRound.selected_past_paper_ids : [])
+      : comp.past_papers_configured
+        ? (Array.isArray(comp.selected_past_paper_ids) ? comp.selected_past_paper_ids : [])
+        : null;
+    const initialExcludedPastPaperIds = existingPaperRound
+      ? (Array.isArray(existingPaperRound.excluded_past_paper_ids) ? existingPaperRound.excluded_past_paper_ids : [])
+      : comp.past_papers_configured
+        ? (Array.isArray(comp.excluded_past_paper_ids) ? comp.excluded_past_paper_ids : [])
+        : [];
     const gradeIds = await resolveCompetitionGradeIds(client, cleanCompetitionId);
     if (!gradeIds.length) {
       throw fail(`ไม่พบชุดระดับชั้นในฐานข้อมูลสำหรับรายการ ${comp.name}`);
@@ -520,9 +586,10 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
            open_date, close_date, edit_close_date, exam_date,
            schedule_confirmed, manual_open_override, final_manually_closed, is_open,
            venue_name, accent, paper_price_satang, online_price_satang,
-           final_package_prices, final_guest_price_satang, description, active
+           final_package_prices, final_guest_price_satang, description,
+           past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids, active
          )
-         VALUES($1,$2,$3,$4,$5,NULL,NULL,NULL,NULL,false,false,false,false,NULL,$6,$7,$8,NULL,NULL,$9,true)`,
+         VALUES($1,$2,$3,$4,$5,NULL,NULL,NULL,NULL,false,false,false,false,NULL,$6,$7,$8,NULL,NULL,$9,$10,$11::jsonb,$12::jsonb,true)`,
         [
           roundId,
           cleanCompetitionId,
@@ -533,6 +600,9 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
           type === 'HEAT' ? 75500 : 0,
           type === 'HEAT' ? 65500 : 0,
           `${comp.name} · ${roundLabel} · ปีการศึกษา ${cleanYear}`,
+          initialPastPapersConfigured,
+          initialSelectedPastPaperIds ? JSON.stringify(initialSelectedPastPaperIds) : null,
+          JSON.stringify(initialExcludedPastPaperIds || []),
         ],
       );
       for (const gradeId of gradeIds) {
@@ -676,12 +746,12 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
 
 async function catalogAuditSnapshot(client) {
   const result = await client.query(`SELECT jsonb_build_object(
-    'rounds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'title',title,'year',year,'roundType',round_type,'openDate',open_date,'closeDate',close_date,'editCloseDate',edit_close_date,'examDate',exam_date,'scheduleConfirmed',schedule_confirmed,'manualOpenOverride',manual_open_override,'finalManuallyClosed',final_manually_closed,'venueName',venue_name,'isOpen',is_open,'active',active,'paperPriceSatang',paper_price_satang,'onlinePriceSatang',online_price_satang,'packagePrices',final_package_prices,'guestPriceSatang',final_guest_price_satang) ORDER BY id),'[]'::jsonb) FROM exam_rounds),
+    'rounds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'title',title,'year',year,'roundType',round_type,'openDate',open_date,'closeDate',close_date,'editCloseDate',edit_close_date,'examDate',exam_date,'scheduleConfirmed',schedule_confirmed,'manualOpenOverride',manual_open_override,'finalManuallyClosed',final_manually_closed,'venueName',venue_name,'isOpen',is_open,'active',active,'paperPriceSatang',paper_price_satang,'onlinePriceSatang',online_price_satang,'packagePrices',final_package_prices,'guestPriceSatang',final_guest_price_satang,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM exam_rounds),
     'grades',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'label',label,'sortOrder',sort_order,'active',active) ORDER BY sort_order,id),'[]'::jsonb) FROM grade_catalog),
     'centers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'code',code,'name',name,'active',active) ORDER BY code),'[]'::jsonb) FROM exam_centers),
     'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived) ORDER BY id),'[]'::jsonb) FROM past_papers),
     'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'showInHeatForm',show_in_heat_form,'showInFinalForm',show_in_final_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
-    'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active) ORDER BY id),'[]'::jsonb) FROM competitions)
+    'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM competitions)
   ) AS snapshot`);
   return result.rows[0].snapshot;
 }
@@ -1025,6 +1095,8 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
       nextScheduleConfirmed = true;
       nextManualClosed = false;
       nextManualOpenOverride = Boolean(nextOpenDate && today < nextOpenDate);
+    } else if (action === 'save_past_papers') {
+      // Keep round schedule/lifecycle flags unchanged when only saving past paper settings
     } else if (Object.hasOwn(patch, 'manualClosed') || Object.hasOwn(patch, 'finalManuallyClosed') || Object.hasOwn(patch, 'isOpen')) {
       if (nextManualClosed === false) {
         if (!nextOpenDate || !nextCloseDate || today < nextOpenDate || today > nextCloseDate) {
@@ -1131,6 +1203,15 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
       }
     }
 
+    if (Array.isArray(patch.selectedPastPaperIds)) {
+      await persistCompetitionPastPaperSettingsInTx(client, {
+        competitionId: roundBefore.competition_id,
+        year: roundBefore.year,
+        selectedPastPaperIds: patch.selectedPastPaperIds,
+        excludedPastPaperIds: patch.excludedPastPaperIds,
+      });
+    }
+
     const after = await client.query('SELECT * FROM exam_rounds WHERE id=$1', [id]);
     await client.query(
       'INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data) VALUES($1,$2,$3,$4,$5,$6)',
@@ -1140,7 +1221,73 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
     return {
       ...after.rows[0],
       exam: catalog.exams.find((exam) => exam.id === id) || null,
+      exams: catalog.exams,
+      competitions: catalog.competitions,
       revision: catalog.revision,
     };
+  });
+}
+
+async function persistCompetitionPastPaperSettingsInTx(client, { competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
+  const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
+  if (!Array.isArray(selectedPastPaperIds)) throw fail('selectedPastPaperIds must be an array');
+  const [papersRes, compsRes] = await Promise.all([
+    client.query('SELECT * FROM past_papers WHERE archived=false ORDER BY group_name, id'),
+    client.query('SELECT id, short_name, name, subject, active FROM competitions'),
+  ]);
+  const mappedPapers = papersRes.rows.map((row) => ({
+    id: row.id,
+    competitionId: row.competition_id,
+    group: row.group_name,
+    title: row.title,
+    detail: row.detail,
+    active: row.active,
+  }));
+  const matchingPapers = getMatchingPastPapersForCompetition(mappedPapers, cleanCompetitionId, compsRes.rows);
+  const matchingIds = new Set(matchingPapers.map((paper) => paper.id));
+  const cleanSelected = [...new Set(selectedPastPaperIds.map((paperId) => safeId(paperId, 'Past paper ID')).filter((paperId) => matchingIds.has(paperId)))];
+  const cleanExcluded = [...new Set([
+    ...(Array.isArray(excludedPastPaperIds) ? excludedPastPaperIds.map((paperId) => safeId(paperId, 'Past paper ID')) : []),
+    ...matchingPapers.map((paper) => paper.id).filter((paperId) => !cleanSelected.includes(paperId)),
+  ].filter((paperId) => !cleanSelected.includes(paperId)))];
+
+  await client.query(
+    `UPDATE competitions
+     SET past_papers_configured=true,
+         selected_past_paper_ids=$2::jsonb,
+         excluded_past_paper_ids=$3::jsonb
+     WHERE id=$1`,
+    [cleanCompetitionId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded)],
+  );
+  await client.query(
+    `UPDATE exam_rounds
+     SET past_papers_configured=true,
+         selected_past_paper_ids=$2::jsonb,
+         excluded_past_paper_ids=$3::jsonb,
+         updated_at=now()
+     WHERE competition_id=$1 AND ($4::text IS NULL OR year=$4)`,
+    [cleanCompetitionId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded), year || null],
+  );
+  return { selectedPastPaperIds: cleanSelected, excludedPastPaperIds: cleanExcluded };
+}
+
+export async function saveCompetitionPastPaperSettings({ competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }, actorId, revisionOptions = {}) {
+  const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
+  const cleanYear = year ? cleanText(year, 'Academic year', 16) : null;
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const compRes = await client.query('SELECT id, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids FROM competitions WHERE id=$1 FOR UPDATE', [cleanCompetitionId]);
+    if (!compRes.rowCount) throw fail(`ไม่พบรายการสอบ: ${cleanCompetitionId}`, 404);
+    const saved = await persistCompetitionPastPaperSettingsInTx(client, {
+      competitionId: cleanCompetitionId,
+      year: cleanYear,
+      selectedPastPaperIds,
+      excludedPastPaperIds,
+    });
+    await client.query(
+      'INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6)',
+      [actorId, 'competition_past_papers', `${cleanCompetitionId}:${cleanYear || 'all'}`, 'past_papers_update', compRes.rows[0], saved],
+    );
+    return loadCatalogWithClient(client);
   });
 }

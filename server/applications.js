@@ -7,6 +7,7 @@ import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueu
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipYear } from './paymentSlipFiles.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
 import { computeRoundLifecycle, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
+import { isPastPaperSelectable } from '../shared/pastPapers.js';
 import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
@@ -423,6 +424,41 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
   if (new Set(paperIds).size !== paperIds.length) throw invalid('Past paper selected twice');
   const papers = paperIds.length ? await client.query('SELECT * FROM past_papers WHERE id=ANY($1::text[]) AND active=true AND archived=false', [paperIds]) : { rows: [] };
   if (papers.rows.length !== paperIds.length) throw invalid('Past paper unavailable');
+  if (papers.rows.length > 0) {
+    const [compsRes, roundsRes] = await Promise.all([
+      client.query(
+        `SELECT id, short_name AS short, name,
+                past_papers_configured AS "pastPapersConfigured",
+                selected_past_paper_ids AS "selectedPastPaperIds",
+                excluded_past_paper_ids AS "excludedPastPaperIds"
+         FROM competitions`,
+      ),
+      client.query(
+        `SELECT id, competition_id AS "competitionId", year,
+                past_papers_configured AS "pastPapersConfigured",
+                selected_past_paper_ids AS "selectedPastPaperIds",
+                excluded_past_paper_ids AS "excludedPastPaperIds"
+         FROM exam_rounds WHERE active=true`,
+      ),
+    ]);
+    const appYear = resolved[0]?.round?.year || '';
+    for (const paper of papers.rows) {
+      const allowed = isPastPaperSelectable(
+        {
+          id: paper.id,
+          competitionId: paper.competition_id,
+          group: paper.group_name,
+          title: paper.title,
+          detail: paper.detail,
+          active: paper.active,
+        },
+        { examCatalog: roundsRes.rows, competitionCatalog: compsRes.rows, year: appYear },
+      );
+      if (!allowed) {
+        throw invalid('Past paper is not enabled for this competition');
+      }
+    }
+  }
   return { items: resolved, papers: papers.rows };
 }
 

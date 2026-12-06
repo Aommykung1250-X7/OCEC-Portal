@@ -1572,6 +1572,50 @@ function App() {
     setSavedCatalogSnapshot((current) => current ? { ...current, exams: current.exams.map((item) => item.id === roundId ? { ...item, shirtImages: nextImages } : item) } : current);
   }
 
+  async function saveAdminCompetitionPastPapers({ competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
+    if (!BACKEND_ENABLED) return { ok: false, error: "โหมดตัวอย่างยังไม่ได้เชื่อมต่อฐานข้อมูล" };
+    if (catalogSaveInFlightRef.current) return { ok: false, error: "กำลังบันทึกข้อมูลอื่นอยู่ กรุณารอสักครู่" };
+    catalogSaveInFlightRef.current = true;
+    setCatalogSaveState({ status: "saving", error: "" });
+    try {
+      const response = await fetch(`/api/admin/competitions/${encodeURIComponent(competitionId)}/past-papers`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: catalogIfMatchHeader(),
+        body: JSON.stringify({ year: year || null, selectedPastPaperIds, excludedPastPaperIds, expectedRevision: catalogRevision }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (response.status === 409 || response.status === 412 || response.status === 428) {
+        const message = result.error || "ข้อมูลแค็ตตาล็อกมีการเปลี่ยนแปลงแล้ว โปรดโหลดข้อมูลล่าสุดใหม่";
+        setCatalogSaveState({ status: "conflict", error: message });
+        notify(message);
+        return { ok: false, error: message };
+      }
+      if (!response.ok) throw new Error(result.error || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ");
+      const catalog = result.catalog;
+      if (catalog) {
+        if (catalog.revision) setCatalogRevision(Number(catalog.revision));
+        setExamCatalog(catalog.exams || []);
+        setCompetitionCatalog(catalog.competitions || []);
+        setSavedCatalogSnapshot((current) => current
+          ? { ...current, exams: catalog.exams || current.exams, competitions: catalog.competitions || current.competitions }
+          : current);
+      } else if (result.revision) {
+        setCatalogRevision(Number(result.revision));
+      }
+      setCatalogSaveState({ status: "saved", error: "" });
+      notify("บันทึกการตั้งค่าข้อสอบเก่าแล้ว");
+      return { ok: true, catalog };
+    } catch (error) {
+      const message = error?.message || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ";
+      setCatalogSaveState({ status: "error", error: message });
+      notify(message);
+      return { ok: false, error: message };
+    } finally {
+      catalogSaveInFlightRef.current = false;
+    }
+  }
+
   async function saveAdminExam(id, customPatch = null) {
     if (!BACKEND_ENABLED || catalogSaveInFlightRef.current) return { ok: false, error: "ไม่สามารถบันทึกขณะนี้ได้" };
     const exam = examCatalog.find((item) => item.id === id);
@@ -1610,8 +1654,15 @@ function App() {
       if (!response.ok) throw new Error(result.error || "บันทึกรายการสอบไม่สำเร็จ");
       if (!result.exam) throw new Error("ไม่พบข้อมูลรายการสอบหลังบันทึก");
       if (result.revision) setCatalogRevision(Number(result.revision));
-      setExamCatalog((current) => current.map((item) => item.id === id ? result.exam : item));
-      setSavedCatalogSnapshot((current) => current ? { ...current, exams: current.exams.map((item) => item.id === id ? result.exam : item) } : current);
+      const nextExams = Array.isArray(result.exams)
+        ? result.exams
+        : examCatalog.map((item) => item.id === id ? result.exam : item);
+      const nextComps = Array.isArray(result.competitions) ? result.competitions : null;
+      setExamCatalog(nextExams);
+      if (nextComps) setCompetitionCatalog(nextComps);
+      setSavedCatalogSnapshot((current) => current
+        ? { ...current, exams: nextExams, ...(nextComps ? { competitions: nextComps } : {}) }
+        : current);
       setCatalogSaveState({ status: "saved", error: "" });
       const actionLabels = {
         save_draft: "บันทึกร่างรอบสอบแล้ว (ยังไม่เปิดรับสมัคร)",
@@ -2301,9 +2352,9 @@ function App() {
       case "admin-mock-papers":
         return <AdminMockPapersPage applications={applications} notify={notify} />;
       case "admin-round":
-        return <AdminRoundPage selectedCompetitionId={selectedAdminCompetitionId} examCatalog={effectiveExamCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
+        return <AdminRoundPage selectedCompetitionId={selectedAdminCompetitionId} examCatalog={effectiveExamCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-form-options":
-        return <AdminRoundPage pageMode="form-options" examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
+        return <AdminRoundPage pageMode="form-options" examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
         return <AdminResultsPage applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
       case "admin-final-ids":

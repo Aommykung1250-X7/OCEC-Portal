@@ -1,0 +1,102 @@
+import { expect, test } from '@playwright/test';
+
+async function adminSignIn(page, path) {
+  await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(path)}&testPersona=admin`);
+  await expect(page).toHaveURL(new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+}
+
+test('TIMO exam settings show only TIMO past papers, select all initially, persist unchecked items across reload, and filter application form', async ({ page }) => {
+  // 1. Add TIMO past papers in /portal-admin/form-options
+  await adminSignIn(page, '/portal-admin/form-options');
+  const papersAccordion = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ข้อสอบเก่าและราคา' }) });
+  await papersAccordion.locator('summary').click();
+
+  // Leave default dropdown when typing TIMO Past Papers - 2026 to verify whole-word matching fallback
+  await papersAccordion.getByRole('textbox', { name: 'ชื่อรายการข้อสอบเก่าใหม่' }).fill('TIMO Past Papers - 2026');
+  await papersAccordion.locator('.admin-add-paper input[type="number"]').fill('320');
+  let savedCatalog = page.waitForResponse((res) => res.url().endsWith('/api/admin/catalog/options') && res.request().method() === 'PUT' && res.ok());
+  await papersAccordion.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
+  await savedCatalog;
+
+  await papersAccordion.getByLabel('กลุ่มข้อสอบเก่า').selectOption('TIMO Past Papers');
+  await papersAccordion.getByRole('textbox', { name: 'ชื่อรายการข้อสอบเก่าใหม่' }).fill('TIMO Past Papers - 2025');
+  await papersAccordion.locator('.admin-add-paper input[type="number"]').fill('280');
+  savedCatalog = page.waitForResponse((res) => res.url().endsWith('/api/admin/catalog/options') && res.request().method() === 'PUT' && res.ok());
+  await papersAccordion.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
+  await savedCatalog;
+
+  // 2. Open /portal-admin/exams, create TIMO · 2026, and verify only TIMO past papers show with both checked initially
+  await adminSignIn(page, '/portal-admin/exams');
+  await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
+  const yearlyDialog = page.getByRole('dialog', { name: 'สร้างรายการสอบประจำปี' });
+  await yearlyDialog.getByLabel('รายการสอบ').selectOption('timo');
+  await yearlyDialog.getByLabel('ปีการศึกษา').fill('2026');
+  const createdYearly = page.waitForResponse((res) => res.url().endsWith('/api/admin/exams/yearly') && res.request().method() === 'POST' && res.ok());
+  await yearlyDialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' }).click();
+  await createdYearly;
+
+  await expect(page.getByRole('button', { name: /^TIMO(?:-QA)? · 2026$/ })).toBeVisible();
+  const pastPaperSection = page.locator('[data-past-papers-section="timo"]');
+  await expect(pastPaperSection).toBeVisible();
+  await expect(pastPaperSection).toContainText('TIMO Past Papers - 2025');
+  await expect(pastPaperSection).toContainText('฿280');
+  await expect(pastPaperSection).toContainText('TIMO Past Papers - 2026');
+  await expect(pastPaperSection).toContainText('฿320');
+  await expect(pastPaperSection).not.toContainText('Qualifier Round');
+  await expect(pastPaperSection).not.toContainText('HKISO');
+  await expect(pastPaperSection).not.toContainText('HKICO');
+  await expect(pastPaperSection).toContainText('เลือกแล้ว 2 จาก 2 รายการ');
+
+  const box2025 = pastPaperSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2025' }).locator('input[type="checkbox"]');
+  const box2026 = pastPaperSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('input[type="checkbox"]');
+  await expect(box2025).toBeChecked();
+  await expect(box2026).toBeChecked();
+
+  // 3. Uncheck 2025, test เลือกทั้งหมด button, then uncheck 2025 again and save
+  await box2025.uncheck();
+  await expect(pastPaperSection).toContainText('เลือกแล้ว 1 จาก 2 รายการ');
+  await pastPaperSection.getByRole('button', { name: 'เลือกทั้งหมด' }).click();
+  await expect(pastPaperSection).toContainText('เลือกแล้ว 2 จาก 2 รายการ');
+  await expect(box2025).toBeChecked();
+
+  await box2025.uncheck();
+  await expect(pastPaperSection).toContainText('เลือกแล้ว 1 จาก 2 รายการ');
+  const savedPastPapers = page.waitForResponse((res) => res.url().endsWith('/api/admin/competitions/timo/past-papers') && res.request().method() === 'PUT' && res.ok());
+  await pastPaperSection.getByRole('button', { name: 'บันทึกข้อสอบเก่า' }).click();
+  await savedPastPapers;
+
+  // 4. Reload /portal-admin/exams -> select TIMO · 2026 -> selection & unchecked state persists
+  await page.reload();
+  await page.getByRole('button', { name: /^TIMO(?:-QA)? · 2026$/ }).click();
+  const reloadedSection = page.locator('[data-past-papers-section="timo"]');
+  await expect(reloadedSection).toContainText('เลือกแล้ว 1 จาก 2 รายการ');
+  await expect(reloadedSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2025' }).locator('input[type="checkbox"]')).not.toBeChecked();
+  await expect(reloadedSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('input[type="checkbox"]')).toBeChecked();
+
+  // 5. Add a newly created TIMO Past Papers - 2027 in Form Options -> shows up unchecked in TIMO section for review
+  await adminSignIn(page, '/portal-admin/form-options');
+  const papersAccordion2 = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ข้อสอบเก่าและราคา' }) });
+  await papersAccordion2.locator('summary').click();
+  await papersAccordion2.getByLabel('กลุ่มข้อสอบเก่า').selectOption('TIMO Past Papers');
+  await papersAccordion2.getByRole('textbox', { name: 'ชื่อรายการข้อสอบเก่าใหม่' }).fill('TIMO Past Papers - 2027');
+  savedCatalog = page.waitForResponse((res) => res.url().endsWith('/api/admin/catalog/options') && res.request().method() === 'PUT' && res.ok());
+  await papersAccordion2.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
+  await savedCatalog;
+
+  await adminSignIn(page, '/portal-admin/exams');
+  await page.getByRole('button', { name: /^TIMO(?:-QA)? · 2026$/ }).click();
+  const reviewedSection = page.locator('[data-past-papers-section="timo"]');
+  await expect(reviewedSection).toContainText('TIMO Past Papers - 2027');
+  await expect(reviewedSection).toContainText('รายการใหม่');
+  await expect(reviewedSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2025' }).locator('input[type="checkbox"]')).not.toBeChecked();
+  await expect(reviewedSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('input[type="checkbox"]')).toBeChecked();
+  await expect(reviewedSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2027' }).locator('input[type="checkbox"]')).not.toBeChecked();
+
+  // 6. Open applicant registration form (/apply) -> shows ONLY TIMO Past Papers - 2026 (not 2025 or unreviewed 2027)
+  await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+  await expect(page).toHaveURL(/\/apply/);
+  const pastPaperZone = page.locator('.past-paper-grid');
+  await expect(pastPaperZone).toContainText('TIMO Past Papers - 2026');
+  await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2025');
+  await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2027');
+});

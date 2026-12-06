@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { filterSelectablePastPapers } from "../../../shared/pastPapers.js";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { readWorkbook } from "../../excel.js";
 import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWorkbook.js";
@@ -11,14 +12,15 @@ import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, 
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
 
-export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navigate, onBack, competitionFees, examCatalog, examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navigate, onBack, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [errorSection, setErrorSection] = useState("");
   const [excelPreview, setExcelPreview] = useState(null);
   const [excelImportMessage, setExcelImportMessage] = useState("");
   const activeExamYear = examYear || getActiveExamYear(examCatalog, "HEAT");
-  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog);
+  const selectablePastPaperCatalog = filterSelectablePastPapers(pastPaperCatalog, { examCatalog, competitionCatalog, year: activeExamYear });
+  const pastPaperGroups = groupPastPaperCatalog(selectablePastPaperCatalog);
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, "heat");
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
@@ -53,7 +55,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
         centerCatalog: activeCenterCatalog,
         competitions,
         examCatalog,
-        pastPaperCatalog,
+        pastPaperCatalog: selectablePastPaperCatalog,
         schools,
         year: activeExamYear,
       });
@@ -316,7 +318,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
             <section className="school-import-panel grid min-w-0 gap-3 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby="school-excel-heading">
               <div className="school-import-copy flex min-w-0 items-start gap-3"><span className="school-import-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="file" /></span><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold text-ocec-brand" id="school-excel-heading">นำเข้ารายชื่อจาก Excel</strong><small className="text-xs leading-relaxed text-ocec-muted">ใช้ชีตเดียว · 1 แถวต่อผู้เข้าสอบ · เลือกรายการสอบ ระดับชั้น รูปแบบสอบ ศูนย์สอบ และอีเมลเข้าสอบออนไลน์แยกตามรายการในแถวเดียวกัน</small></div></div>
               <div className="school-import-actions grid grid-cols-1 items-stretch gap-2 sm:grid-cols-2">
-                <Button variant="outline" icon="download" onClick={() => downloadSchoolTemplate({ centerCatalog: activeCenterCatalog, competitions, pastPaperCatalog, schools }, `ocec-school-registration-${activeExamYear}.xlsx`)}>ดาวน์โหลด Template Excel</Button>
+                <Button variant="outline" icon="download" onClick={() => downloadSchoolTemplate({ centerCatalog: activeCenterCatalog, competitions, pastPaperCatalog: selectablePastPaperCatalog, schools }, `ocec-school-registration-${activeExamYear}.xlsx`)}>ดาวน์โหลด Template Excel</Button>
                 <label htmlFor="school-batch-excel-upload" className="button button-outline school-excel-upload-button"><Icon name="upload" size={17} /><span>{excelPreview ? "เปลี่ยนไฟล์ Excel" : "เลือกไฟล์ Excel"}</span><input id="school-batch-excel-upload" type="file" accept=".xlsx" onChange={(event) => { stageSchoolWorkbook(event.target.files?.[0]); event.target.value = ""; }} /></label>
               </div>
               {excelImportMessage ? <p className={`school-excel-message${excelPreview?.issues.length ? " school-excel-message-error" : ""}`} role="status">{excelImportMessage}</p> : null}

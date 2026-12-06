@@ -1,3 +1,4 @@
+import { filterSelectablePastPapers } from "../../../shared/pastPapers.js";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 
@@ -66,8 +67,12 @@ export function formatExamSession(exam) {
   return `${formatThaiDate(exam.examDate)} · ${formatExamTime(exam)}`;
 }
 
-export function groupPastPaperCatalog(catalog) {
-  return Object.values((catalog || []).filter((paper) => paper.active).reduce((groups, paper) => {
+export function groupPastPaperCatalog(catalog, options = {}) {
+  const hasSelectionContext = Boolean(options?.examCatalog || options?.competitionCatalog);
+  const visiblePapers = hasSelectionContext
+    ? filterSelectablePastPapers(catalog, options)
+    : (catalog || []).filter((paper) => paper.active);
+  return Object.values(visiblePapers.reduce((groups, paper) => {
     const groupName = paper.group || "ข้อสอบเก่า";
     const id = groupName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "past-papers";
     groups[id] ||= { id, title: groupName, items: [] };

@@ -51,7 +51,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const competitions = isFinal && prefill?.competitions?.length
     ? openCompetitions.filter((competition) => prefill.competitions.some((selected) => selected.id === competition.id))
     : openCompetitions;
-  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog);
+  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog, { examCatalog, competitionCatalog, year: examYear });
   const paymentFormGroup = isFinal ? "final" : "heat";
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, paymentFormGroup);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
@@ -272,7 +272,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     }
   }
   if (!isFinal && applicationSource === "school") {
-    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={onSubmit} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} onBack={() => { setApplicationSource("self"); update("source", "self"); }} />;
+    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={onSubmit} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} onBack={() => { setApplicationSource("self"); update("source", "self"); }} />;
   }
   return (
     <div className="page-stack">

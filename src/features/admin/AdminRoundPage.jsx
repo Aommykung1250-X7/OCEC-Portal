@@ -12,6 +12,8 @@ import { RoundShirtImageUploader } from "./RoundShirtImageUploader.jsx";
 import { HeatExamNumberDialog, ReopenRoundDialog, TempLinkManagerDialog } from "./RoundPostCloseDialogs.jsx";
 import { computeRoundLifecycle, getExpectedYearlyRoundTypes } from "../../../shared/roundLifecycle.js";
 import { formatFinalPrice, getAvailableFinalPackageOptions, isConfiguredFinalPrice, normalizeFinalPackagePricing } from "../../../shared/finalPackages.js";
+import { COMPETITION_PAST_PAPER_GROUP_TITLES, getInitialSelectedPastPaperIds, getMatchingPastPapersForCompetition, getPastPaperCompetitionId, resolveCompetitionPastPaperConfig } from "../../../shared/pastPapers.js";
+import { CompetitionPastPaperSection } from "./CompetitionPastPaperSection.jsx";
 
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
 
@@ -76,6 +78,7 @@ export function AdminRoundPage({
   onCreateYearlyRounds,
   onSaveExam,
   onSaveCatalog,
+  onSaveCompetitionPastPapers,
   onReloadCatalog,
   onRoundShirtImagesChange,
   catalogSaveState,
@@ -124,6 +127,11 @@ export function AdminRoundPage({
   const [tempLinkDialogExam, setTempLinkDialogExam] = useState(null);
   const [heatNumberDialogExam, setHeatNumberDialogExam] = useState(null);
 
+  // Per-competition past paper settings state
+  const [selectedPastPaperIdsDraft, setSelectedPastPaperIdsDraft] = useState([]);
+  const [pastPaperSaving, setPastPaperSaving] = useState(false);
+  const [pastPaperSaveError, setPastPaperSaveError] = useState("");
+
   const activeCompetitions = useMemo(
     () => (competitionCatalog || []).filter((item) => item.active !== false),
     [competitionCatalog],
@@ -171,6 +179,98 @@ export function AdminRoundPage({
   }, [selectedCompetitionId]);
 
   const activeGroup = yearlyGroups.find((group) => group.key === selectedGroupKey) || yearlyGroups[0] || null;
+
+  // --- Per-competition past paper settings ---
+  const pastPaperTargetCompId = activeGroup?.competitionId || selectedCompetitionId || "";
+  const pastPaperTargetYear = activeGroup?.year || "";
+  const pastPaperTargetComp = useMemo(
+    () => (competitionCatalog || []).find((comp) => comp.id === pastPaperTargetCompId) || null,
+    [competitionCatalog, pastPaperTargetCompId],
+  );
+  const matchingPastPapers = useMemo(
+    () => getMatchingPastPapersForCompetition(pastPaperCatalog, pastPaperTargetCompId, competitionCatalog),
+    [pastPaperCatalog, pastPaperTargetCompId, competitionCatalog],
+  );
+  const savedPastPaperConfig = useMemo(
+    () => resolveCompetitionPastPaperConfig(pastPaperTargetCompId, {
+      examCatalog,
+      competitionCatalog,
+      year: pastPaperTargetYear,
+    }),
+    [pastPaperTargetCompId, examCatalog, competitionCatalog, pastPaperTargetYear],
+  );
+  const pastPaperSyncKey = useMemo(() => JSON.stringify({
+    comp: pastPaperTargetCompId,
+    year: pastPaperTargetYear,
+    matchingIds: matchingPastPapers.map((paper) => paper.id),
+    configured: savedPastPaperConfig.pastPapersConfigured,
+    selected: savedPastPaperConfig.selectedPastPaperIds,
+    excluded: savedPastPaperConfig.excludedPastPaperIds,
+  }), [pastPaperTargetCompId, pastPaperTargetYear, matchingPastPapers, savedPastPaperConfig]);
+  const initialSelectedPastPaperIds = useMemo(
+    () => getInitialSelectedPastPaperIds(matchingPastPapers, savedPastPaperConfig),
+    [pastPaperSyncKey],
+  );
+  const savedKnownPastPaperIdSet = useMemo(() => new Set([
+    ...(savedPastPaperConfig.selectedPastPaperIds || []),
+    ...(savedPastPaperConfig.excludedPastPaperIds || []),
+  ]), [savedPastPaperConfig]);
+  const hasPriorPastPaperSave = Boolean(
+    savedPastPaperConfig.pastPapersConfigured
+    && ((savedPastPaperConfig.selectedPastPaperIds || []).length > 0
+      || (savedPastPaperConfig.excludedPastPaperIds || []).length > 0),
+  );
+  const computeExcludedPastPaperIds = (selectedIds) => {
+    const selectedSet = new Set(selectedIds);
+    return [...new Set([
+      ...(savedPastPaperConfig.excludedPastPaperIds || []),
+      ...matchingPastPapers.map((paper) => paper.id).filter((paperId) => !selectedSet.has(paperId)),
+    ].filter((paperId) => !selectedSet.has(paperId)))];
+  };
+  const pastPaperSelectionDirty = useMemo(() => {
+    const a = [...initialSelectedPastPaperIds].sort().join("|");
+    const b = [...selectedPastPaperIdsDraft].sort().join("|");
+    return a !== b;
+  }, [initialSelectedPastPaperIds, selectedPastPaperIdsDraft]);
+
+  useEffect(() => {
+    setSelectedPastPaperIdsDraft(initialSelectedPastPaperIds);
+    setPastPaperSaveError("");
+  }, [pastPaperSyncKey]);
+
+  function toggleCompetitionPastPaper(paperId) {
+    setSelectedPastPaperIdsDraft((current) => (
+      current.includes(paperId)
+        ? current.filter((id) => id !== paperId)
+        : [...current, paperId]
+    ));
+    setPastPaperSaveError("");
+  }
+
+  function selectAllCompetitionPastPapers() {
+    setSelectedPastPaperIdsDraft(matchingPastPapers.map((paper) => paper.id));
+    setPastPaperSaveError("");
+  }
+
+  async function savePastPaperSettings() {
+    if (!pastPaperTargetCompId || !onSaveCompetitionPastPapers) return;
+    setPastPaperSaveError("");
+    setPastPaperSaving(true);
+    try {
+      const excludedPastPaperIds = computeExcludedPastPaperIds(selectedPastPaperIdsDraft);
+      const outcome = await onSaveCompetitionPastPapers({
+        competitionId: pastPaperTargetCompId,
+        year: pastPaperTargetYear || null,
+        selectedPastPaperIds: selectedPastPaperIdsDraft,
+        excludedPastPaperIds,
+      });
+      if (!outcome?.ok) {
+        setPastPaperSaveError(outcome?.error || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ");
+      }
+    } finally {
+      setPastPaperSaving(false);
+    }
+  }
 
   // --- Form Options handlers (pageMode === "form-options") ---
   const paperGroupOptions = [...new Set([
@@ -281,8 +381,15 @@ export function AdminRoundPage({
   function addPastPaper() {
     const trimmed = newPaperName.trim();
     if (!trimmed) return;
-    const competitionId = FORM_PAST_PAPER_GROUPS.find((group) => group.title === newPaperGroup)?.id || null;
-    setPastPaperCatalog((current) => [...current, { id: `paper-${Date.now()}`, competitionId, group: newPaperGroup, title: trimmed, detail: "", name: trimmed, price: Math.max(0, Number(newPaperPrice) || 0), active: true }]);
+    const dropdownCompId = FORM_PAST_PAPER_GROUPS.find((group) => group.title === newPaperGroup)?.id || null;
+    const detectedCompId = getPastPaperCompetitionId({ title: trimmed, group: newPaperGroup }, competitionCatalog);
+    const competitionId = detectedCompId && newPaperGroup === "Big Bay Bei Past Papers"
+      ? detectedCompId
+      : dropdownCompId || detectedCompId || null;
+    const resolvedGroup = competitionId && competitionId !== "bbb" && newPaperGroup === "Big Bay Bei Past Papers"
+      ? (COMPETITION_PAST_PAPER_GROUP_TITLES[competitionId] || newPaperGroup)
+      : newPaperGroup;
+    setPastPaperCatalog((current) => [...current, { id: `paper-${Date.now()}`, competitionId, group: resolvedGroup, title: trimmed, detail: "", name: trimmed, price: Math.max(0, Number(newPaperPrice) || 0), active: true }]);
     setNewPaperName("");
     notify("เพิ่มรายการแล้ว · กำลังบันทึกอัตโนมัติ");
   }
@@ -467,6 +574,12 @@ export function AdminRoundPage({
         examStartTime: roundDraft.examStartTime || null,
         examEndTime: roundDraft.examEndTime || null,
         description: roundDraft.description || "",
+        ...(roundDraft.competitionId === pastPaperTargetCompId
+          ? {
+            selectedPastPaperIds: selectedPastPaperIdsDraft,
+            excludedPastPaperIds: computeExcludedPastPaperIds(selectedPastPaperIdsDraft),
+          }
+          : {}),
         ...(roundType === "HEAT"
           ? {
             centerIds: roundDraft.centerIds || [],
@@ -1042,6 +1155,23 @@ export function AdminRoundPage({
             </section>
           ) : null}
         </section>
+      ) : null}
+
+      {pastPaperTargetCompId ? (
+        <CompetitionPastPaperSection
+          competitionId={pastPaperTargetCompId}
+          competitionShort={activeGroup?.short || pastPaperTargetComp?.short || pastPaperTargetCompId.toUpperCase()}
+          matchingPapers={matchingPastPapers}
+          selectedIds={selectedPastPaperIdsDraft}
+          savedKnownIdSet={savedKnownPastPaperIdSet}
+          hasPriorSave={hasPriorPastPaperSave}
+          dirty={pastPaperSelectionDirty}
+          saving={pastPaperSaving}
+          error={pastPaperSaveError}
+          onTogglePaper={toggleCompetitionPastPaper}
+          onSelectAll={selectAllCompetitionPastPapers}
+          onSave={savePastPaperSettings}
+        />
       ) : null}
 
       {/* Yearly Competition Creation Modal */}
