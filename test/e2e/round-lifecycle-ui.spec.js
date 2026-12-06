@@ -1,0 +1,143 @@
+import { expect, test } from '@playwright/test';
+
+const png = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+  0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54,
+  0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00,
+  0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+function bangkokOffsetDate(days) {
+  const d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+
+test('yearly creation, focused Heat/Final editors, post-close temp link + Heat photo submission, and manual Heat exam numbering work end-to-end on desktop and mobile', async ({ page }) => {
+  await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/exams')}&testPersona=admin`);
+  await expect(page).toHaveURL(/\/portal-admin\/exams/);
+
+  // 1. Single-step yearly creation for BBB 2027 -> creates Heat, Final, Final X as Drafts
+  await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
+  const yearlyDialog = page.getByRole('dialog', { name: 'สร้างรายการสอบประจำปี' });
+  await yearlyDialog.getByLabel('รายการสอบ').selectOption('bbb');
+  await yearlyDialog.getByLabel('ปีการศึกษา').fill('2027');
+  const yearlyCreated = page.waitForResponse((res) => res.url().endsWith('/api/admin/exams/yearly') && res.request().method() === 'POST' && res.ok());
+  await yearlyDialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' }).click();
+  await yearlyCreated;
+
+  const cards = page.locator('[data-round-card]');
+  await expect(cards).toHaveCount(3);
+  const heatCard = page.locator('[data-round-type="HEAT"]');
+  const finalCard = page.locator('[data-round-type="FINAL"]');
+  const finalXCard = page.locator('[data-round-type="FINAL_X"]');
+  await expect(heatCard).toContainText('ร่าง');
+  await expect(finalCard).toContainText('ร่าง');
+  await expect(finalXCard).toContainText('ร่าง');
+
+  // 2. Open ONLY Heat editor -> test inline validation, save draft, then confirm schedule
+  await heatCard.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  const editor = page.locator('.admin-single-round-editor');
+  await expect(editor).toBeVisible();
+  await expect(editor).not.toContainText('ระดับชั้นที่เปิดรับ');
+  await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
+  await expect(editor.getByRole('alert').first()).toBeVisible();
+
+  await editor.getByLabel('วันเปิดรับสมัคร').fill(bangkokOffsetDate(-1));
+  await editor.getByLabel('วันปิดรับสมัคร').fill(bangkokOffsetDate(10));
+  await editor.getByLabel('วันสอบ').fill(bangkokOffsetDate(20));
+  await editor.getByLabel('ราคา Paper-Based (บาท)').fill('755');
+  await editor.getByLabel('ราคา Online Exam (บาท)').fill('655');
+
+  const draftSaved = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'บันทึกร่าง', exact: true }).click();
+  await draftSaved;
+  await expect(heatCard).toContainText('ร่าง');
+
+  // Confirm schedule -> Heat becomes open
+  await heatCard.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  const confirmed = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
+  await confirmed;
+  await expect(heatCard).toContainText('กำลังเปิดรับ');
+
+  // 3. Open ONLY Final editor -> verify venueName (NO center picker) & per-round shirt chart uploader
+  await finalCard.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  await expect(editor.getByLabel('ชื่อสถานที่จัดสอบ')).toBeVisible();
+  await expect(editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]')).toBeVisible();
+  await editor.getByLabel('ชื่อสถานที่จัดสอบ').fill('Centara Grand Bangkok');
+  await editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]').getByLabel('อัปโหลดตารางไซซ์เสื้อ', { exact: true }).setInputFiles({ name: 'chart.png', mimeType: 'image/png', buffer: png });
+  await expect(editor.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]').getByRole('img', { name: 'ตารางไซซ์เสื้อ', exact: true })).toBeVisible();
+  const finalDraftSaved = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());
+  await editor.getByRole('button', { name: 'บันทึกร่าง', exact: true }).click();
+  await finalDraftSaved;
+  await expect(finalCard).toContainText('Centara Grand Bangkok');
+
+  // Mobile 390px layout check on /portal-admin/exams
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+  expect(mobileOverflow).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // 4. Close Heat manually -> post-close shows เปิดรับสมัครต่อ, สร้างลิงก์สมัครชั่วคราว, สร้างเลขประจำตัวสอบ
+  const closedHeat = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());
+  await heatCard.getByRole('button', { name: 'ปิดรับตอนนี้', exact: true }).click();
+  await closedHeat;
+  await expect(heatCard).toContainText('ปิดรับแล้ว');
+  await expect(heatCard.getByRole('button', { name: 'เปิดรับสมัครต่อ', exact: true })).toBeVisible();
+  await expect(heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true })).toBeVisible();
+  await expect(heatCard.getByRole('button', { name: 'สร้างเลขประจำตัวสอบ', exact: true })).toBeVisible();
+
+  // Issue temporary registration link for candidate@ocec.test
+  await heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true }).click();
+  const tempDialog = page.getByRole('dialog', { name: 'สร้างลิงก์สมัครชั่วคราว' });
+  await expect(tempDialog).toContainText('เปิดรับเฉพาะผู้สมัครรายนี้เท่านั้น');
+  await tempDialog.getByLabel('ชื่อผู้สมัคร').fill('Late Candidate');
+  await tempDialog.getByLabel('อีเมลบัญชี Google ของผู้สมัคร').fill('candidate@ocec.test');
+  await tempDialog.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว' }).click();
+  const inviteInput = tempDialog.getByLabel('ลิงก์สมัครชั่วคราวที่สร้าง');
+  await expect(inviteInput).toBeVisible();
+  const inviteUrl = await inviteInput.inputValue();
+  expect(inviteUrl).toContain('?invite=');
+  await tempDialog.getByRole('button', { name: 'ปิดหน้าต่าง' }).click();
+
+  // 5. Open temp link as candidate -> NO "กรณีพิเศษ" badge -> submit Heat WITH optional photo before Submit!
+  const invitePath = new URL(inviteUrl).pathname + new URL(inviteUrl).search;
+  await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(invitePath)}&testPersona=candidate`);
+  await expect(page.getByRole('heading', { name: 'สมัครสอบ OCEC' })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('กรณีพิเศษ');
+
+  await page.getByLabel('English First Name').fill('Late');
+  await page.getByLabel('English Last Name').fill('Candidate');
+  await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
+  await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ชั่วคราว');
+  await page.getByRole('radio', { name: 'หญิง' }).check();
+  await page.getByLabel('Date of Birth / วันเกิด').fill('2015-06-15');
+  await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
+  await page.getByLabel('Email / อีเมล').fill('candidate@ocec.test');
+  await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
+  await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 ถนนสุขุมวิท');
+  await page.getByLabel('District / City / เขตหรืออำเภอ').fill('วัฒนา');
+  await page.getByLabel('Province / จังหวัด').fill('กรุงเทพมหานคร');
+  await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
+  await page.locator('.competition-grade select').selectOption({ index: 1 });
+  await page.locator('.competition-center-field select').selectOption({ index: 1 });
+  await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
+  await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
+  await page.locator('.confirm-check input[type="checkbox"]').first().check();
+  await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
+  await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
+
+  // 6. Admin opens manual Heat exam number generation dialog -> sees live per-center preview -> generates number
+  await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/exams')}&testPersona=admin`);
+  await page.getByRole('button', { name: 'BBB · 2027' }).click();
+  await page.locator('[data-round-type="HEAT"]').getByRole('button', { name: 'สร้างเลขประจำตัวสอบ', exact: true }).click();
+  const numDialog = page.getByRole('dialog', { name: 'สร้างเลขประจำตัวสอบ Heat' });
+  await expect(numDialog).toContainText('จะออกเลขเพิ่ม');
+  await expect(numDialog).toContainText('1 ราย');
+  await numDialog.getByRole('button', { name: /ยืนยันออกเลขเพิ่ม/ }).click();
+  await expect(numDialog).toContainText('ออกเลขประจำตัวสอบสำเร็จ 1 รายการ');
+});

@@ -1,6 +1,8 @@
 import { getPool, transaction } from './db.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
-import { finalPackageCatalogFields,finalPackagePriceColumns } from './finalPackages.js';
+import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
+import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
+import { computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
 
 const date = (value) => value ? (typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10)) : '';
 const time = (value) => value ? String(value).slice(0, 5) : '';
@@ -48,6 +50,38 @@ async function assertAndBumpCatalogRevision(client, { expectedRevision = null, e
   return Number(bumped.rows[0].revision);
 }
 
+async function resolveCompetitionGradeIds(client, competitionId) {
+  const fromSet = await client.query(
+    `SELECT grade_id FROM competition_grade_sets
+     WHERE competition_id=$1
+     ORDER BY sort_order, grade_id`,
+    [competitionId],
+  );
+  if (fromSet.rowCount) return fromSet.rows.map((row) => row.grade_id);
+  const fallbackLabels = getCompetitionGradeLabels(competitionId);
+  const allGrades = await client.query('SELECT id, label FROM grade_catalog WHERE active=true ORDER BY sort_order, label');
+  const byKey = new Map(allGrades.rows.map((row) => [normalizeGradeKey(row.label), row.id]));
+  return fallbackLabels.map((label) => byKey.get(normalizeGradeKey(label))).filter(Boolean);
+}
+
+async function hasSourceResultsPublished(client, competitionId, year, roundTypeValue) {
+  const sourceType = getSourceRoundTypeFor(roundTypeValue);
+  if (!sourceType) return true;
+  const res = await client.query(
+    `SELECT 1
+     FROM results r
+     JOIN application_items ai ON ai.id = r.application_item_id
+     JOIN exam_rounds sr ON sr.id = ai.exam_round_id
+     WHERE sr.competition_id = $1
+       AND sr.year = $2
+       AND sr.round_type = $3
+       AND r.published_at IS NOT NULL
+     LIMIT 1`,
+    [competitionId, year, sourceType],
+  );
+  return res.rowCount > 0;
+}
+
 /**
  * Read all catalog tables and `catalog_revisions` sequentially on ONE client
  * so callers inside a REPEATABLE READ or write transaction always get a
@@ -56,6 +90,12 @@ async function assertAndBumpCatalogRevision(client, { expectedRevision = null, e
 async function loadCatalogWithClient(client) {
   const rounds = await client.query('SELECT * FROM exam_rounds WHERE active=true ORDER BY year DESC, title');
   const grades = await client.query('SELECT * FROM grade_catalog WHERE active=true ORDER BY sort_order, label');
+  const compGradeSets = await client.query(
+    `SELECT cgs.competition_id, cgs.grade_id, gc.label, cgs.sort_order
+     FROM competition_grade_sets cgs
+     JOIN grade_catalog gc ON gc.id = cgs.grade_id
+     ORDER BY cgs.competition_id, cgs.sort_order, gc.label`,
+  );
   const centers = await client.query('SELECT * FROM exam_centers ORDER BY code');
   const links = await client.query(`SELECT exam_round_id, grade_id, NULL::text AS center_id FROM exam_round_grades
     UNION ALL
@@ -66,35 +106,125 @@ async function loadCatalogWithClient(client) {
   const competitions = await client.query('SELECT * FROM competitions ORDER BY id');
   const centerPoster = await client.query("SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version FROM application_center_poster WHERE id=1");
   const shirtImages = await client.query("SELECT kind,to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version FROM final_shirt_images");
+  const roundShirtImages = await client.query("SELECT exam_round_id, kind, to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version FROM exam_round_shirt_images");
+  const publishedSourceRes = await client.query(
+    `SELECT DISTINCT sr.competition_id, sr.year, sr.round_type
+     FROM results res
+     JOIN application_items ai ON ai.id = res.application_item_id
+     JOIN exam_rounds sr ON sr.id = ai.exam_round_id
+     WHERE res.published_at IS NOT NULL`,
+  );
   const revisionResult = await client.query('SELECT revision FROM catalog_revisions WHERE singleton=true');
+
   const gradeById = new Map(grades.rows.map((grade) => [grade.id, grade.label]));
   const gradeOrder = new Map(grades.rows.map((grade, index) => [grade.label, index]));
+  const competitionGrades = {};
+  for (const row of compGradeSets.rows) {
+    competitionGrades[row.competition_id] ||= [];
+    competitionGrades[row.competition_id].push(row.label);
+  }
+  const publishedSources = new Set(publishedSourceRes.rows.map((row) => `${row.competition_id}:${row.year}:${row.round_type}`));
+  const globalShirtImages = Object.fromEntries(shirtImages.rows.map((row) => [row.kind, row.version]));
+  const shirtImagesByRound = new Map();
+  for (const row of roundShirtImages.rows) {
+    const entry = shirtImagesByRound.get(row.exam_round_id) || {};
+    entry[row.kind] = row.version;
+    shirtImagesByRound.set(row.exam_round_id, entry);
+  }
+
   const today = bangkokToday();
   const competitionOrder = ['hkimo', 'hkiso', 'hkico', 'timo', 'bbb'];
   const onlineCenter = centers.rows.find((center) => center.code === ONLINE_CENTER_CODE || center.id === ONLINE_CENTER_ID);
   const catalogCenters = centers.rows
-    .filter((center) => !isOnlineCenter(center) && center.id !== "center-final-overseas")
+    .filter((center) => !isOnlineCenter(center) && center.id !== 'center-final-overseas')
     .map((row) => ({ id: row.id, code: row.code, name: row.name, active: row.active }));
   catalogCenters.unshift({ ...DEFAULT_CENTER_CATALOG[0], id: onlineCenter?.id || DEFAULT_CENTER_CATALOG[0].id });
+
   return {
-    competitions: competitions.rows.map((row) => ({ id: row.id, short: row.short_name, name: row.name, subject: row.subject, active: row.active }))
-      .sort((left, right) => {
-        const leftIndex = competitionOrder.indexOf(left.id);
-        const rightIndex = competitionOrder.indexOf(right.id);
-        return (leftIndex < 0 ? competitionOrder.length : leftIndex) - (rightIndex < 0 ? competitionOrder.length : rightIndex) || left.short.localeCompare(right.short);
-      }),
+    competitions: competitions.rows.map((row) => ({
+      id: row.id,
+      short: row.short_name,
+      name: row.name,
+      subject: row.subject,
+      active: row.active,
+      gradeOptions: competitionGrades[row.id] || getCompetitionGradeLabels(row.id),
+    })).sort((left, right) => {
+      const leftIndex = competitionOrder.indexOf(left.id);
+      const rightIndex = competitionOrder.indexOf(right.id);
+      return (leftIndex < 0 ? competitionOrder.length : leftIndex) - (rightIndex < 0 ? competitionOrder.length : rightIndex) || left.short.localeCompare(right.short);
+    }),
+    competitionGrades,
     exams: rounds.rows.map((row) => {
       const openDate = date(row.open_date);
       const closeDate = date(row.close_date);
       const manuallyClosed = Boolean(row.final_manually_closed);
-      return { ...finalPackageCatalogFields(row), id: row.id, competitionId: row.competition_id, title: row.title, year: row.year, roundType: row.round_type, round: row.round_type === 'HEAT' ? 'HEAT ROUND' : row.round_type === 'FINAL' ? 'FINAL ROUND' : 'FINAL X', openDate, closeDate, editCloseDate: date(row.edit_close_date), examDate: date(row.exam_date), examStartTime: time(row.exam_start_time), examEndTime: time(row.exam_end_time), finalConfirmCloseDate: row.round_type === 'FINAL' ? closeDate : date(row.final_confirm_close_date), finalManuallyClosed: manuallyClosed, isOpen: Boolean(openDate && closeDate && openDate <= today && today <= closeDate && !manuallyClosed), accent: row.accent, logoDataUrl: row.logo_data_url || '', prices: { paperBased: row.paper_price_satang / 100, onlineExam: row.online_price_satang / 100 }, description: row.description, gradeOptions: links.rows.filter((item) => item.exam_round_id === row.id && item.grade_id).map((item) => gradeById.get(item.grade_id)).filter(Boolean).sort((left, right) => gradeOrder.get(left) - gradeOrder.get(right)), centerIds: links.rows.filter((item) => item.exam_round_id === row.id && item.center_id).map((item) => item.center_id) };
+      const scheduleConfirmed = row.schedule_confirmed !== undefined ? Boolean(row.schedule_confirmed) : Boolean(openDate && closeDate);
+      const manualOpenOverride = Boolean(row.manual_open_override);
+      const sourceRoundType = getSourceRoundTypeFor(row.round_type);
+      const sourceResultsPublished = sourceRoundType ? publishedSources.has(`${row.competition_id}:${row.year}:${sourceRoundType}`) : true;
+      const centerIds = links.rows.filter((item) => item.exam_round_id === row.id && item.center_id).map((item) => item.center_id);
+      const boundGrades = links.rows
+        .filter((item) => item.exam_round_id === row.id && item.grade_id)
+        .map((item) => gradeById.get(item.grade_id))
+        .filter(Boolean)
+        .sort((left, right) => (gradeOrder.get(left) ?? 999) - (gradeOrder.get(right) ?? 999));
+      const gradeOptions = boundGrades.length ? boundGrades : (competitionGrades[row.competition_id] || getCompetitionGradeLabels(row.competition_id));
+      const pkgFields = finalPackageCatalogFields(row);
+      const roundBase = {
+        ...pkgFields,
+        id: row.id,
+        competitionId: row.competition_id,
+        title: row.title,
+        year: row.year,
+        roundType: row.round_type,
+        round: row.round_type === 'HEAT' ? 'HEAT ROUND' : row.round_type === 'FINAL' ? 'FINAL ROUND' : 'FINAL X',
+        openDate,
+        closeDate,
+        editCloseDate: date(row.edit_close_date),
+        examDate: date(row.exam_date),
+        examStartTime: time(row.exam_start_time),
+        examEndTime: time(row.exam_end_time),
+        finalConfirmCloseDate: row.round_type === 'FINAL' ? closeDate : date(row.final_confirm_close_date),
+        finalManuallyClosed: manuallyClosed,
+        scheduleConfirmed,
+        manualOpenOverride,
+        venueName: row.venue_name || '',
+        sourceResultsPublished,
+        accent: row.accent,
+        logoDataUrl: row.logo_data_url || '',
+        prices: { paperBased: row.paper_price_satang / 100, onlineExam: row.online_price_satang / 100 },
+        description: row.description,
+        gradeOptions,
+        centerIds,
+        shirtImages: shirtImagesByRound.get(row.id) || {},
+      };
+      const lifecycle = computeRoundLifecycle(roundBase, { today });
+      return {
+        ...roundBase,
+        isOpen: lifecycle.isOpen,
+        lifecycle,
+      };
     }),
     grades: grades.rows.map((row) => ({ id: row.id, label: row.label, sortOrder: row.sort_order, active: row.active })),
     centers: catalogCenters,
     pastPapers: pastPapers.rows.map((row) => ({ id: row.id, competitionId: row.competition_id, group: row.group_name, title: row.title, detail: row.detail, name: `${row.title} — ${row.detail}`, price: row.price_satang / 100, active: row.active })),
-    paymentAccounts: accounts.rows.map((row) => ({ id: row.id, bankName: row.bank_name, accountName: row.account_name, accountNumber: row.account_number, category: row.category, showInForm: row.show_in_form, active: row.active })),
+    paymentAccounts: accounts.rows.map((row) => {
+      const showInHeatForm = Boolean(row.show_in_heat_form);
+      const showInFinalForm = Boolean(row.show_in_final_form);
+      return {
+        id: row.id,
+        bankName: row.bank_name,
+        accountName: row.account_name,
+        accountNumber: row.account_number,
+        category: row.category,
+        showInHeatForm,
+        showInFinalForm,
+        showInForm: Boolean(showInHeatForm || showInFinalForm || row.show_in_form),
+        active: row.active,
+      };
+    }),
     centerPosterVersion: centerPoster.rows[0]?.version || null,
-    finalShirtImages: Object.fromEntries(shirtImages.rows.map(row => [row.kind,row.version])),
+    finalShirtImages: globalShirtImages,
     revision: Number(revisionResult.rows[0]?.revision || 1),
   };
 }
@@ -129,17 +259,24 @@ const roundType = (exam) => exam.roundType || (String(exam.round || '').toUpperC
 
 export function normalizePaymentAccounts(paymentAccounts) {
   if (!Array.isArray(paymentAccounts)) throw fail('Catalog field paymentAccounts must be an array');
+  const hasGroupFlags = paymentAccounts.length > 0 && paymentAccounts.every(
+    (account) => Object.hasOwn(account || {}, 'showInHeatForm') || Object.hasOwn(account || {}, 'showInFinalForm'),
+  );
   const accounts = paymentAccounts.map((account) => {
     const id = safeId(account.id, 'Payment account ID');
     const category = account.category === 'president' ? 'president' : account.category === 'other' ? 'other' : null;
     if (!category) throw fail('Payment account category must be president or other');
+    const showInHeatForm = hasGroupFlags ? account.showInHeatForm === true : account.showInForm === true;
+    const showInFinalForm = hasGroupFlags ? account.showInFinalForm === true : account.showInForm === true;
     return {
       id,
       bankName: cleanText(account.bankName, 'Bank name'),
       accountName: cleanText(account.accountName, 'Account name'),
       accountNumber: cleanText(account.accountNumber, 'Account number', 80),
       category,
-      showInForm: account.showInForm === true,
+      showInHeatForm,
+      showInFinalForm,
+      showInForm: Boolean(showInHeatForm || showInFinalForm),
       active: account.active !== false,
     };
   });
@@ -151,10 +288,15 @@ export function normalizePaymentAccounts(paymentAccounts) {
     return duplicate;
   })) throw fail('Payment account numbers must be unique');
   const activeAccountCount = accounts.filter((account) => account.active).length;
-  const selectedAccountCount = accounts.filter((account) => account.active && account.showInForm).length;
-  if (selectedAccountCount > 1) throw fail('Only one active payment account can be shown in the application form');
-  if (activeAccountCount > 0 && selectedAccountCount !== 1) {
-    throw fail('Select one active payment account to show in the application form');
+  const heatCount = accounts.filter((account) => account.active && account.showInHeatForm).length;
+  const finalCount = accounts.filter((account) => account.active && account.showInFinalForm).length;
+  if (heatCount > 1) throw fail('Only one active payment account can be shown in the Heat form');
+  if (finalCount > 1) throw fail('Only one active payment account can be shown in the Final / Final X form');
+  if (activeAccountCount > 0 && heatCount !== 1) {
+    throw fail('Select one active payment account to show in the Heat application form');
+  }
+  if (activeAccountCount > 0 && finalCount !== 1) {
+    throw fail('Select one active payment account to show in the Final / Final X application form');
   }
   return accounts;
 }
@@ -164,10 +306,32 @@ async function persistPaymentAccounts(accounts, actorId, action, revisionOptions
     await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
     const before = await catalogAuditSnapshot(client);
     await client.query('UPDATE payment_accounts SET active=false');
-    for (const account of accounts) await client.query(`INSERT INTO payment_accounts(id,bank_name,account_name,account_number,category,show_in_form,active)
-      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET bank_name=excluded.bank_name,account_name=excluded.account_name,
-      account_number=excluded.account_number,category=excluded.category,show_in_form=excluded.show_in_form,active=excluded.active`,
-    [account.id, account.bankName, account.accountName, account.accountNumber, account.category, account.showInForm, account.active]);
+    for (const account of accounts) {
+      await client.query(
+        `INSERT INTO payment_accounts(id,bank_name,account_name,account_number,category,show_in_form,show_in_heat_form,show_in_final_form,active)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT(id) DO UPDATE SET
+           bank_name=excluded.bank_name,
+           account_name=excluded.account_name,
+           account_number=excluded.account_number,
+           category=excluded.category,
+           show_in_form=excluded.show_in_form,
+           show_in_heat_form=excluded.show_in_heat_form,
+           show_in_final_form=excluded.show_in_final_form,
+           active=excluded.active`,
+        [
+          account.id,
+          account.bankName,
+          account.accountName,
+          account.accountNumber,
+          account.category,
+          account.showInForm,
+          account.showInHeatForm,
+          account.showInFinalForm,
+          account.active,
+        ],
+      );
+    }
     const after = await catalogAuditSnapshot(client);
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
       VALUES($1,'catalog','payment-accounts',$2,$3,$4)`, [actorId, action, before, after]);
@@ -182,15 +346,16 @@ export async function savePaymentAccountsSnapshot(paymentAccounts, actorId, revi
   return persistPaymentAccounts(accounts, actorId, 'payment_accounts_replace', revisionOptions);
 }
 
-function normalizeGeneralCatalogSections(snapshot) {
-  for (const key of ['grades', 'centers', 'pastPapers']) {
+function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false } = {}) {
+  const requiredKeys = gradesOptional ? ['centers', 'pastPapers'] : ['grades', 'centers', 'pastPapers'];
+  for (const key of requiredKeys) {
     if (!Array.isArray(snapshot?.[key])) throw fail(`Catalog field ${key} must be an array`);
   }
   const labelIds = new Map();
   const duplicateGradeIds = [];
-  const grades = snapshot.grades.flatMap((grade, index) => {
+  const grades = Array.isArray(snapshot?.grades) ? snapshot.grades.flatMap((grade, index) => {
     const label = cleanText(typeof grade === 'string' ? grade : grade.label, 'Grade label', 120);
-    const normalized = label.toLocaleLowerCase();
+    const normalized = normalizeGradeKey(label);
     const id = safeId((typeof grade === 'object' && grade.id) || `grade-${label.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}`, 'Grade ID');
     if (labelIds.has(normalized)) {
       if (id !== labelIds.get(normalized)) duplicateGradeIds.push(id);
@@ -198,7 +363,8 @@ function normalizeGeneralCatalogSections(snapshot) {
     }
     labelIds.set(normalized, id);
     return [{ id, label, sortOrder: Number.isInteger(grade.sortOrder) ? grade.sortOrder : index + 1 }];
-  });
+  }) : [];
+
   const centerIds = new Set();
   const centerCodes = new Set();
   const onlineCenter = snapshot.centers.find((center) => center.code === ONLINE_CENTER_CODE || center.id === ONLINE_CENTER_ID);
@@ -244,11 +410,11 @@ function normalizeGeneralCatalogSections(snapshot) {
 }
 
 /**
- * Persist general form-option catalog entries (grades, centers, past papers, competitions)
- * WITHOUT overwriting exam rounds, exam pricing, or payment accounts.
+ * Persist general form-option catalog entries (centers, past papers, competitions)
+ * WITHOUT overwriting DB-managed competition grade sets, exam rounds, or payment accounts.
  */
 export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptions = {}) {
-  const { duplicateGradeIds, grades, centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot);
+  const { centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { gradesOptional: true });
   const expectedRevision = revisionOptions.expectedRevision ?? parseCatalogRevision(snapshot?.expectedRevision ?? snapshot?.revision);
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, {
@@ -257,42 +423,7 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
       requireRevision: revisionOptions.requireRevision === true,
       actorId,
     });
-    if (duplicateGradeIds.length) {
-      const referencedDuplicates = await client.query('SELECT DISTINCT grade_id FROM application_items WHERE grade_id=ANY($1::text[])', [duplicateGradeIds]);
-      if (referencedDuplicates.rowCount) throw fail('Cannot merge duplicate grades that are used by existing applications');
-    }
     const before = await catalogAuditSnapshot(client);
-
-    const activeGradeIds = grades.map((grade) => grade.id);
-    const openRoundsWithoutGrade = await client.query(
-      `SELECT r.title
-       FROM exam_rounds r
-       WHERE r.active = true
-         AND NOT coalesce(r.final_manually_closed, false)
-         AND r.open_date IS NOT NULL AND r.close_date IS NOT NULL
-         AND r.open_date <= (now() AT TIME ZONE 'Asia/Bangkok')::date
-         AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r.close_date
-         AND EXISTS (
-           SELECT 1 FROM exam_round_grades existing
-           WHERE existing.exam_round_id = r.id
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM exam_round_grades rg
-           WHERE rg.exam_round_id = r.id AND rg.grade_id = ANY($1::text[])
-         )
-       LIMIT 1`,
-      [activeGradeIds],
-    );
-    if (openRoundsWithoutGrade.rowCount) {
-      throw fail(`Open round ${openRoundsWithoutGrade.rows[0].title} requires at least one grade`);
-    }
-
-    await client.query('UPDATE grade_catalog SET active=false');
-    for (const grade of grades) {
-      await client.query(`INSERT INTO grade_catalog(id,label,sort_order,active) VALUES($1,$2,$3,true)
-        ON CONFLICT(id) DO UPDATE SET label=excluded.label,sort_order=excluded.sort_order,active=true`, [grade.id, grade.label, grade.sortOrder]);
-    }
-    await client.query('DELETE FROM exam_round_grades WHERE NOT (grade_id = ANY($1::text[]))', [activeGradeIds]);
 
     await client.query("UPDATE exam_centers SET active=false WHERE code <> '500'");
     for (const center of centers) {
@@ -330,6 +461,108 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
   });
 }
 
+/**
+ * Single-step yearly competition setup: prepares Heat + Final (+ Final X for BBB)
+ * as Draft rounds, creating ONLY missing rounds while preserving existing ones.
+ */
+export async function createYearlyCompetitionRounds({ competitionId, year }, actorId, revisionOptions = {}) {
+  const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
+  const cleanYear = cleanText(year, 'Academic year', 8);
+  if (!/^\d{4}$/.test(cleanYear)) {
+    throw fail('ปีการศึกษาต้องเป็นตัวเลข 4 หลัก เช่น 2026 หรือ 2569');
+  }
+
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const compRes = await client.query('SELECT id, short_name, name, subject, active FROM competitions WHERE id=$1', [cleanCompetitionId]);
+    const comp = compRes.rows[0];
+    if (!comp || comp.active === false) {
+      throw fail(`ไม่พบรายการสอบที่เปิดใช้งาน: ${cleanCompetitionId}`, 404);
+    }
+
+    const expectedTypes = getExpectedYearlyRoundTypes(cleanCompetitionId);
+    const existingRes = await client.query(
+      `SELECT id, round_type FROM exam_rounds
+       WHERE competition_id=$1 AND year=$2 AND active=true`,
+      [cleanCompetitionId, cleanYear],
+    );
+    const existingByType = new Map(existingRes.rows.map((row) => [row.round_type, row.id]));
+    const gradeIds = await resolveCompetitionGradeIds(client, cleanCompetitionId);
+    if (!gradeIds.length) {
+      throw fail(`ไม่พบชุดระดับชั้นในฐานข้อมูลสำหรับรายการ ${comp.name}`);
+    }
+    const centersRes = await client.query("SELECT id FROM exam_centers WHERE active=true AND code <> '500' ORDER BY code");
+    const activePhysicalCenterIds = centersRes.rows.map((row) => row.id);
+
+    const accentByComp = { bbb: 'coral', hkiso: 'violet', hkico: 'pink', timo: 'blue', hkimo: 'emerald' };
+    const createdRoundIds = [];
+    const existingRoundIds = [];
+
+    for (const type of expectedTypes) {
+      if (existingByType.has(type)) {
+        existingRoundIds.push(existingByType.get(type));
+        continue;
+      }
+      const slugType = type.toLowerCase().replace('_', '-');
+      let roundId = `${cleanCompetitionId}-${slugType}-${cleanYear}`;
+      const collision = await client.query('SELECT id FROM exam_rounds WHERE id=$1', [roundId]);
+      if (collision.rowCount) {
+        let suffix = 2;
+        while ((await client.query('SELECT 1 FROM exam_rounds WHERE id=$1', [`${roundId}-${suffix}`])).rowCount) {
+          suffix += 1;
+        }
+        roundId = `${roundId}-${suffix}`;
+      }
+      const roundLabel = type === 'HEAT' ? 'HEAT ROUND' : type === 'FINAL' ? 'FINAL ROUND' : 'FINAL X';
+      await client.query(
+        `INSERT INTO exam_rounds(
+           id, competition_id, title, year, round_type,
+           open_date, close_date, edit_close_date, exam_date,
+           schedule_confirmed, manual_open_override, final_manually_closed, is_open,
+           venue_name, accent, paper_price_satang, online_price_satang,
+           final_package_prices, final_guest_price_satang, description, active
+         )
+         VALUES($1,$2,$3,$4,$5,NULL,NULL,NULL,NULL,false,false,false,false,NULL,$6,$7,$8,NULL,NULL,$9,true)`,
+        [
+          roundId,
+          cleanCompetitionId,
+          comp.name,
+          cleanYear,
+          type,
+          accentByComp[cleanCompetitionId] || 'blue',
+          type === 'HEAT' ? 75500 : 0,
+          type === 'HEAT' ? 65500 : 0,
+          `${comp.name} · ${roundLabel} · ปีการศึกษา ${cleanYear}`,
+        ],
+      );
+      for (const gradeId of gradeIds) {
+        await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [roundId, gradeId]);
+      }
+      if (type === 'HEAT') {
+        for (const centerId of activePhysicalCenterIds) {
+          await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [roundId, centerId]);
+        }
+      }
+      createdRoundIds.push(roundId);
+      await client.query(
+        `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, after_data)
+         VALUES($1,'exam_round',$2,'create_yearly_draft',$3)`,
+        [actorId, roundId, { id: roundId, competitionId: cleanCompetitionId, year: cleanYear, roundType: type, scheduleConfirmed: false }],
+      );
+    }
+
+    const catalog = await loadCatalogWithClient(client);
+    return {
+      competitionId: cleanCompetitionId,
+      year: cleanYear,
+      createdRoundIds,
+      existingRoundIds,
+      exams: catalog.exams,
+      revision: catalog.revision,
+    };
+  });
+}
+
 /** Create one or more new exam rounds independently of general catalog or payment account snapshots. */
 export async function createExamRounds(examsInput, actorId, revisionOptions = {}) {
   if (!Array.isArray(examsInput) || !examsInput.length || examsInput.length > 20) {
@@ -355,8 +588,6 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
 
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
-    const gradesResult = await client.query('SELECT id, label FROM grade_catalog WHERE active=true');
-    const gradeIdByLabel = new Map(gradesResult.rows.map((row) => [row.label.toLocaleLowerCase(), row.id]));
     const centersResult = await client.query("SELECT id FROM exam_centers WHERE active=true AND code <> '500'");
     const activeCenterIds = new Set(centersResult.rows.map((row) => row.id));
     const compResult = await client.query('SELECT id FROM competitions');
@@ -373,14 +604,21 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
       const type = roundType(exam);
       if (!['HEAT', 'FINAL', 'FINAL_X'].includes(type)) throw fail(`Unsupported exam round type: ${type}`);
       if (type === 'FINAL_X' && competitionId !== 'bbb') throw fail('Final X เปิดให้เฉพาะ BBB');
-      const selectedGrades = [...new Set((exam.gradeOptions || []).map((label) => {
-        const found = gradeIdByLabel.get(String(label).toLocaleLowerCase());
-        if (!found) throw fail(`Unknown grade selected for ${title}: ${label}`);
-        return found;
-      }))];
-      const selectedCenters = [...new Set(exam.centerIds || [])]
-        .map((centerId) => safeId(centerId, 'Exam center ID'))
-        .filter((centerId) => centerId !== ONLINE_CENTER_ID);
+
+      if (!knownComps.has(competitionId)) {
+        const subject = /iso/i.test(competitionId) ? 'Science' : /ico/i.test(competitionId) ? 'Computer' : 'Mathematics';
+        await client.query('INSERT INTO competitions(id,short_name,name,subject,active) VALUES($1,$2,$3,$4,true) ON CONFLICT(id) DO NOTHING', [competitionId, compShort(competitionId), title, subject]);
+        knownComps.add(competitionId);
+      }
+
+      // Always bind DB-managed competition grade set automatically
+      const selectedGrades = await resolveCompetitionGradeIds(client, competitionId);
+
+      const selectedCenters = type === 'HEAT'
+        ? [...new Set(exam.centerIds || [])]
+            .map((centerId) => safeId(centerId, 'Exam center ID'))
+            .filter((centerId) => centerId !== ONLINE_CENTER_ID)
+        : [];
       if (selectedCenters.some((centerId) => !activeCenterIds.has(centerId))) {
         throw fail(`Unknown or inactive exam center selected for ${title}`);
       }
@@ -391,34 +629,41 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
       if (logo && (!/^data:image\/(png|jpeg|webp);base64,/.test(logo) || logo.length > 7_000_000)) {
         throw fail(`Logo for ${title} must be PNG/JPG/WEBP and no larger than 5 MB`);
       }
-      const finalManuallyClosed = exam.finalManuallyClosed !== undefined ? Boolean(exam.finalManuallyClosed) : !exam.isOpen;
-      const isOpen = Boolean(!finalManuallyClosed && openDate && closeDate && openDate <= today && today <= closeDate);
-      if (isOpen && !selectedGrades.length) throw fail(`Open round ${title} requires at least one grade`);
+      const scheduleConfirmed = exam.scheduleConfirmed !== undefined
+        ? Boolean(exam.scheduleConfirmed)
+        : Boolean(openDate && closeDate);
+      const manualOpenOverride = Boolean(exam.manualOpenOverride);
+      const finalManuallyClosed = exam.finalManuallyClosed !== undefined ? Boolean(exam.finalManuallyClosed) : false;
+      const sourcePublished = await hasSourceResultsPublished(client, competitionId, year, type);
+      const venueName = type === 'HEAT' ? null : (String(exam.venueName || '').trim().slice(0, 255) || null);
       const finalPrices = finalPackagePriceColumns(competitionId, type, exam);
-
-      if (!knownComps.has(competitionId)) {
-        const subject = /iso/i.test(competitionId) ? 'Science' : /ico/i.test(competitionId) ? 'Computer' : 'Mathematics';
-        await client.query('INSERT INTO competitions(id,short_name,name,subject,active) VALUES($1,$2,$3,$4,true) ON CONFLICT(id) DO NOTHING', [competitionId, compShort(competitionId), title, subject]);
-        knownComps.add(competitionId);
-      }
+      const lifecycle = computeRoundLifecycle({
+        competitionId, year, roundType: type, openDate: openDate || '', closeDate: closeDate || '',
+        examDate: isoDate(exam.examDate, 'Exam date') || '', scheduleConfirmed, manualOpenOverride,
+        finalManuallyClosed, venueName, centerIds: selectedCenters,
+        prices: exam.prices || { paperBased: 0, onlineExam: 0 },
+        packagePrices: exam.packagePrices, guestPrice: exam.guestPrice,
+        sourceResultsPublished: sourcePublished,
+      }, { today });
 
       const existing = await client.query('SELECT id FROM exam_rounds WHERE id=$1', [id]);
       if (existing.rowCount) throw fail(`Exam round already exists: ${id}`, 409);
 
-      await client.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,exam_start_time,exam_end_time,final_confirm_close_date,final_manually_closed,is_open,accent,logo_data_url,paper_price_satang,online_price_satang,description,final_package_prices,final_guest_price_satang,active)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,true)`, [
+      await client.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,exam_start_time,exam_end_time,final_confirm_close_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open,venue_name,accent,logo_data_url,paper_price_satang,online_price_satang,description,final_package_prices,final_guest_price_satang,active)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,true)`, [
         id, competitionId, title, year, type, openDate, closeDate,
         isoDate(exam.editCloseDate, 'Edit close date'), isoDate(exam.examDate, 'Exam date'),
         timeValue(exam.examStartTime, 'Exam start time'), timeValue(exam.examEndTime, 'Exam end time'),
         type === 'FINAL' ? closeDate : isoDate(exam.finalConfirmCloseDate, 'Final confirmation close date'),
-        finalManuallyClosed, isOpen, String(exam.accent || '').slice(0, 40) || null, logo || null,
+        scheduleConfirmed, manualOpenOverride, finalManuallyClosed, lifecycle.isOpen, venueName,
+        String(exam.accent || '').slice(0, 40) || null, logo || null,
         price(exam.prices?.paperBased ?? 0, 'Paper-Based price'), price(exam.prices?.onlineExam ?? 0, 'Online Exam price'),
         String(exam.description || '').slice(0, 1000), finalPrices.packagePrices ?? null, finalPrices.guestPrice ?? null,
       ]);
-      for (const gradeId of selectedGrades) await client.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [id, gradeId]);
-      for (const centerId of selectedCenters) await client.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [id, centerId]);
+      for (const gradeId of selectedGrades) await client.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, gradeId]);
+      for (const centerId of selectedCenters) await client.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, centerId]);
       await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
-        VALUES($1,'exam_round',$2,'create',$3)`, [actorId, id, { id, competitionId, title, year, roundType: type }]);
+        VALUES($1,'exam_round',$2,'create',$3)`, [actorId, id, { id, competitionId, title, year, roundType: type, scheduleConfirmed }]);
     }
     const catalog = await loadCatalogWithClient(client);
     return { exams: catalog.exams, revision: catalog.revision };
@@ -427,11 +672,11 @@ export async function createExamRounds(examsInput, actorId, revisionOptions = {}
 
 async function catalogAuditSnapshot(client) {
   const result = await client.query(`SELECT jsonb_build_object(
-    'rounds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'title',title,'year',year,'roundType',round_type,'openDate',open_date,'closeDate',close_date,'editCloseDate',edit_close_date,'examDate',exam_date,'isOpen',is_open,'active',active,'paperPriceSatang',paper_price_satang,'onlinePriceSatang',online_price_satang,'packagePrices',final_package_prices,'guestPriceSatang',final_guest_price_satang) ORDER BY id),'[]'::jsonb) FROM exam_rounds),
+    'rounds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'title',title,'year',year,'roundType',round_type,'openDate',open_date,'closeDate',close_date,'editCloseDate',edit_close_date,'examDate',exam_date,'scheduleConfirmed',schedule_confirmed,'manualOpenOverride',manual_open_override,'finalManuallyClosed',final_manually_closed,'venueName',venue_name,'isOpen',is_open,'active',active,'paperPriceSatang',paper_price_satang,'onlinePriceSatang',online_price_satang,'packagePrices',final_package_prices,'guestPriceSatang',final_guest_price_satang) ORDER BY id),'[]'::jsonb) FROM exam_rounds),
     'grades',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'label',label,'sortOrder',sort_order,'active',active) ORDER BY sort_order,id),'[]'::jsonb) FROM grade_catalog),
     'centers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'code',code,'name',name,'active',active) ORDER BY code),'[]'::jsonb) FROM exam_centers),
     'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived) ORDER BY id),'[]'::jsonb) FROM past_papers),
-    'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
+    'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'showInHeatForm',show_in_heat_form,'showInFinalForm',show_in_final_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
     'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active) ORDER BY id),'[]'::jsonb) FROM competitions)
   ) AS snapshot`);
   return result.rows[0].snapshot;
@@ -457,7 +702,7 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
     if (roundIds.has(id)) throw fail(`Duplicate exam round: ${id}`);
     if (exam.isOpen && !Array.isArray(exam.gradeOptions ?? []) || exam.isOpen && !(exam.gradeOptions || []).length) throw fail(`Open round ${title} requires at least one grade`);
     const selectedGrades = [...new Set((exam.gradeOptions || []).map((label) => {
-      const found = labelIds.get(String(label).toLocaleLowerCase());
+      const found = labelIds.get(normalizeGradeKey(label));
       if (!found) throw fail(`Unknown grade selected for ${title}: ${label}`);
       return found;
     }))];
@@ -490,12 +735,16 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
     roundIds.add(id);
     return {
       id, competitionId, title, year, type,
-      finalPrices: finalPackagePriceColumns(competitionId,type,exam),
+      finalPrices: finalPackagePriceColumns(competitionId, type, exam),
       openDate, closeDate,
       editCloseDate: isoDate(exam.editCloseDate, 'Edit close date'), examDate: isoDate(exam.examDate, 'Exam date'),
       finalConfirmCloseDate: type === 'FINAL' ? isoDate(exam.closeDate, 'Registration close date') : isoDate(exam.finalConfirmCloseDate, 'Final confirmation close date'),
       examStartTime: timeValue(exam.examStartTime, 'Exam start time'), examEndTime: timeValue(exam.examEndTime, 'Exam end time'),
-      finalManuallyClosed: Boolean(exam.finalManuallyClosed), isOpen: Boolean(exam.isOpen), accent: String(exam.accent || '').slice(0, 40) || null,
+      scheduleConfirmed: exam.scheduleConfirmed !== undefined ? Boolean(exam.scheduleConfirmed) : Boolean(openDate && closeDate),
+      manualOpenOverride: Boolean(exam.manualOpenOverride),
+      finalManuallyClosed: Boolean(exam.finalManuallyClosed),
+      venueName: type === 'HEAT' ? null : (String(exam.venueName || '').trim().slice(0, 255) || null),
+      isOpen: Boolean(exam.isOpen), accent: String(exam.accent || '').slice(0, 40) || null,
       description: String(exam.description || '').slice(0, 1000), logo, paperPrice: price(exam.prices?.paperBased ?? 0, 'Paper-Based price'),
       onlinePrice: price(exam.prices?.onlineExam ?? 0, 'Online Exam price'), gradeIds: selectedGrades, centerIds: selectedCenters,
     };
@@ -520,23 +769,27 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
       && exam.openDate <= today && today <= exam.closeDate && !exam.gradeIds.length);
     if (missingOpenRoundGrades) throw fail(`Open round ${missingOpenRoundGrades.title} requires at least one grade`);
 
-    await client.query('UPDATE grade_catalog SET active=false');
-    for (const grade of grades) await client.query(`INSERT INTO grade_catalog(id,label,sort_order,active) VALUES($1,$2,$3,true)
-      ON CONFLICT(id) DO UPDATE SET label=excluded.label,sort_order=excluded.sort_order,active=true`, [grade.id, grade.label, grade.sortOrder]);
+    await client.query('UPDATE grade_catalog SET active=false WHERE id NOT IN (SELECT grade_id FROM competition_grade_sets)');
+    for (const grade of grades) {
+      await client.query(`INSERT INTO grade_catalog(id,label,sort_order,active) VALUES($1,$2,$3,true)
+        ON CONFLICT(id) DO UPDATE SET label=excluded.label,sort_order=excluded.sort_order,active=true`, [grade.id, grade.label, grade.sortOrder]);
+    }
 
-    await client.query('UPDATE exam_centers SET active=false WHERE code <> \'500\'');
-    for (const center of centers) await client.query(`INSERT INTO exam_centers(id,code,name,active) VALUES($1,$2,$3,$4)
-      ON CONFLICT(id) DO UPDATE SET code=excluded.code,name=excluded.name,active=excluded.active`, [center.id, center.code, center.name, center.active]);
+    await client.query("UPDATE exam_centers SET active=false WHERE code <> '500'");
+    for (const center of centers) {
+      await client.query(`INSERT INTO exam_centers(id,code,name,active) VALUES($1,$2,$3,$4)
+        ON CONFLICT(id) DO UPDATE SET code=excluded.code,name=excluded.name,active=excluded.active`, [center.id, center.code, center.name, center.active]);
+    }
 
     const existingCompetitions = await client.query('SELECT id,short_name,name,subject,active FROM competitions');
     const compById = new Map(existingCompetitions.rows.map((item) => [item.id, item]));
     const normalizedCompetitions = new Map(competitions.map((item) => [item.id, item]));
-    const compShort = (id, title) => ({ bbb: 'BBB', hkimo: 'HKIMO', hkiso: 'HKISO', hkico: 'HKICO', timo: 'TIMO' }[id] || id.toUpperCase().slice(0, 30));
+    const compShort = (id) => ({ bbb: 'BBB', hkimo: 'HKIMO', hkiso: 'HKISO', hkico: 'HKICO', timo: 'TIMO' }[id] || id.toUpperCase().slice(0, 30));
     for (const exam of exams) {
       if (normalizedCompetitions.has(exam.competitionId)) continue;
       const prior = compById.get(exam.competitionId);
       normalizedCompetitions.set(exam.competitionId, {
-        id: exam.competitionId, short: prior?.short_name || compShort(exam.competitionId, exam.title),
+        id: exam.competitionId, short: prior?.short_name || compShort(exam.competitionId),
         name: prior?.name || exam.title,
         subject: prior?.subject || (/iso/i.test(exam.competitionId) ? 'Science' : /ico/i.test(exam.competitionId) ? 'Computer' : 'Mathematics'),
         active: true,
@@ -553,7 +806,7 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
       const prior = compById.get(exam.competitionId);
       const subject = prior?.subject || (/iso/i.test(exam.competitionId) ? 'Science' : /ico/i.test(exam.competitionId) ? 'Computer' : 'Mathematics');
       if (!prior) {
-        await client.query(`INSERT INTO competitions(id,short_name,name,subject,active) VALUES($1,$2,$3,$4,true)`, [exam.competitionId, compShort(exam.competitionId, exam.title), exam.title, subject]);
+        await client.query('INSERT INTO competitions(id,short_name,name,subject,active) VALUES($1,$2,$3,$4,true)', [exam.competitionId, compShort(exam.competitionId), exam.title, subject]);
       }
     }
     await client.query('UPDATE exam_rounds SET active=false,is_open=false,updated_at=now() WHERE active');
@@ -566,28 +819,43 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
       [paper.id, paper.competitionId, paper.group, paper.title, paper.detail, paper.priceSatang, paper.active]);
     }
     for (const exam of exams) {
-      await client.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,exam_start_time,exam_end_time,final_confirm_close_date,final_manually_closed,is_open,accent,logo_data_url,paper_price_satang,online_price_satang,description,final_package_prices,final_guest_price_satang,active)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,true)
+      await client.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,exam_start_time,exam_end_time,final_confirm_close_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open,venue_name,accent,logo_data_url,paper_price_satang,online_price_satang,description,final_package_prices,final_guest_price_satang,active)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,true)
         ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,title=excluded.title,year=excluded.year,round_type=excluded.round_type,
         open_date=excluded.open_date,close_date=excluded.close_date,edit_close_date=excluded.edit_close_date,exam_date=excluded.exam_date,
         exam_start_time=excluded.exam_start_time,exam_end_time=excluded.exam_end_time,final_confirm_close_date=excluded.final_confirm_close_date,
-        final_manually_closed=excluded.final_manually_closed,is_open=excluded.is_open,accent=excluded.accent,logo_data_url=excluded.logo_data_url,
+        schedule_confirmed=excluded.schedule_confirmed,manual_open_override=excluded.manual_open_override,
+        final_manually_closed=excluded.final_manually_closed,is_open=excluded.is_open,venue_name=coalesce(excluded.venue_name,exam_rounds.venue_name),
+        accent=excluded.accent,logo_data_url=excluded.logo_data_url,
         paper_price_satang=excluded.paper_price_satang,online_price_satang=excluded.online_price_satang,description=excluded.description,final_package_prices=coalesce(excluded.final_package_prices,exam_rounds.final_package_prices),final_guest_price_satang=coalesce(excluded.final_guest_price_satang,exam_rounds.final_guest_price_satang),active=true,updated_at=now()`,
       [exam.id, exam.competitionId, exam.title, exam.year, exam.type, exam.openDate, exam.closeDate, exam.editCloseDate, exam.examDate,
-        exam.examStartTime, exam.examEndTime, exam.finalConfirmCloseDate, exam.finalManuallyClosed,
-        Boolean(exam.openDate && exam.closeDate && exam.openDate <= today && today <= exam.closeDate && !exam.finalManuallyClosed), exam.accent, exam.logo || null,
-        exam.paperPrice, exam.onlinePrice, exam.description,exam.finalPrices.packagePrices ?? null,exam.finalPrices.guestPrice ?? null]);
+        exam.examStartTime, exam.examEndTime, exam.finalConfirmCloseDate, exam.scheduleConfirmed, exam.manualOpenOverride, exam.finalManuallyClosed,
+        Boolean(exam.scheduleConfirmed && exam.openDate && exam.closeDate && exam.openDate <= today && today <= exam.closeDate && !exam.finalManuallyClosed),
+        exam.venueName, exam.accent, exam.logo || null,
+        exam.paperPrice, exam.onlinePrice, exam.description, exam.finalPrices.packagePrices ?? null, exam.finalPrices.guestPrice ?? null]);
       await client.query('DELETE FROM exam_round_grades WHERE exam_round_id=$1', [exam.id]);
-      for (const gradeId of exam.gradeIds) await client.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [exam.id, gradeId]);
+      for (const gradeId of exam.gradeIds) await client.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [exam.id, gradeId]);
       await client.query('DELETE FROM exam_round_centers WHERE exam_round_id=$1', [exam.id]);
-      for (const centerId of exam.centerIds) await client.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [exam.id, centerId]);
+      for (const centerId of exam.centerIds) await client.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [exam.id, centerId]);
     }
 
     await client.query('UPDATE payment_accounts SET active=false');
-    for (const account of accounts) await client.query(`INSERT INTO payment_accounts(id,bank_name,account_name,account_number,category,show_in_form,active)
-      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET bank_name=excluded.bank_name,account_name=excluded.account_name,
-      account_number=excluded.account_number,category=excluded.category,show_in_form=excluded.show_in_form,active=excluded.active`,
-    [account.id, account.bankName, account.accountName, account.accountNumber, account.category, account.showInForm, account.active]);
+    for (const account of accounts) {
+      await client.query(
+        `INSERT INTO payment_accounts(id,bank_name,account_name,account_number,category,show_in_form,show_in_heat_form,show_in_final_form,active)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT(id) DO UPDATE SET
+           bank_name=excluded.bank_name,
+           account_name=excluded.account_name,
+           account_number=excluded.account_number,
+           category=excluded.category,
+           show_in_form=excluded.show_in_form,
+           show_in_heat_form=excluded.show_in_heat_form,
+           show_in_final_form=excluded.show_in_final_form,
+           active=excluded.active`,
+        [account.id, account.bankName, account.accountName, account.accountNumber, account.category, account.showInForm, account.showInHeatForm, account.showInFinalForm, account.active],
+      );
+    }
 
     const after = await catalogAuditSnapshot(client);
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
@@ -608,109 +876,262 @@ export async function archiveExamRound(id, actorId, revisionOptions = {}) {
 }
 
 export async function updateExamRound(id, patch, actorId, revisionOptions = {}) {
-  const allowed = { title: 'title', openDate: 'open_date', closeDate: 'close_date', editCloseDate: 'edit_close_date', examDate: 'exam_date', examStartTime: 'exam_start_time', examEndTime: 'exam_end_time', accent: 'accent', description: 'description' };
+  const allowed = {
+    title: 'title',
+    openDate: 'open_date',
+    closeDate: 'close_date',
+    editCloseDate: 'edit_close_date',
+    examDate: 'exam_date',
+    examStartTime: 'exam_start_time',
+    examEndTime: 'exam_end_time',
+    accent: 'accent',
+    description: 'description',
+    venueName: 'venue_name',
+  };
   return transaction(async (client) => {
-    const nextRevision = await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
     const prior = await client.query('SELECT * FROM exam_rounds WHERE id=$1 FOR UPDATE', [id]);
     if (!prior.rowCount) return null;
     const roundBefore = prior.rows[0];
-    const manualClosed = Object.hasOwn(patch, 'manualClosed') ? patch.manualClosed
-      : Object.hasOwn(patch, 'finalManuallyClosed') ? patch.finalManuallyClosed
-        : Object.hasOwn(patch, 'isOpen') ? !patch.isOpen : undefined;
+    const dateResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
+    const today = String(dateResult.rows[0].today).slice(0, 10);
+    const action = patch.action ? String(patch.action).trim() : '';
+
     const patchedDate = (key, original) => {
       if (Object.hasOwn(patch, key)) return patch[key] || '';
       if (key === 'closeDate' && roundBefore.round_type === 'FINAL' && Object.hasOwn(patch, 'finalConfirmCloseDate')) return patch.finalConfirmCloseDate || '';
       return date(original);
     };
+
     const nextOpenDate = patchedDate('openDate', roundBefore.open_date);
     const nextCloseDate = patchedDate('closeDate', roundBefore.close_date);
+    const nextExamDate = patchedDate('examDate', roundBefore.exam_date);
     if (nextOpenDate && nextCloseDate && nextOpenDate > nextCloseDate) {
-      const error = new Error('วันเริ่มรับสมัครต้องไม่อยู่หลังวันปิดรับสมัคร'); error.statusCode = 400; throw error;
+      throw fail('วันเริ่มรับสมัครต้องไม่อยู่หลังวันปิดรับสมัคร', 400);
     }
-    if (manualClosed === false) {
-      const dateResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
-      const today = String(dateResult.rows[0].today).slice(0, 10);
-      const openDate = patchedDate('openDate', roundBefore.open_date);
-      const closeDate = patchedDate('closeDate', roundBefore.close_date);
-      if (!openDate || !closeDate || today < openDate || today > closeDate) {
-        const error = new Error('เปิดรับสมัครได้เฉพาะภายในช่วงวันที่กำหนด'); error.statusCode = 409; throw error;
+
+    const nextVenueName = roundBefore.round_type === 'HEAT'
+      ? null
+      : (Object.hasOwn(patch, 'venueName') ? String(patch.venueName || '').trim().slice(0, 255) : String(roundBefore.venue_name || '').trim());
+
+    const existingCentersRes = await client.query("SELECT rc.center_id FROM exam_round_centers rc JOIN exam_centers ec ON ec.id=rc.center_id WHERE rc.exam_round_id=$1 AND ec.code <> '500'", [id]);
+    const nextCenterIds = roundBefore.round_type === 'HEAT'
+      ? (Array.isArray(patch.centerIds) ? patch.centerIds : existingCentersRes.rows.map((r) => r.center_id))
+      : [];
+
+    if (Array.isArray(patch.centerIds) && roundBefore.round_type === 'HEAT') {
+      const found = await client.query("SELECT id FROM exam_centers WHERE id=ANY($1::text[]) AND active=true AND code <> '500'", [patch.centerIds]);
+      if (found.rowCount !== patch.centerIds.length) throw fail('Unknown or inactive exam center', 400);
+    }
+
+    const nextPaperPrice = Object.hasOwn(patch, 'prices') && patch.prices?.paperBased !== undefined
+      ? Number(patch.prices.paperBased)
+      : Number(roundBefore.paper_price_satang) / 100;
+    const nextOnlinePrice = Object.hasOwn(patch, 'prices') && patch.prices?.onlineExam !== undefined
+      ? Number(patch.prices.onlineExam)
+      : Number(roundBefore.online_price_satang) / 100;
+
+    const existingPkgFields = finalPackageCatalogFields(roundBefore);
+    const nextPackagePrices = Object.hasOwn(patch, 'packagePrices') ? patch.packagePrices : existingPkgFields.packagePrices;
+    const nextGuestPrice = Object.hasOwn(patch, 'guestPrice') ? patch.guestPrice : existingPkgFields.guestPrice;
+
+    const sourcePublished = await hasSourceResultsPublished(client, roundBefore.competition_id, roundBefore.year, roundBefore.round_type);
+
+    let nextScheduleConfirmed = Object.hasOwn(patch, 'scheduleConfirmed')
+      ? Boolean(patch.scheduleConfirmed)
+      : Boolean(roundBefore.schedule_confirmed);
+    let nextManualOpenOverride = Object.hasOwn(patch, 'manualOpenOverride')
+      ? Boolean(patch.manualOpenOverride)
+      : Boolean(roundBefore.manual_open_override);
+    let nextManualClosed = Object.hasOwn(patch, 'manualClosed')
+      ? Boolean(patch.manualClosed)
+      : Object.hasOwn(patch, 'finalManuallyClosed')
+        ? Boolean(patch.finalManuallyClosed)
+        : Object.hasOwn(patch, 'isOpen')
+          ? !patch.isOpen
+          : Boolean(roundBefore.final_manually_closed);
+
+    const candidateForValidation = {
+      competitionId: roundBefore.competition_id,
+      year: roundBefore.year,
+      roundType: roundBefore.round_type,
+      openDate: nextOpenDate,
+      closeDate: nextCloseDate,
+      examDate: nextExamDate,
+      centerIds: nextCenterIds,
+      venueName: nextVenueName,
+      prices: { paperBased: nextPaperPrice, onlineExam: nextOnlinePrice },
+      packagePrices: nextPackagePrices,
+      guestPrice: nextGuestPrice,
+      sourceResultsPublished: sourcePublished,
+    };
+
+    if (action === 'save_draft') {
+      nextScheduleConfirmed = false;
+      nextManualOpenOverride = false;
+      nextManualClosed = false;
+    } else if (action === 'confirm_schedule') {
+      const configBlockers = getRoundConfigBlockers(candidateForValidation);
+      if (configBlockers.length) throw fail(configBlockers[0], 400);
+      nextScheduleConfirmed = true;
+      nextManualClosed = false;
+      if (nextOpenDate > today) nextManualOpenOverride = false;
+    } else if (action === 'open_now') {
+      const configBlockers = getRoundConfigBlockers(candidateForValidation);
+      if (configBlockers.length) throw fail(configBlockers[0], 400);
+      if (!sourcePublished) {
+        throw fail(roundBefore.round_type === 'FINAL_X' ? 'รอประกาศผล Final ก่อนเปิดรับสมัคร' : 'รอประกาศผล Heat ก่อนเปิดรับสมัคร', 409);
       }
-      const available = await client.query('SELECT 1 FROM exam_round_grades WHERE exam_round_id=$1 LIMIT 1', [id]);
-      if (!available.rowCount) { const error = new Error('Open exam rounds require at least one grade'); error.statusCode = 400; throw error; }
+      if (nextCloseDate && today > nextCloseDate) {
+        throw fail('วันปิดรับสมัครผ่านไปแล้ว กรุณาตั้งวันปิดรับสมัครใหม่ก่อนเปิดรับ', 409);
+      }
+      nextScheduleConfirmed = true;
+      nextManualOpenOverride = true;
+      nextManualClosed = false;
+    } else if (action === 'close_now') {
+      nextManualClosed = true;
+      nextManualOpenOverride = false;
+    } else if (action === 'reopen') {
+      if (!nextCloseDate || nextCloseDate < today) {
+        throw fail('กรุณากำหนดวันปิดรับสมัครใหม่ตั้งแต่วันนี้เป็นต้นไปก่อนเปิดรับสมัครต่อ', 400);
+      }
+      if (!sourcePublished) {
+        throw fail(roundBefore.round_type === 'FINAL_X' ? 'รอประกาศผล Final ก่อนเปิดรับสมัคร' : 'รอประกาศผล Heat ก่อนเปิดรับสมัคร', 409);
+      }
+      const configBlockers = getRoundConfigBlockers(candidateForValidation);
+      if (configBlockers.length) throw fail(configBlockers[0], 400);
+      nextScheduleConfirmed = true;
+      nextManualClosed = false;
+      nextManualOpenOverride = Boolean(nextOpenDate && today < nextOpenDate);
+    } else if (Object.hasOwn(patch, 'manualClosed') || Object.hasOwn(patch, 'finalManuallyClosed') || Object.hasOwn(patch, 'isOpen')) {
+      if (nextManualClosed === false) {
+        if (!nextOpenDate || !nextCloseDate || today < nextOpenDate || today > nextCloseDate) {
+          throw fail('เปิดรับสมัครได้เฉพาะภายในช่วงวันที่กำหนด', 409);
+        }
+        if (!sourcePublished) {
+          throw fail(roundBefore.round_type === 'FINAL_X' ? 'รอประกาศผล Final ก่อนเปิดรับสมัคร' : 'รอประกาศผล Heat ก่อนเปิดรับสมัคร', 409);
+        }
+        nextScheduleConfirmed = true;
+      } else {
+        nextManualOpenOverride = false;
+      }
     }
+
+    const nextLifecycle = computeRoundLifecycle({
+      ...candidateForValidation,
+      scheduleConfirmed: nextScheduleConfirmed,
+      manualOpenOverride: nextManualOpenOverride,
+      finalManuallyClosed: nextManualClosed,
+    }, { today });
+
     const normalizedPatch = { ...patch };
-    if (manualClosed !== undefined) normalizedPatch.finalManuallyClosed = manualClosed;
+    if (Object.hasOwn(patch, 'venueName')) {
+      normalizedPatch.venueName = nextVenueName || null;
+    }
     if (roundBefore.round_type === 'FINAL') {
       if (Object.hasOwn(patch, 'closeDate')) normalizedPatch.finalConfirmCloseDate = patch.closeDate;
       else if (Object.hasOwn(patch, 'finalConfirmCloseDate')) normalizedPatch.closeDate = patch.finalConfirmCloseDate;
     }
     if (Array.isArray(patch.gradeOptions)) {
-      const found = await client.query('SELECT label FROM grade_catalog WHERE label=ANY($1::text[]) AND active=true', [patch.gradeOptions]);
-      if (found.rowCount !== patch.gradeOptions.length) { const error = new Error('Unknown or inactive grade'); error.statusCode = 400; throw error; }
+      const allGrades = await client.query('SELECT id, label FROM grade_catalog WHERE active=true');
+      const byKey = new Map(allGrades.rows.map((row) => [normalizeGradeKey(row.label), row]));
+      if (patch.gradeOptions.some((label) => !byKey.has(normalizeGradeKey(label)))) {
+        throw fail('Unknown or inactive grade', 400);
+      }
     }
-    if (Array.isArray(patch.centerIds)) {
-      const found = await client.query("SELECT id FROM exam_centers WHERE id=ANY($1::text[]) AND active=true AND code <> '500'", [patch.centerIds]);
-      if (found.rowCount !== patch.centerIds.length) { const error = new Error('Unknown or inactive exam center'); error.statusCode = 400; throw error; }
-    }
-    if ((manualClosed === false || (manualClosed === undefined && (patch.isOpen ?? (!roundBefore.final_manually_closed && roundBefore.is_open)))) && Array.isArray(patch.gradeOptions) && !patch.gradeOptions.length) {
-      const error = new Error('Open exam rounds require at least one grade'); error.statusCode = 400; throw error;
-    }
+
     const assignments = [];
     const values = [];
-    for (const [key, column] of Object.entries(allowed)) if (Object.hasOwn(normalizedPatch, key)) {
-      values.push(normalizedPatch[key]);
-      assignments.push(`${column}=$${values.length}`);
+    for (const [key, column] of Object.entries(allowed)) {
+      if (Object.hasOwn(normalizedPatch, key)) {
+        values.push(normalizedPatch[key]);
+        assignments.push(`${column}=$${values.length}`);
+      }
     }
     if (Object.hasOwn(normalizedPatch, 'finalConfirmCloseDate')) {
       values.push(normalizedPatch.finalConfirmCloseDate || null);
       assignments.push(`final_confirm_close_date=$${values.length}`);
     }
-    if (manualClosed !== undefined) {
-      values.push(Boolean(manualClosed));
-      assignments.push(`final_manually_closed=$${values.length}`);
-      const dateResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
-      const today = String(dateResult.rows[0].today).slice(0, 10);
-      const openDate = patchedDate('openDate', roundBefore.open_date);
-      const closeDate = patchedDate('closeDate', roundBefore.close_date);
-      values.push(Boolean(!manualClosed && openDate && closeDate && openDate <= today && today <= closeDate));
-      assignments.push(`is_open=$${values.length}`);
-    } else if (Object.hasOwn(normalizedPatch, 'openDate') || Object.hasOwn(normalizedPatch, 'closeDate')) {
-      const dateResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
-      const today = String(dateResult.rows[0].today).slice(0, 10);
-      const openDate = patchedDate('openDate', roundBefore.open_date);
-      const closeDate = patchedDate('closeDate', roundBefore.close_date);
-      values.push(Boolean(!roundBefore.final_manually_closed && openDate && closeDate && openDate <= today && today <= closeDate));
-      assignments.push(`is_open=$${values.length}`);
-    }
+    values.push(nextScheduleConfirmed);
+    assignments.push(`schedule_confirmed=$${values.length}`);
+    values.push(nextManualOpenOverride);
+    assignments.push(`manual_open_override=$${values.length}`);
+    values.push(nextManualClosed);
+    assignments.push(`final_manually_closed=$${values.length}`);
+    values.push(nextLifecycle.isOpen);
+    assignments.push(`is_open=$${values.length}`);
+
     if (Object.hasOwn(patch, 'logoDataUrl')) {
       values.push(patch.logoDataUrl || null);
       assignments.push(`logo_data_url=$${values.length}`);
     }
     if (Object.hasOwn(patch, 'prices')) {
-      if (patch.prices?.paperBased !== undefined) { values.push(Math.round(Number(patch.prices.paperBased) * 100)); assignments.push(`paper_price_satang=$${values.length}`); }
-      if (patch.prices?.onlineExam !== undefined) { values.push(Math.round(Number(patch.prices.onlineExam) * 100)); assignments.push(`online_price_satang=$${values.length}`); }
+      if (patch.prices?.paperBased !== undefined) {
+        values.push(Math.round(Number(patch.prices.paperBased) * 100));
+        assignments.push(`paper_price_satang=$${values.length}`);
+      }
+      if (patch.prices?.onlineExam !== undefined) {
+        values.push(Math.round(Number(patch.prices.onlineExam) * 100));
+        assignments.push(`online_price_satang=$${values.length}`);
+      }
     }
-    const finalPrices=finalPackagePriceColumns(roundBefore.competition_id,roundBefore.round_type,patch);
-    if(finalPrices.packagePrices!==undefined){values.push(finalPrices.packagePrices);assignments.push(`final_package_prices=$${values.length}`);}
-    if(finalPrices.guestPrice!==undefined){values.push(finalPrices.guestPrice);assignments.push(`final_guest_price_satang=$${values.length}`);}
+    const allowPartialDraftPrices = action === 'save_draft';
+    if (roundBefore.round_type !== 'HEAT') {
+      if (allowPartialDraftPrices && (Object.hasOwn(patch, 'packagePrices') || Object.hasOwn(patch, 'guestPrice'))) {
+        if (Object.hasOwn(patch, 'packagePrices')) {
+          const sanitized = {};
+          for (const [k, v] of Object.entries(patch.packagePrices || {})) {
+            if (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0) {
+              sanitized[k] = Math.round(Number(v) * 100);
+            }
+          }
+          values.push(Object.keys(sanitized).length ? JSON.stringify(sanitized) : null);
+          assignments.push(`final_package_prices=$${values.length}::jsonb`);
+        }
+        if (Object.hasOwn(patch, 'guestPrice')) {
+          const gp = patch.guestPrice;
+          values.push(gp !== '' && gp !== null && gp !== undefined && Number.isFinite(Number(gp)) && Number(gp) >= 0 ? Math.round(Number(gp) * 100) : null);
+          assignments.push(`final_guest_price_satang=$${values.length}`);
+        }
+      } else {
+        const finalPrices = finalPackagePriceColumns(roundBefore.competition_id, roundBefore.round_type, patch);
+        if (finalPrices.packagePrices !== undefined) {
+          values.push(finalPrices.packagePrices);
+          assignments.push(`final_package_prices=$${values.length}`);
+        }
+        if (finalPrices.guestPrice !== undefined) {
+          values.push(finalPrices.guestPrice);
+          assignments.push(`final_guest_price_satang=$${values.length}`);
+        }
+      }
+    }
+
     if (assignments.length) {
       values.push(id);
       await client.query(`UPDATE exam_rounds SET ${assignments.join(', ')}, updated_at=now() WHERE id=$${values.length}`, values);
     }
-    if (Array.isArray(patch.gradeOptions)) {
-      await client.query('DELETE FROM exam_round_grades WHERE exam_round_id=$1', [id]);
-      for (const label of patch.gradeOptions) await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) SELECT $1,id FROM grade_catalog WHERE label=$2', [id, label]);
+
+    // Ensure DB-managed grade set is bound if round has no grades yet
+    const existingGrades = await client.query('SELECT 1 FROM exam_round_grades WHERE exam_round_id=$1 LIMIT 1', [id]);
+    if (!existingGrades.rowCount) {
+      const compGradeIds = await resolveCompetitionGradeIds(client, roundBefore.competition_id);
+      for (const gradeId of compGradeIds) {
+        await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, gradeId]);
+      }
     }
-    if (Array.isArray(patch.centerIds)) {
+
+    if (Array.isArray(patch.centerIds) && roundBefore.round_type === 'HEAT') {
       await client.query('DELETE FROM exam_round_centers WHERE exam_round_id=$1', [id]);
-      for (const centerId of patch.centerIds) await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2)', [id, centerId]);
+      for (const centerId of patch.centerIds) {
+        await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, centerId]);
+      }
     }
-    if (patch.isOpen && !Array.isArray(patch.gradeOptions)) {
-      const available = await client.query('SELECT 1 FROM exam_round_grades WHERE exam_round_id=$1 LIMIT 1', [id]);
-      if (!available.rowCount) { const error = new Error('Open exam rounds require at least one grade'); error.statusCode = 400; throw error; }
-    }
+
     const after = await client.query('SELECT * FROM exam_rounds WHERE id=$1', [id]);
-    await client.query('INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data) VALUES($1,$2,$3,$4,$5,$6)', [actorId, 'exam_round', id, 'update', prior.rows[0], after.rows[0]]);
+    await client.query(
+      'INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data) VALUES($1,$2,$3,$4,$5,$6)',
+      [actorId, 'exam_round', id, action || 'update', prior.rows[0], after.rows[0]],
+    );
     const catalog = await loadCatalogWithClient(client);
     return {
       ...after.rows[0],

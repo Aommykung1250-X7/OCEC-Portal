@@ -1,6 +1,7 @@
 import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow, readApplicationSheetRows } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { getPool } from './db.js';
+import { buildCertificatePhotoFileName } from './certificatePhotoFiles.js';
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipFolderName, paymentSlipYear } from './paymentSlipFiles.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -494,6 +495,45 @@ export async function deleteGoogleDriveFile(fileId) {
   const token = await accessToken();
   const response = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
   if (!response.ok && response.status !== 404) throw new Error(`Google Drive delete failed (${response.status})`);
+}
+
+export async function renameGoogleDriveCertificatePhoto(applicationItemId) {
+  const result = await getPool().query(
+    `SELECT cp.id AS photo_id, cp.drive_file_id, cp.file_name, cp.mime_type,
+            ai.application_id, ai.exam_number,
+            ap.first_name_en, ap.middle_name_en, ap.last_name_en
+     FROM certificate_photos cp
+     JOIN application_items ai ON ai.id = cp.application_item_id
+     JOIN applications a ON a.id = ai.application_id
+     JOIN applicants ap ON ap.id = a.applicant_id
+     WHERE cp.application_item_id = $1`,
+    [applicationItemId],
+  );
+  const row = result.rows[0];
+  if (!row || !row.drive_file_id || !String(row.exam_number || '').trim()) {
+    return { skipped: true };
+  }
+  const targetFileName = buildCertificatePhotoFileName({
+    applicationId: row.application_id,
+    examNumber: row.exam_number,
+    firstNameEn: row.first_name_en,
+    middleNameEn: row.middle_name_en,
+    lastNameEn: row.last_name_en,
+    mimeType: row.mime_type,
+    existingFileName: row.file_name,
+  });
+  if (row.file_name === targetFileName) {
+    return { skipped: true, driveFileId: row.drive_file_id, fileName: targetFileName };
+  }
+  await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(row.drive_file_id)}?fields=id,name`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name: targetFileName }),
+  });
+  await getPool().query(
+    'UPDATE certificate_photos SET file_name=$2, updated_at=now() WHERE id=$1',
+    [row.photo_id, targetFileName],
+  );
+  return { driveFileId: row.drive_file_id, fileName: targetFileName };
 }
 
 function encodeHeader(value) {

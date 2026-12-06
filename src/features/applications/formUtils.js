@@ -103,5 +103,6 @@ export function createSchoolApplicant(id, prefill) {
     format: "Paper-Based",
     center: prefill?.center || "",
     pastPaperIds: [],
+    certificatePhoto: null,
   };
 }

@@ -7,8 +7,9 @@ import { Button, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, groupPastPaperCatalog, readFileAsDataUrl, selectedExamDateText } from "./formUtils.js";
-import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards } from "./FormOptions.jsx";
+import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
+import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
 
 export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navigate, onBack, competitionFees, examCatalog, examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -18,7 +19,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
   const [excelImportMessage, setExcelImportMessage] = useState("");
   const activeExamYear = examYear || getActiveExamYear(examCatalog, "HEAT");
   const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog);
-  const formPaymentAccounts = (paymentAccounts || []).filter((account) => account.active !== false && account.showInForm !== false);
+  const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, "heat");
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const activeApplicant = batch.applicants.find((applicant) => applicant.id === batch.activeId) || batch.applicants[0];
@@ -266,6 +267,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
         registrationFee: totals.registrationFee,
         totalPayment: totals.totalPayment,
         marketingConsent: Boolean(batch.marketingConsent),
+        certificatePhoto: applicant.certificatePhoto || null,
         sourceHeatId: prefill?.id || "",
         batchId,
       };
@@ -401,7 +403,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
               const applicantName = `${applicant.firstName} ${applicant.lastName}`.trim() || `ผู้เข้าสอบคนที่ ${index + 1}`;
               return <div key={applicant.id} className="school-breakdown-row flex min-w-0 items-center justify-between gap-3 border-b border-slate-100 p-3 last:border-b-0"><div className="flex min-w-0 flex-col gap-1"><strong className="break-words text-sm font-semibold text-ocec-muted-strong">{String(index + 1).padStart(2, "0")} · {applicantName}</strong><small className="text-xs leading-relaxed text-ocec-muted">{totals.selectedCompetitions.length} รายการสอบ · ข้อสอบเก่า {totalLabel(totals.papersTotal)}</small></div><b className="shrink-0 whitespace-nowrap text-sm font-bold tabular-nums text-ocec-brand">{totalLabel(totals.totalPayment)}</b></div>;
             })}</div>
-            <PaymentAccountCards accounts={formPaymentAccounts} />
+            <PaymentAccountCards accounts={paymentAccounts} formGroup="heat" />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline school-batch-slip registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${batch.paymentSlipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}><input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" aria-label="แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร" onChange={async (event) => {
               const input = event.currentTarget;
@@ -426,7 +428,16 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
                 setBatch((current) => ({ ...current, paymentSlipFileName: "", paymentSlipFile: null, paymentSlipError: error.message || "ไม่สามารถอ่านหลักฐานการชำระเงินได้" }));
               }
             }} /><span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={batch.paymentSlipFile?.dataUrl ? "check" : "upload"} /></span><span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{batch.paymentSlipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : batch.paymentSlipFileName || "แนบหลักฐานการชำระเงินยอดรวม 1 ไฟล์"}</strong>{batch.paymentSlipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={batch.paymentSlipFileName}>{batch.paymentSlipFileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">ยอด {totalLabel(batchTotals.totalPayment)} · JPG, PNG หรือ PDF · ไม่เกิน 10 MB{batch.paymentSlipError ? ` · ${batch.paymentSlipError}` : ""}</small></span><span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{batch.paymentSlipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span></label>
-            <label className="confirm-check mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.confirmDetails} onChange={(event) => { setBatch((current) => ({ ...current, confirmDetails: event.target.checked })); setFormError(""); setErrorSection(""); }} /><span>ข้าพเจ้าได้ตรวจสอบข้อมูลของผู้สมัครทุกคนและยอดชำระเงินรวมเรียบร้อยแล้ว <b className="text-red-600">*</b></span></label>
+            <div className="mt-4">
+              <CertificatePhotoForm
+                value={activeApplicant.certificatePhoto || null}
+                onChange={(photo) => updateApplicant(activeApplicant.id, "certificatePhoto", photo)}
+                required={false}
+                isFinal={false}
+                applicantLabel={fullName || `ผู้เข้าสอบคนที่ ${activeIndex + 1}`}
+              />
+            </div>
+            <label className="confirm-check mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.confirmDetails} onChange={(event) => { setBatch((current) => ({ ...current, confirmDetails: event.target.checked })); setFormError(""); setErrorSection(""); }} /><span>ข้าพเจ้าได้ตรวจสอบข้อมูลของผู้สมัครทุกคนและยอดชำระเงินรวมเรียบร้อยแล้ว <b className="text-red-600">*</b></span></label>
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.marketingConsent} onChange={(event) => setBatch((current) => ({ ...current, marketingConsent: event.target.checked }))} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการ</span></label>
             {formError && errorSection === "payment" ? <p className="inline-error school-form-error mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{formError}</p> : null}
             <div className="form-footer form-footer-submit mt-4 flex flex-col items-stretch justify-between gap-3 border-t border-ocec-border pt-4 sm:flex-row sm:items-center"><span className="inline-flex items-center gap-1.5 text-xs text-ocec-muted"><Icon name="lock" size={14} />แยกใบสมัครตามผู้เข้าสอบ · ชำระเงินรวมหนึ่งรายการ</span><Button type="submit" icon={isSubmitting ? undefined : "arrow"} disabled={isSubmitting}>{isSubmitting ? "กำลังส่งใบสมัคร…" : `ส่งใบสมัคร ${batch.applicants.length} คน`}</Button></div>

@@ -1,5 +1,8 @@
 import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
+import { normalizeGradeKey } from '../shared/competitionGrades.js';
+import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
+import { enqueueCertificatePhotoRenameJobs } from './integrationQueue.js';
 
 const clean = (value, length = 255) => String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, length);
 const normalized = (value) => clean(value).toLocaleLowerCase('en');
@@ -116,7 +119,7 @@ export async function importResultRows(examRoundId, fileName, inputRows, adminId
         ap.school_name,concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS candidate_name
       FROM application_items ai JOIN applications a ON a.id=ai.application_id
       JOIN applicants ap ON ap.id=a.applicant_id JOIN grade_catalog g ON g.id=ai.grade_id
-      WHERE ai.exam_round_id=$1 AND ai.exam_number=ANY($2::text[]) AND a.status<>'draft'`, [examRoundId, candidateNumbers]);
+      WHERE ai.exam_round_id=$1 AND ai.exam_number=ANY($2::text[]) AND a.status<>'draft' AND a.deleted_at IS NULL`, [examRoundId, candidateNumbers]);
     const byNumber = new Map();
     for (const item of found.rows) byNumber.set(item.exam_number, [...(byNumber.get(item.exam_number) || []), item]);
     const seenItems = new Set();
@@ -131,7 +134,7 @@ export async function importResultRows(examRoundId, fileName, inputRows, adminId
         status = 'duplicate'; note = 'ใบสมัครเดียวกันปรากฏมากกว่าหนึ่งแถวในไฟล์';
       } else if (item) {
         const mismatches = [];
-        if (normalized(row.grade) !== normalized(item.grade)) mismatches.push('ระดับชั้น');
+        if (normalizeGradeKey(row.grade) !== normalizeGradeKey(item.grade)) mismatches.push('ระดับชั้น');
         if (normalized(row.school) !== normalized(item.school_name)) mismatches.push('โรงเรียน');
         if (normalized(row.candidate) !== normalized(item.candidate_name)) mismatches.push('ชื่อผู้สมัคร');
         if (mismatches.length) { status = 'data_mismatch'; note = `ข้อมูลไม่ตรงกับใบสมัคร: ${mismatches.join(', ')}`; }
@@ -263,12 +266,18 @@ export async function publishResultBatch(examRoundId, adminId) {
     let openedFinalRounds = 0;
     const nextRoundType = nextExamRoundType(round.competition_id, round.round_type);
     if (nextRoundType && eligibleRows.length) {
-      const finals = await client.query(`UPDATE exam_rounds final SET is_open=(NOT final.final_manually_closed AND final.open_date IS NOT NULL AND final.close_date IS NOT NULL
-          AND (now() AT TIME ZONE 'Asia/Bangkok')::date BETWEEN final.open_date AND final.close_date),updated_at=now()
+      const finals = await client.query(`UPDATE exam_rounds final SET is_open=(
+            final.schedule_confirmed = true
+            AND NOT final.final_manually_closed
+            AND final.open_date IS NOT NULL
+            AND final.close_date IS NOT NULL
+            AND (
+              (now() AT TIME ZONE 'Asia/Bangkok')::date BETWEEN final.open_date AND final.close_date
+              OR (final.manual_open_override = true AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= final.close_date)
+            )
+          ), updated_at=now()
         WHERE final.active=true AND final.competition_id=$1 AND final.year=$2 AND final.round_type=$3
-          AND final.close_date IS NOT NULL
-          AND (now() AT TIME ZONE 'Asia/Bangkok')::date<=final.close_date
-        RETURNING final.id,final.is_open`, [round.competition_id, round.year, nextRoundType]);
+        RETURNING final.id, final.is_open`, [round.competition_id, round.year, nextRoundType]);
       openedFinalRounds = finals.rows.filter((final) => final.is_open).length;
       for (const heatItemId of eligibleRows) {
         for (const final of finals.rows) await client.query(`INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id)
@@ -368,6 +377,8 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
       roundType: inv.round_type,
       openDate: inv.open_date ? dateOnly(inv.open_date) : null,
       closeDate: inv.close_date ? dateOnly(inv.close_date) : null,
+      scheduleConfirmed: inv.schedule_confirmed !== undefined ? Boolean(inv.schedule_confirmed) : Boolean(inv.open_date && inv.close_date),
+      manualOpenOverride: Boolean(inv.manual_open_override),
       manuallyClosed: Boolean(inv.final_manually_closed),
       hasInvitation: true,
     }))
@@ -377,14 +388,19 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
       roundType: round.round_type,
       openDate: round.open_date ? dateOnly(round.open_date) : null,
       closeDate: round.close_date ? dateOnly(round.close_date) : null,
+      scheduleConfirmed: round.schedule_confirmed !== undefined ? Boolean(round.schedule_confirmed) : Boolean(round.open_date && round.close_date),
+      manualOpenOverride: Boolean(round.manual_open_override),
       manuallyClosed: Boolean(round.final_manually_closed),
       hasInvitation: false,
     }));
 
   const isRoundOpen = (round) => !round.manuallyClosed
-    && Boolean(round.openDate && round.closeDate && today >= round.openDate && today <= round.closeDate);
+    && (
+      (round.manualOpenOverride && (!round.closeDate || today <= round.closeDate))
+      || (round.scheduleConfirmed && Boolean(round.openDate && round.closeDate && today >= round.openDate && today <= round.closeDate))
+    );
 
-  // For HEAT -> FINAL, an invitation row is required by resolveDraft.
+  // For HEAT -> FINAL, an invitation row is required by resolveDraft (auto-ensured when round exists).
   // For BBB FINAL -> FINAL_X, ensureFinalXInvitations auto-creates the invitation row.
   const openRounds = candidateRounds
     .filter((round) => isRoundOpen(round) && (round.hasInvitation || targetRoundType === 'FINAL_X'))
@@ -413,7 +429,7 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
     };
   }
 
-  const upcomingRound = candidateRounds.find((round) => !round.manuallyClosed && (!round.openDate || today < round.openDate));
+  const upcomingRound = candidateRounds.find((round) => !round.manuallyClosed && (!round.scheduleConfirmed || !round.openDate || today < round.openDate));
   if (upcomingRound) {
     return {
       eligible: true,
@@ -564,11 +580,11 @@ export async function listPublishedResults(filters = {}) {
     const [todayRes, invitationsRes, targetRoundsRes] = await Promise.all([
       getPool().query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today"),
       getPool().query(`SELECT fi.heat_application_item_id, fi.final_exam_round_id, fi.claimed_application_id,
-          fr.competition_id, fr.year, fr.round_type, fr.title, fr.open_date, fr.close_date, fr.final_manually_closed
+          fr.competition_id, fr.year, fr.round_type, fr.title, fr.open_date, fr.close_date, fr.schedule_confirmed, fr.manual_open_override, fr.final_manually_closed
         FROM final_invitations fi
         JOIN exam_rounds fr ON fr.id=fi.final_exam_round_id
         WHERE fi.heat_application_item_id=ANY($1::uuid[]) AND fr.active=true`, [itemIds]),
-      getPool().query(`SELECT id, competition_id, year, round_type, title, open_date, close_date, final_manually_closed
+      getPool().query(`SELECT id, competition_id, year, round_type, title, open_date, close_date, schedule_confirmed, manual_open_override, final_manually_closed
         FROM exam_rounds
         WHERE active=true AND round_type IN ('FINAL','FINAL_X')`),
     ]);
@@ -656,25 +672,92 @@ export async function listPublishedResultFilters() {
   return { targets, competitions, years, rounds, grades };
 }
 
+const HEAT_NUMBERING_ELIGIBILITY_SQL = "ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL";
+
+function isHeatRoundClosedForNumbering(exam, today) {
+  const lifecycle = computeRoundLifecycle({
+    competitionId: exam.competition_id,
+    year: exam.year,
+    roundType: exam.round_type,
+    openDate: exam.open_date ? dateOnly(exam.open_date) : '',
+    closeDate: exam.close_date ? dateOnly(exam.close_date) : '',
+    examDate: exam.exam_date ? dateOnly(exam.exam_date) : '',
+    scheduleConfirmed: exam.schedule_confirmed,
+    manualOpenOverride: exam.manual_open_override,
+    finalManuallyClosed: exam.final_manually_closed,
+    sourceResultsPublished: true,
+  }, { today });
+  return lifecycle.status === 'closed';
+}
+
+export async function getHeatExamNumberPreview(examRoundId) {
+  const pool = getPool();
+  const roundRes = await pool.query(
+    'SELECT id,competition_id,year,title,round_type,open_date,close_date,exam_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open FROM exam_rounds WHERE id=$1 AND active=true',
+    [examRoundId],
+  );
+  if (!roundRes.rowCount) throw fail('ไม่พบรายการสอบรอบนี้', 404);
+  const exam = roundRes.rows[0];
+  if (exam.round_type !== 'HEAT') throw fail('สร้างเลขประจำตัวสอบอัตโนมัติได้เฉพาะรอบ HEAT');
+  const todayResult = await pool.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
+  const today = dateOnly(todayResult.rows[0].today);
+  const roundClosed = isHeatRoundClosedForNumbering(exam, today);
+  const breakdown = await pool.query(
+    `SELECT ec.id AS center_id, ec.code AS center_code, ec.name AS center_name,
+            count(*)::integer AS submitted,
+            count(*) FILTER (WHERE ai.exam_number IS NOT NULL)::integer AS already_assigned,
+            count(*) FILTER (WHERE ai.exam_number IS NULL)::integer AS to_assign
+     FROM application_items ai
+     JOIN applications a ON a.id = ai.application_id
+     JOIN exam_centers ec ON ec.id = ai.center_id
+     WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
+     GROUP BY ec.id, ec.code, ec.name
+     ORDER BY ec.code`,
+    [examRoundId],
+  );
+  const centers = breakdown.rows.map((row) => ({
+    centerId: row.center_id,
+    centerCode: row.center_code,
+    centerName: row.center_name,
+    submitted: row.submitted,
+    alreadyAssigned: row.already_assigned,
+    toAssign: row.to_assign,
+  }));
+  const totalSubmitted = centers.reduce((sum, c) => sum + c.submitted, 0);
+  const alreadyAssigned = centers.reduce((sum, c) => sum + c.alreadyAssigned, 0);
+  const toAssign = centers.reduce((sum, c) => sum + c.toAssign, 0);
+  return {
+    examRoundId: exam.id,
+    title: exam.title,
+    year: exam.year,
+    roundClosed,
+    totalSubmitted,
+    alreadyAssigned,
+    toAssign,
+    centers,
+  };
+}
+
 export async function generateExamNumbers(examRoundId, adminId) {
   return transaction(async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['heat-exam-number-generation']);
-    const round = await client.query('SELECT id,round_type,open_date,close_date,final_manually_closed,is_open FROM exam_rounds WHERE id=$1 AND active=true FOR UPDATE', [examRoundId]);
+    const round = await client.query(
+      'SELECT id,competition_id,year,round_type,open_date,close_date,exam_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open FROM exam_rounds WHERE id=$1 AND active=true FOR UPDATE',
+      [examRoundId],
+    );
     if (!round.rowCount) throw fail('ไม่พบรายการสอบรอบนี้', 404);
     const exam = round.rows[0];
     if (exam.round_type !== 'HEAT') throw fail('สร้างเลขประจำตัวอัตโนมัติได้เฉพาะรอบ HEAT');
     const todayResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
     const today = dateOnly(todayResult.rows[0].today);
-    const openDate = exam.open_date ? String(exam.open_date).slice(0, 10) : '';
-    const closeDate = exam.close_date ? String(exam.close_date).slice(0, 10) : '';
-    const withinScheduledWindow = Boolean(openDate && closeDate && openDate <= today && today <= closeDate);
-    const registrationEnded = Boolean(exam.final_manually_closed || (closeDate && today > closeDate) || (withinScheduledWindow && !exam.is_open));
-    if (!registrationEnded) throw fail('โปรดปิดรับสมัครรายการสอบนี้ก่อนสร้างเลขประจำตัวสอบ', 409);
+    if (!isHeatRoundClosedForNumbering(exam, today)) {
+      throw fail('โปรดปิดรับสมัครรายการสอบนี้ก่อนสร้างเลขประจำตัวสอบ', 409);
+    }
     const items = await client.query(`SELECT ai.id,ai.exam_number,ec.code,g.sort_order,ap.last_name_en,ap.first_name_en,ap.middle_name_en,
         ai.created_at
       FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
       JOIN exam_centers ec ON ec.id=ai.center_id JOIN grade_catalog g ON g.id=ai.grade_id
-      WHERE ai.exam_round_id=$1 AND a.status<>'draft'
+      WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
       ORDER BY ec.code,g.sort_order,ap.first_name_en,ap.middle_name_en,ap.last_name_en,ai.created_at,ai.id FOR UPDATE OF ai`, [examRoundId]);
     const counters = new Map();
     const priorHeatIds = await client.query(`SELECT ai.exam_number,ec.code FROM application_items ai
@@ -693,12 +776,13 @@ export async function generateExamNumbers(examRoundId, adminId) {
       const next = (counters.get(code) || 0) + 1;
       counters.set(code, next);
       const examNumber = `${code}${String(next).padStart(4, '0')}`;
-      await client.query('UPDATE application_items SET exam_number=$1 WHERE id=$2', [examNumber,item.id]);
+      await client.query('UPDATE application_items SET exam_number=$1 WHERE id=$2', [examNumber, item.id]);
       assigned.push({ applicationItemId: item.id, examNumber });
     }
+    const renameJobsQueued = await enqueueCertificatePhotoRenameJobs(client, assigned.map((entry) => entry.applicationItemId));
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
-      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId,examRoundId,{ assigned: assigned.length, alreadyAssigned: items.rowCount-assigned.length }]);
-    return { examRoundId, assigned: assigned.length, alreadyAssigned: items.rowCount - assigned.length };
+      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId, examRoundId, { assigned: assigned.length, alreadyAssigned: items.rowCount - assigned.length, renameJobsQueued }]);
+    return { examRoundId, assigned: assigned.length, alreadyAssigned: items.rowCount - assigned.length, totalSubmitted: items.rowCount, renameJobsQueued };
   });
 }
 
@@ -739,7 +823,7 @@ export async function importFinalIds(examRoundId, fileName, inputRows, adminId) 
         concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS candidate_name
       FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
       JOIN grade_catalog g ON g.id=ai.grade_id JOIN exam_rounds fr ON fr.id=ai.exam_round_id
-      WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND EXISTS (
+      WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL AND EXISTS (
         SELECT 1 FROM final_invitations fi
         JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
         JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
@@ -747,7 +831,7 @@ export async function importFinalIds(examRoundId, fileName, inputRows, adminId) 
       )`, [examRoundId]);
     const claimed = new Set();
     for (const [index,row] of rows.entries()) {
-      const matches = candidates.rows.filter((item) => normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalized(item.grade) === normalized(row.grade)));
+      const matches = candidates.rows.filter((item) => normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalizeGradeKey(item.grade) === normalizeGradeKey(row.grade)));
       let item = matches.length === 1 ? matches[0] : null;
       let status = matches.length === 1 ? 'matched' : matches.length > 1 ? 'duplicate' : 'unmatched';
       let note = matches.length > 1 ? 'พบผู้สมัครมากกว่าหนึ่งใบสมัคร' : matches.length ? '' : 'ไม่พบชื่อ โรงเรียน และระดับชั้นที่ตรงกัน';
@@ -796,17 +880,20 @@ export async function applyFinalIds(examRoundId, adminId) {
     const rows = await client.query('SELECT * FROM final_id_import_rows WHERE batch_id=$1 ORDER BY row_number FOR UPDATE', [batch.rows[0].id]);
     if (!rows.rowCount || rows.rows.some((row) => row.match_status !== 'matched' || !row.application_item_id)) throw fail('โปรดแก้ไขรายการจับคู่ให้ครบก่อนบันทึก',409);
     if (new Set(rows.rows.map((row) => row.application_item_id)).size !== rows.rowCount || new Set(rows.rows.map((row) => row.candidate_no)).size !== rows.rowCount) throw fail('พบเลขประจำตัวสอบหรือใบสมัครซ้ำในไฟล์',409);
+    const appliedItemIds = [];
     for (const row of rows.rows) {
       const updated = await client.query(`UPDATE application_items ai SET exam_number=$1 FROM applications a,exam_rounds fr
-        WHERE ai.id=$2 AND ai.exam_round_id=$3 AND a.id=ai.application_id AND fr.id=ai.exam_round_id
+        WHERE ai.id=$2 AND ai.exam_round_id=$3 AND a.id=ai.application_id AND a.deleted_at IS NULL AND fr.id=ai.exam_round_id
           AND EXISTS (SELECT 1 FROM final_invitations fi JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
             JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
             WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id)
-        RETURNING ai.id`, [row.candidate_no,row.application_item_id,examRoundId]);
+        RETURNING ai.id`, [row.candidate_no, row.application_item_id, examRoundId]);
       if (!updated.rowCount) throw fail('ไม่สามารถบันทึกเลขประจำตัวสอบ Final ให้ใบสมัครที่เลือกได้');
+      appliedItemIds.push(row.application_item_id);
     }
-    await client.query("UPDATE final_id_import_batches SET status='applied',applied_by=$1,applied_at=now() WHERE id=$2", [adminId,batch.rows[0].id]);
-    await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,'exam_round',$2,'import_final_ids',$3)`, [adminId,examRoundId,{ batchId:batch.rows[0].id,rows:rows.rowCount }]);
-    return { applied: true, rows: rows.rowCount };
+    const renameJobsQueued = await enqueueCertificatePhotoRenameJobs(client, appliedItemIds);
+    await client.query("UPDATE final_id_import_batches SET status='applied',applied_by=$1,applied_at=now() WHERE id=$2", [adminId, batch.rows[0].id]);
+    await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,'exam_round',$2,'import_final_ids',$3)`, [adminId, examRoundId, { batchId: batch.rows[0].id, rows: rows.rowCount, renameJobsQueued }]);
+    return { applied: true, rows: rows.rowCount, renameJobsQueued };
   });
 }

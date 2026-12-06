@@ -68,10 +68,15 @@ const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_
   JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
   JOIN competitions c ON c.id=final_round.competition_id
   WHERE fi.claimed_application_id IS NULL AND final_round.active=true
+    AND heat_application.deleted_at IS NULL
     AND ${activePublishedBatchClause}
     AND ${eligibleAwardClause}
     AND heat_round.year=final_round.year AND final_round.final_manually_closed=false
-    AND (now() AT TIME ZONE 'Asia/Bangkok')::date BETWEEN final_round.open_date AND final_round.close_date
+    AND (
+      (final_round.manual_open_override = true AND (final_round.close_date IS NULL OR (now() AT TIME ZONE 'Asia/Bangkok')::date <= final_round.close_date))
+      OR (final_round.schedule_confirmed = true AND final_round.open_date IS NOT NULL AND final_round.close_date IS NOT NULL
+          AND (now() AT TIME ZONE 'Asia/Bangkok')::date BETWEEN final_round.open_date AND final_round.close_date)
+    )
     AND heat_round.competition_id=final_round.competition_id`;
 
 export async function searchSchoolFinalEligibility(candidateName) {
@@ -183,11 +188,25 @@ export async function ensureFinalXInvitations(db = getPool()) {
   await db.query(`INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id)
     SELECT ai.id,target.id FROM results res
     JOIN application_items ai ON ai.id=res.application_item_id
+    JOIN applications a ON a.id=ai.application_id AND a.deleted_at IS NULL
     JOIN exam_rounds source ON source.id=ai.exam_round_id
     JOIN exam_rounds target ON target.competition_id=source.competition_id AND target.year=source.year
-      AND target.round_type='FINAL_X' AND target.active=true
-    WHERE source.competition_id='bbb' AND source.round_type='FINAL' AND res.published_at IS NOT NULL
-      AND res.eligible_for_final=true AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'
+      AND target.active=true
+      AND (
+        (source.round_type='HEAT' AND target.round_type='FINAL'
+          AND NOT EXISTS (
+            SELECT 1 FROM final_invitations existing
+            JOIN exam_rounds er ON er.id = existing.final_exam_round_id
+            WHERE existing.heat_application_item_id = ai.id AND er.round_type = 'FINAL'
+          )
+          AND (
+            (source.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
+            OR (source.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
+          ))
+        OR (source.competition_id='bbb' AND source.round_type='FINAL' AND target.round_type='FINAL_X'
+            AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
+      )
+    WHERE res.published_at IS NOT NULL AND res.eligible_for_final=true
       AND (
         NOT EXISTS (SELECT 1 FROM result_import_batches rb_any WHERE rb_any.exam_round_id=ai.exam_round_id AND rb_any.status='published')
         OR EXISTS (SELECT 1 FROM result_import_batches rb_active WHERE rb_active.id=res.published_batch_id AND rb_active.status='published')

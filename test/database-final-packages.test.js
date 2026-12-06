@@ -58,12 +58,12 @@ else {
     assert.equal(saved.competitions[0].guestsTotal,9000);
     assert.equal(saved.competitions[0].guests.length,2);
     assert.equal(saved.competitions[0].shirtSize,'SS');
-    assert.equal(saved.certificatePhoto.name,'Anna_Smith.png');
+    assert.match(saved.certificatePhoto.name, /^APP-[A-F0-9]{8}_Anna_Smith\.png$/);
     assert.equal((await getPool().query('SELECT expected_satang FROM payments WHERE application_id=$1',[created.id])).rows[0].expected_satang,1690000);
     await assert.rejects(removeCertificatePhoto(created.id,owner,f.candidate.applicant.contactEmail),{statusCode:409});
     await getPool().query("UPDATE application_items SET exam_number='FINAL999' WHERE application_id=$1",[created.id]);
     const replacement=await uploadCertificatePhoto(created.id,photo,owner,f.candidate.applicant.contactEmail);
-    assert.equal(replacement.photo.name,'Anna_Smith.png');
+    assert.equal(replacement.photo.name,'FINAL999_Anna_Smith.png');
   });
   test('Final and Final X onsite submissions and admin edits need no selected center',async()=>{
     for (const roundType of ['FINAL','FINAL_X']) {
@@ -109,7 +109,7 @@ else {
     }
     const created=await submitIndividualApplication({...f.candidate,items:[{...f.candidate.items[0],guests:[]}]},owner);
     assert.equal(created.total,7900);
-    assert.equal((await listMyApplications(owner)).find(row=>row.id===created.id).certificatePhoto.name,'Anna_Smith.png');
+    assert.match((await listMyApplications(owner)).find(row=>row.id===created.id).certificatePhoto.name, /^APP-[A-F0-9]{8}_Anna_Smith\.png$/);
   });
   test('admin package edits preserve booked unit prices and existing non-refundable payment behavior',async()=>{
     const f=await fixture();
@@ -169,7 +169,8 @@ else {
     const next=await submitIndividualApplication({...another.candidate,items:[{...another.candidate.items[0],guests:[]}]},owner);
     const files=await getPool().query('SELECT cp.drive_file_id,cp.file_name FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id WHERE ai.application_id=ANY($1::uuid[])',[[created.id,next.id]]);
     assert.equal(new Set(files.rows.map(row=>row.drive_file_id)).size,2);
-    assert.deepEqual(files.rows.map(row=>row.file_name),['Anna_Smith.png','Anna_Smith.png']);
+    assert.equal(new Set(files.rows.map(row=>row.file_name)).size,2);
+    for (const row of files.rows) assert.match(row.file_name, /^APP-[A-F0-9]{8}_Anna_Smith\.png$/);
   });
   test('one applicant selects packages and up to four Guests independently for two competitions',async()=>{
     const first=await fixture('timo'),second=await fixture('hkiso');

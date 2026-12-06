@@ -37,7 +37,7 @@ if (!testUrl) {
       `snap-admin-${suffix}`, `snap-admin-${suffix}@example.test`,
     ]);
     [ownerId, adminId] = users.rows.map((row) => row.id);
-    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     centerId = (await getPool().query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
   });
 
@@ -156,7 +156,7 @@ if (!testUrl) {
 
     const rows = [{
       candidateNo: `RC${suffix}`,
-      grade: 'Primary 1',
+      grade: 'PRIMARY 1',
       schoolName: 'Race School',
       candidateName: `Race${suffix} Student`,
       award: '1ST AWARD',
@@ -210,7 +210,7 @@ if (!testUrl) {
     const itemLeg = (await db.query("UPDATE application_items SET exam_number=$2 WHERE application_id=$1 RETURNING id", [appLegacy.id, `BFL${suffix}`])).rows[0].id;
     const batch = (await db.query("INSERT INTO result_import_batches(exam_round_id,file_name,status,published_at) VALUES($1,'bf.xlsx','published',now()) RETURNING id", [roundId])).rows[0].id;
     await db.query(`INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status)
-      VALUES($1,2,$2,'Primary 1','Imported Historical School',$3,'GOLD AWARD',$4,'matched')`, [batch, `BFI${suffix}`, `BfImp${suffix} Historical`, itemImp]);
+      VALUES($1,2,$2,'PRIMARY 1','Imported Historical School',$3,'GOLD AWARD',$4,'matched')`, [batch, `BFI${suffix}`, `BfImp${suffix} Historical`, itemImp]);
     await db.query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at) VALUES($1,'GOLD AWARD',true,now()),($2,'SILVER AWARD',true,now())", [itemImp, itemLeg]);
 
     const sql = await readFile(new URL('../server/migrations/024_result_publication_snapshots.sql', import.meta.url), 'utf8');
@@ -252,7 +252,7 @@ if (!testUrl) {
       // Seed minimal reference data for 3 rounds: normal, unrecoverable legacy, and duplicate published batches.
       const user = (await upgradePool.query("INSERT INTO users(google_sub,email,display_name,is_admin) VALUES('up-admin','up-admin@example.test','Upgrade Admin',true) RETURNING id")).rows[0].id;
       await upgradePool.query("INSERT INTO competitions(id,short_name,name,subject) VALUES('timo','TIMO','Thailand International Mathematical Olympiad','Math') ON CONFLICT (id) DO NOTHING");
-      await upgradePool.query("INSERT INTO grade_catalog(id,label,sort_order) VALUES('g1','Primary 1',1) ON CONFLICT DO NOTHING");
+      await upgradePool.query("INSERT INTO grade_catalog(id,label,sort_order) VALUES('g1','PRIMARY 1',1) ON CONFLICT DO NOTHING");
       await upgradePool.query("INSERT INTO exam_centers(id,code,name) VALUES('c554','554','Bangkok Center') ON CONFLICT DO NOTHING");
       for (const roundId of ['round-normal', 'round-legacy', 'round-dup']) {
         await upgradePool.query("INSERT INTO exam_rounds(id,competition_id,title,year,round_type,is_open) VALUES($1,'timo',$1,'2569','HEAT',true)", [roundId]);
@@ -279,7 +279,7 @@ if (!testUrl) {
 
       // Round A (normal): 1 published batch + import row + result
       const normalBatch = (await upgradePool.query("INSERT INTO result_import_batches(exam_round_id,file_name,status,published_at,published_by) VALUES('round-normal','normal.xlsx','published',now(),$1) RETURNING id", [user])).rows[0].id;
-      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540001','Primary 1','Normal Import School','Normal Student','GOLD AWARD',$2,'matched')", [normalBatch, normalItem]);
+      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540001','PRIMARY 1','Normal Import School','Normal Student','GOLD AWARD',$2,'matched')", [normalBatch, normalItem]);
       await upgradePool.query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at,published_by) VALUES($1,'GOLD AWARD',true,now(),$2)", [normalItem, user]);
 
       // Round B (unrecoverable): published result with NO import row
@@ -288,8 +288,8 @@ if (!testUrl) {
       // Round C (duplicate published batches): 2 published batches for the same round
       const dupBatchOld = (await upgradePool.query("INSERT INTO result_import_batches(exam_round_id,file_name,status,published_at,published_by) VALUES('round-dup','dup-old.xlsx','published',now()-interval '1 day',$1) RETURNING id", [user])).rows[0].id;
       const dupBatchApproved = (await upgradePool.query("INSERT INTO result_import_batches(exam_round_id,file_name,status,published_at,published_by) VALUES('round-dup','dup-approved.xlsx','published',now(),$1) RETURNING id", [user])).rows[0].id;
-      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540003','Primary 1','Old Wrong School','Dup Student','MERIT AWARD',$2,'matched')", [dupBatchOld, dupItem]);
-      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540003','Primary 1','Owner Approved School','Dup Student','GOLD AWARD',$2,'matched')", [dupBatchApproved, dupItem]);
+      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540003','PRIMARY 1','Old Wrong School','Dup Student','MERIT AWARD',$2,'matched')", [dupBatchOld, dupItem]);
+      await upgradePool.query("INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status) VALUES($1,2,'5540003','PRIMARY 1','Owner Approved School','Dup Student','GOLD AWARD',$2,'matched')", [dupBatchApproved, dupItem]);
       await upgradePool.query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at,published_by) VALUES($1,'MERIT AWARD',false,now(),$2)", [dupItem, user]);
 
       // 2) Run read-only preflight on pre-024 schema -> must report duplicate round + unrecoverable snapshot without modifying anything
@@ -418,11 +418,11 @@ if (!testUrl) {
     const supersededBatch = (await db.query(`INSERT INTO result_import_batches(exam_round_id,file_name,status,created_at,published_at,published_by)
       VALUES($1,'old-with-ab-later.xlsx','published',now()-interval '1 hour',now()-interval '1 hour',$2) RETURNING id`, [heatRoundId, adminId])).rows[0].id;
     await db.query(`INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status)
-      VALUES($1,2,$2,'Primary 1','AB School',$3,'1ST AWARD',$4,'matched')`, [approvedBatch, `ABA${suffix}`, `${applicantA.firstNameEn} Approved`, itemA]);
+      VALUES($1,2,$2,'PRIMARY 1','AB School',$3,'1ST AWARD',$4,'matched')`, [approvedBatch, `ABA${suffix}`, `${applicantA.firstNameEn} Approved`, itemA]);
     await db.query(`INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status)
       VALUES
-        ($1,2,$2,'Primary 1','AB School',$3,'1ST AWARD',$4,'matched'),
-        ($1,3,$5,'Primary 1','AB School',$6,'2ND AWARD',$7,'matched')`, [
+        ($1,2,$2,'PRIMARY 1','AB School',$3,'1ST AWARD',$4,'matched'),
+        ($1,3,$5,'PRIMARY 1','AB School',$6,'2ND AWARD',$7,'matched')`, [
       supersededBatch, `ABA${suffix}`, `${applicantA.firstNameEn} Approved`, itemA,
       `ABB${suffix}`, `${applicantB.firstNameEn} SupersededOnly`, itemB,
     ]);

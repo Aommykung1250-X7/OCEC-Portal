@@ -69,7 +69,7 @@ export async function createReviewFixture({ mimeType = 'image/png', source = 'se
   }
   const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,submitted_at)
     VALUES($1,$2,$3,$4,'pending',75500,now()) RETURNING id`, [applicant.rows[0].id, owner.rows[0].id, schoolBatchId, source]);
-  const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='Primary 1'");
+  const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'");
   const center = await pool.query("SELECT id FROM exam_centers WHERE code='554'");
   await pool.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key)
     VALUES($1,$2,$3,'paper',$4,75500,'{}',$5)`, [application.rows[0].id, roundId, grade.rows[0].id, center.rows[0].id, `review-${suffix}`]);
@@ -100,7 +100,7 @@ export async function createSchoolFinalFixture({
   finalOpenOffsetDays = -1,
   finalCloseOffsetDays = 1,
   finalManuallyClosed = false,
-  finalGrades = ['Primary 1'],
+  finalGrades = ['PRIMARY 1'],
 } = {}) {
   const suffix = randomBytes(5).toString('hex');
   const firstName = `Browser${suffix}`;
@@ -116,14 +116,14 @@ export async function createSchoolFinalFixture({
     VALUES($1,$2,'2017-01-01','Browser School',$3,'0812345678') RETURNING id`, [firstName, lastName, `child-${suffix}@example.test`]);
   const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang)
     VALUES($1,$2,$3,'school','approved',75500) RETURNING id`, [applicant.rows[0].id, coordinator.rows[0].id, batch.rows[0].id]);
-  const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='Primary 1'");
+  const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'");
   const center = await pool.query("SELECT id,name FROM exam_centers WHERE code='554'");
   const decoyCenter = includeDecoyFinalRound ? await pool.query("SELECT id,name FROM exam_centers WHERE code='555'") : null;
   const item = await pool.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key,exam_number)
     VALUES($1,'bbb-heat-2569',$2,'paper',$3,75500,'{}',$4,$5) RETURNING id`, [application.rows[0].id, grade.rows[0].id, center.rows[0].id, `browser-${suffix}`, assignedExamNumber]);
   const isOpen = !finalManuallyClosed && finalOpenOffsetDays <= 0 && finalCloseOffsetDays >= 0;
-  await pool.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,is_open,active,final_manually_closed)
-    VALUES($1,'bbb','Big Bay Bei (BBB)','2569','FINAL',(now() AT TIME ZONE 'Asia/Bangkok')::date+$2::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+$3::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+20,$4,true,$5)`,
+  await pool.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,is_open,active,final_manually_closed,venue_name)
+    VALUES($1,'bbb','Big Bay Bei (BBB)','2569','FINAL',(now() AT TIME ZONE 'Asia/Bangkok')::date+$2::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+$3::int,(now() AT TIME ZONE 'Asia/Bangkok')::date+20,$4,true,$5,'Onsite')`,
   [roundId, finalOpenOffsetDays, finalCloseOffsetDays, isOpen, finalManuallyClosed]);
   await pool.query('UPDATE exam_rounds SET paper_price_satang=120000 WHERE id=$1', [roundId]);
   const targetGradeRows = await pool.query('SELECT id,label FROM grade_catalog WHERE label=ANY($1::text[])', [finalGrades]);
@@ -134,7 +134,7 @@ export async function createSchoolFinalFixture({
   let decoyRoundId = '';
   if (includeDecoyFinalRound) {
     decoyRoundId = `${roundId}-decoy`;
-    const decoyGrade = await pool.query("SELECT id FROM grade_catalog WHERE label='Secondary 1'");
+    const decoyGrade = await pool.query("SELECT id FROM grade_catalog WHERE label='SECONDARY 1'");
     await pool.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,is_open,active,paper_price_satang)
       VALUES($1,'bbb','ZZZ Decoy Final','2569','FINAL',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+21,true,true,180000)`, [decoyRoundId]);
     await pool.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [decoyRoundId, decoyGrade.rows[0].id]);

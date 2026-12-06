@@ -1,5 +1,10 @@
 import { getPool } from './db.js';
-import { clearGoogleWorkspaceSheetRow, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem } from './googleWorkspace.js';
+import {
+  clearGoogleWorkspaceSheetRow,
+  renameGoogleDriveCertificatePhoto,
+  sendGoogleWorkspaceEmail,
+  syncGoogleWorkspaceSheetItem,
+} from './googleWorkspace.js';
 import { decryptQueuedEmailText } from './integrationQueue.js';
 
 const RETRY_DELAYS_SECONDS = [30, 60, 120, 300, 600, 1800, 7200];
@@ -8,10 +13,11 @@ async function claimJob() {
   const result = await getPool().query(`WITH candidate AS (
       SELECT id FROM integration_jobs
       WHERE status IN ('pending','failed') AND next_attempt_at<=now() AND attempts<8
-        AND (kind NOT IN ('gmail.send','sheets.sync_item','sheets.clear_row') OR EXISTS (
+        AND (kind NOT IN ('gmail.send','sheets.sync_item','sheets.clear_row','drive.rename_photo') OR EXISTS (
           SELECT 1 FROM google_workspace_connection c WHERE c.singleton=true AND (
             (integration_jobs.kind='gmail.send' AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/gmail.send']::text[])
             OR (integration_jobs.kind IN ('sheets.sync_item','sheets.clear_row') AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/spreadsheets']::text[])
+            OR (integration_jobs.kind='drive.rename_photo' AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/drive.file']::text[])
           )
         ))
       ORDER BY next_attempt_at,id
@@ -38,6 +44,7 @@ async function execute(job) {
   }
   if (job.kind === 'sheets.sync_item') return syncGoogleWorkspaceSheetItem(job.payload.applicationItemId);
   if (job.kind === 'sheets.clear_row') return clearGoogleWorkspaceSheetRow(job.payload);
+  if (job.kind === 'drive.rename_photo') return renameGoogleDriveCertificatePhoto(job.payload.applicationItemId);
   throw new Error(`Unsupported integration job: ${job.kind}`);
 }
 

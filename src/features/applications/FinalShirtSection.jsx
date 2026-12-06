@@ -4,7 +4,7 @@ import { FinalShirtImages } from "../../components/FinalShirtImages.jsx";
 import { Button, Icon } from "../../components/ui/index.jsx";
 import { getApplicationRoundType } from "./applicationUtils.js";
 
-export function FinalShirtSection({ application, availability, images = {}, onSave }) {
+export function FinalShirtSection({ application, availability, images = {}, roundId = "", onSave }) {
   const items = (application.competitions || []).filter(item => ['FINAL','FINAL_X'].includes(item.roundType || getApplicationRoundType(application)));
   const [selections, setSelections] = useState(() => Object.fromEntries(items.map(item => [item.applicationItemId,item.shirtSize || ""])));
   const [busy, setBusy] = useState(false);
@@ -31,7 +31,7 @@ export function FinalShirtSection({ application, availability, images = {}, onSa
 
   return <div className="final-shirt-section grid min-w-0 gap-3 border-t border-ocec-border pt-4">
     <div className="grid gap-1"><h3 className="m-0 text-base font-bold text-ocec-brand">ไซซ์เสื้อรอบ Final / Final X</h3><p id={hintId} className="m-0 text-xs leading-relaxed text-ocec-muted">ไซซ์เสื้อที่ระบุในฟอร์มสมัคร แยกตามรายการสอบ · สามารถเปลี่ยนไซซ์ได้หลังส่งใบสมัคร</p></div>
-    <FinalShirtImages images={images} />
+    <FinalShirtImages roundId={roundId} images={images} />
     <form onSubmit={save} className="grid min-w-0 gap-3" aria-label="เลือกไซซ์เสื้อรอบ Final">
       <fieldset disabled={busy || !availability.canUpload} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2">
         <legend className="sr-only">ไซซ์เสื้อแต่ละรายการสอบ</legend>

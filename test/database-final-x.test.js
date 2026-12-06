@@ -19,7 +19,7 @@ if (!process.env.TEST_DATABASE_URL) {
     const db = getPool();
     const user = (await db.query("INSERT INTO users(google_sub,email,display_name) VALUES('final-x-user','final-x@example.test','Final X') RETURNING id")).rows[0].id;
     const other = (await db.query("INSERT INTO users(google_sub,email,display_name) VALUES('final-x-other','final-x-other@example.test','Other') RETURNING id")).rows[0].id;
-    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     await db.query("UPDATE exam_rounds SET open_date=current_date-1,close_date=current_date+1 WHERE id='bbb-heat-2569'");
     const applicant = { firstNameEn: 'Finalx', lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Test School', contactEmail: 'final-x@example.test', contactPhone: '0812345678' };
@@ -33,7 +33,7 @@ if (!process.env.TEST_DATABASE_URL) {
     }
     const sourceItem = (await db.query("UPDATE application_items SET exam_round_id='test-bbb-final',exam_number='FINAL123' WHERE application_id=$1 RETURNING id", [source.id])).rows[0].id;
     await db.query("UPDATE applications SET status='approved' WHERE id=$1", [source.id]);
-    await importResultRows('test-bbb-final','final-results.xlsx', [{ candidateNo: 'FINAL123', grade: 'Primary 1', school: 'Test School', candidate: 'Finalx Student', award: 'GOLD AWARD' }], user);
+    await importResultRows('test-bbb-final','final-results.xlsx', [{ candidateNo: 'FINAL123', grade: 'PRIMARY 1', school: 'Test School', candidate: 'Finalx Student', award: 'GOLD AWARD' }], user);
     const published = await publishResultBatch('test-bbb-final', user);
     assert.equal(published.eligibleForFinal, 1);
     assert.equal(published.openedFinalRounds, 1);
@@ -122,9 +122,10 @@ if (!process.env.TEST_DATABASE_URL) {
       assert.deepEqual([folders.slice(0, 3), folders.slice(3)].map(group => group.map(folder => folder.name)).sort((a, b) => a[1].localeCompare(b[1])), [['2569','BBB','Final'], ['2569','HKISO','Final']]);
       assert.equal(uploads.length, 2);
       assert.equal(uploads.filter(body => body.includes(Buffer.from('Finalx_Student.jpg'))).length,2);
-      assert.ok(uploads.every(body=>!body.includes(Buffer.from('FINAL123_Finalx')) && !body.includes(Buffer.from('ISO456_Finalx'))));
+      assert.ok(uploads.some(body => body.includes(Buffer.from('FINAL123_Finalx_Student.jpg'))));
+      assert.ok(uploads.some(body => body.includes(Buffer.from('ISO456_Finalx_Student.jpg'))));
       assert.ok(uploads.every((body) => body.includes(image)));
-      await importResultRows('test-hkiso-photo','hkiso-final.xlsx', [{ candidateNo: 'ISO456', grade: 'Primary 1', school: 'Test School', candidate: 'Finalx Student', award: 'GOLD AWARD' }], user);
+      await importResultRows('test-hkiso-photo','hkiso-final.xlsx', [{ candidateNo: 'ISO456', grade: 'PRIMARY 1', school: 'Test School', candidate: 'Finalx Student', award: 'GOLD AWARD' }], user);
       const terminal = await publishResultBatch('test-hkiso-photo', user);
       assert.equal(terminal.eligibleForFinal, 0);
       assert.equal(terminal.openedFinalRounds, 0);
@@ -170,7 +171,7 @@ if (!process.env.TEST_DATABASE_URL) {
     const [selfCookie, coordCookie, schoolStudentCookie, bystanderCookie, adminCookie] = await Promise.all(
       [selfOwner, coordinator, schoolStudent, bystander, admin].map(cookieFor),
     );
-    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     const heatRoundId = `bbb-heat-fx-${suffix}`;
     const finalRoundId = `bbb-final-fx-${suffix}`;
@@ -212,8 +213,8 @@ if (!process.env.TEST_DATABASE_URL) {
 
       // Publish Heat results -> both qualify for BBB Final
       await importResultRows(heatRoundId, 'heat.xlsx', [
-        { candidateNo: `HSELF${suffix}`, grade: 'Primary 1', schoolName: 'Self School', candidateName: `${selfApplicant.firstNameEn} Runner`, award: '1ST AWARD' },
-        { candidateNo: `HSCH${suffix}`, grade: 'Primary 1', schoolName: 'Batch School', candidateName: `${schoolApplicant.firstNameEn} Runner`, award: '2ND AWARD' },
+        { candidateNo: `HSELF${suffix}`, grade: 'PRIMARY 1', schoolName: 'Self School', candidateName: `${selfApplicant.firstNameEn} Runner`, award: '1ST AWARD' },
+        { candidateNo: `HSCH${suffix}`, grade: 'PRIMARY 1', schoolName: 'Batch School', candidateName: `${schoolApplicant.firstNameEn} Runner`, award: '2ND AWARD' },
       ], admin);
       const heatPublished = await publishResultBatch(heatRoundId, admin);
       assert.equal(heatPublished.eligibleForFinal, 2);
@@ -290,8 +291,8 @@ if (!process.env.TEST_DATABASE_URL) {
       await db.query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1', [selfFinalId, `FSELF${suffix}`]);
       await db.query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1', [schoolFinalId, `FSCH${suffix}`]);
       await importResultRows(finalRoundId, 'bbb-final.xlsx', [
-        { candidateNo: `FSELF${suffix}`, grade: 'Primary 1', schoolName: 'Self School', candidateName: `${selfApplicant.firstNameEn} Runner`, award: 'GOLD AWARD' },
-        { candidateNo: `FSCH${suffix}`, grade: 'Primary 1', schoolName: 'Batch School', candidateName: `${schoolApplicant.firstNameEn} Runner`, award: 'BRONZE MEDAL' },
+        { candidateNo: `FSELF${suffix}`, grade: 'PRIMARY 1', schoolName: 'Self School', candidateName: `${selfApplicant.firstNameEn} Runner`, award: 'GOLD AWARD' },
+        { candidateNo: `FSCH${suffix}`, grade: 'PRIMARY 1', schoolName: 'Batch School', candidateName: `${schoolApplicant.firstNameEn} Runner`, award: 'BRONZE MEDAL' },
       ], admin);
       const finalPublished = await publishResultBatch(finalRoundId, admin);
       assert.equal(finalPublished.eligibleForFinal, 2);

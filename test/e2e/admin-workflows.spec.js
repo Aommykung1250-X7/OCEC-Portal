@@ -225,7 +225,7 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   await expect(filters.getByText('โรงเรียน')).toHaveCount(0);
   await filters.locator('select').nth(0).selectOption('BBB');
   await filters.locator('select').nth(1).selectOption('2569');
-  await filters.locator('select').nth(2).selectOption('Primary 1');
+  await filters.locator('select').nth(2).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   await filters.locator('input[type="date"]').nth(0).fill(today);
   await filters.locator('input[type="date"]').nth(1).fill(today);
@@ -236,7 +236,7 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   });
   await page.getByRole('button', { name: 'เพิ่มรายชื่อใน Google Sheets' }).first().click();
   await expect(page.getByRole('link', { name: 'เปิด Google Sheets' })).toHaveAttribute('href', 'https://sheets.google.test/mock#gid=8');
-  expect(sent).toEqual({ year: '2569', competition: 'BBB', grade: 'Primary 1', startDate: today, endDate: today });
+  expect(sent).toEqual({ year: '2569', competition: 'BBB', grade: 'PRIMARY 1', startDate: today, endDate: today });
 });
 
 test('admin Excel export contains the filtered past-paper rows', async ({ page }) => {

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { closeFixtures, createReviewFixture, makeHeatSelfOwned } from './fixtures.js';
+import { closeFixtures, createReviewFixture, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const sizes = ['SS','S','M','L','XL','2XL','3XL','4XL','5XL'];
@@ -101,32 +101,45 @@ test('failed shirt writes show an error and can be retried without claiming succ
 test('admin shirt images are optional, independently saved, replaceable and removable', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await signIn(page,'admin','/portal-admin/form-options');
-  const accordion = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary',{ hasText: 'เสื้อรอบ Final' }) });
-  await accordion.locator('summary').click();
-  const settings = page.locator('.final-shirt-settings');
+  const fixture = await createSchoolFinalFixture();
+  await signIn(page,'admin','/portal-admin/exams');
+  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+  const settings = page.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]');
+  await expect(settings).toBeVisible();
   let catalogWrites = 0;
-  page.on('request', request => { if (request.url().endsWith('/api/admin/catalog') && request.method() === 'PUT') catalogWrites += 1; });
+  page.on('request', request => { if (request.url().endsWith('/api/admin/catalog/options') && request.method() === 'PUT') catalogWrites += 1; });
   try {
     for (const label of ['ตารางไซซ์เสื้อ','ตัวอย่างเสื้อ']) {
       await settings.getByLabel(`อัปโหลด${label}`,{ exact: true }).setInputFiles({ name: 'shirt.png',mimeType: 'image/png',buffer: png });
       await expect(settings.getByRole('img',{ name: label,exact: true })).toBeVisible();
     }
-    await expect(settings.getByRole('status')).toContainText('บันทึกตัวอย่างเสื้อแล้ว');
     await page.reload();
-    await accordion.locator('summary').click();
+    await page.getByRole('button', { name: 'BBB · 2569' }).click();
+    await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
     await expect(settings.getByRole('img')).toHaveCount(2);
     await settings.getByLabel('อัปโหลดตารางไซซ์เสื้อ',{ exact: true }).setInputFiles({ name: 'wrong.gif',mimeType: 'image/gif',buffer: png });
-    await expect(settings.getByRole('alert')).toContainText('รองรับไฟล์ PNG, JPG และ WebP เท่านั้น');
+    await expect(settings.getByRole('alert')).toContainText('รองรับเฉพาะไฟล์ PNG, JPG หรือ WebP');
     await settings.getByLabel('อัปโหลดตารางไซซ์เสื้อ',{ exact: true }).setInputFiles({ name: 'big.png',mimeType: 'image/png',buffer: Buffer.alloc(5*1024*1024+1) });
-    await expect(settings.getByRole('alert')).toContainText('ขนาดไฟล์ต้องไม่เกิน 5 MB');
+    await expect(settings.getByRole('alert')).toContainText('ขนาดไม่เกิน 5 MB');
     await expect(settings.getByRole('img')).toHaveCount(2);
     expect(catalogWrites).toBe(0);
     await page.setViewportSize({ width: 320,height: 900 });
     await settings.scrollIntoViewIfNeeded();
     await settings.screenshot({ path: 'outputs/final-shirts/admin-mobile.png' });
 
-    await fixtureFor(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await signIn(page,'candidate','/applications');
+    await makeHeatSelfOwned(fixture.heatApplicationId);
+    const submit = await page.request.post('/api/applications/submit',{ data: {
+      source: 'final',sourceHeatApplicationId: fixture.heatApplicationId,sourceApplicationItemId: fixture.heatApplicationItemId,
+      applicant: { firstNameEn: fixture.firstName,lastNameEn: fixture.lastName,dateOfBirth: '2017-01-01',schoolName: 'Browser School',contactEmail: fixture.contactEmail,contactPhone: '0812345678' },
+      items: [{ roundId: fixture.roundId,gradeId: fixture.gradeId,format: 'paper',centerId: fixture.centerId,packageCode: 'onsite_ceremony',shirtSize: 'M',guests: [] }],
+      slip: { fileName: 'slip.png',mimeType: 'image/png',dataBase64: png.toString('base64') },
+      certificatePhoto: { fileName: 'photo.png',mimeType: 'image/png',dataBase64: png.toString('base64') },
+    } });
+    expect(submit.status(),await submit.text()).toBe(201);
+    await page.goto(`/applications/${(await submit.json()).application.id}`);
     const section = page.locator('.final-shirt-section');
     await expect(section.getByRole('img')).toHaveCount(2);
     await section.getByRole('button',{ name: 'ขยายตารางไซซ์เสื้อ',exact: true }).click();
@@ -145,14 +158,18 @@ test('admin shirt images are optional, independently saved, replaceable and remo
       if (width === 320 || width === 1440) await section.screenshot({ path: `outputs/final-shirts/applicant-${width}.png` });
     }
     expect(errors).toEqual([]);
-    await signIn(page,'admin','/portal-admin/form-options');
-    await accordion.locator('summary').click();
-    for (const label of ['ตารางไซซ์เสื้อ','ตัวอย่างเสื้อ']) {
-      await settings.getByRole('button',{ name: `ลบ${label}`,exact: true }).click();
-      await expect(settings.getByRole('img',{ name: label,exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await signIn(page,'admin','/portal-admin/exams');
+    await page.getByRole('button', { name: 'BBB · 2569' }).click();
+    await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
+    for (const expectedAfter of [1, 0]) {
+      const removed = page.waitForResponse((res) => res.url().includes(`/api/admin/exams/${fixture.roundId}/shirt-images/`) && res.request().method() === 'DELETE' && res.ok());
+      await settings.getByRole('button', { name: 'ลบรูป', exact: true }).first().click();
+      await removed;
+      await expect(settings.getByRole('img')).toHaveCount(expectedAfter);
     }
   } finally {
-    await signIn(page,'admin','/portal-admin/form-options');
-    for (const kind of ['chart','sample']) await page.request.delete(`/api/admin/final-shirt-images/${kind}`);
+    await signIn(page,'admin','/portal-admin/exams');
+    for (const kind of ['chart','sample']) await page.request.delete(`/api/admin/exams/${fixture.roundId}/shirt-images/${kind}`);
   }
 });

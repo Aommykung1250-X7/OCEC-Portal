@@ -297,7 +297,7 @@ if (!testUrl) {
       `sh-admin-${runId}`, `sh-admin-${runId}@example.test`,
     ]);
     const [ownerId, adminId] = users.rows.map((row) => row.id);
-    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     const round1 = `oc05-bbb-${runId}`;
     const round2 = `oc05-hkiso-${runId}`;
@@ -365,7 +365,7 @@ if (!testUrl) {
       assert.equal(clearJob.payload.sheetTitle, mock.state.sheetTitle);
       assert.equal(clearJob.payload.expectedRowIdentity.firstNameEn, `Alpha${runId}`);
       assert.equal(clearJob.payload.expectedRowIdentity.competition, 'BBB');
-      assert.equal(clearJob.payload.expectedRowIdentity.grade, 'Primary 1');
+      assert.equal(clearJob.payload.expectedRowIdentity.grade, 'PRIMARY 1');
 
       await db.query("UPDATE integration_jobs SET status='completed' WHERE id <> $1", [clearJob.id]);
       mock.state.writeRequests.length = 0;

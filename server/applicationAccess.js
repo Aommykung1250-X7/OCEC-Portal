@@ -22,7 +22,7 @@
  *   Heat photos before Final, remains pending Process Owner sign-off (BR-OPEN-05).
  */
 
-export const ACCOUNT_APPLICATION_ACCESS_SQL = '($1::uuid IS NULL OR a.owner_user_id = $1)';
+export const ACCOUNT_APPLICATION_ACCESS_SQL = 'a.deleted_at IS NULL AND ($1::uuid IS NULL OR a.owner_user_id = $1)';
 
 /**
  * Evaluate whether `user` is authorized to perform `action` on `application`.
@@ -50,7 +50,7 @@ export async function loadApplicationAccessContext(db, applicationId, { forUpdat
             ap.contact_email
      FROM applications a
      JOIN applicants ap ON ap.id = a.applicant_id
-     WHERE a.id = $1${lockClause}`,
+     WHERE a.id = $1 AND a.deleted_at IS NULL${lockClause}`,
     [applicationId],
   );
   return result.rows[0] || null;

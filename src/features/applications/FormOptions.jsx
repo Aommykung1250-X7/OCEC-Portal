@@ -43,8 +43,21 @@ export function CompetitionPriceSummary({ selected, format, paperPrice, onlinePr
   </span>;
 }
 
-export function PaymentAccountCards({ accounts }) {
-  const visibleAccounts = (accounts || []).filter((account) => account.active !== false && account.showInForm !== false);
+export function filterPaymentAccountsForGroup(accounts, formGroup = null) {
+  return (accounts || []).filter((account) => {
+    if (account.active === false) return false;
+    if (formGroup === "heat") {
+      return account.showInHeatForm !== undefined ? Boolean(account.showInHeatForm) : account.showInForm !== false;
+    }
+    if (formGroup === "final") {
+      return account.showInFinalForm !== undefined ? Boolean(account.showInFinalForm) : account.showInForm !== false;
+    }
+    return account.showInForm !== false;
+  });
+}
+
+export function PaymentAccountCards({ accounts, formGroup = null }) {
+  const visibleAccounts = filterPaymentAccountsForGroup(accounts, formGroup);
   return visibleAccounts.length ? <div className="payment-account-list mt-3 grid gap-2.5">{visibleAccounts.map((account) => (
     <div className="bank-payment-card mt-0 grid min-w-0 gap-3 rounded-xl border border-ocec-border bg-white p-4" key={account.id}>
       <div className="bank-payment-heading flex min-w-0 items-center gap-2.5"><span className="bank-payment-icon grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand-soft text-ocec-brand"><Icon name="building" /></span><div className="flex min-w-0 flex-col gap-0.5"><strong className="text-base font-semibold text-ocec-ink md:text-lg">โอนเงินผ่านธนาคาร : {account.bankName || "ธนาคาร"}</strong><small className="text-xs text-ocec-muted">โปรดตรวจสอบยอดรวมก่อนชำระเงิน</small></div></div>

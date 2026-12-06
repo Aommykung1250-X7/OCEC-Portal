@@ -34,6 +34,31 @@ export async function enqueueIntegrationJob(client, kind, payload, dedupeKey = n
   return result.rows[0]?.id || null;
 }
 
+export async function enqueueCertificatePhotoRenameJobs(client, applicationItemIds) {
+  const uniqueIds = [...new Set((applicationItemIds || []).filter(Boolean))];
+  if (!uniqueIds.length) return 0;
+  const photos = await client.query(
+    `SELECT cp.application_item_id, ai.exam_number
+     FROM certificate_photos cp
+     JOIN application_items ai ON ai.id = cp.application_item_id
+     WHERE cp.application_item_id = ANY($1::uuid[])
+       AND cp.drive_file_id IS NOT NULL
+       AND ai.exam_number IS NOT NULL`,
+    [uniqueIds],
+  );
+  let queued = 0;
+  for (const row of photos.rows) {
+    const id = await enqueueIntegrationJob(
+      client,
+      'drive.rename_photo',
+      { applicationItemId: row.application_item_id, examNumber: row.exam_number },
+      `photo-rename:${row.application_item_id}:${row.exam_number}`,
+    );
+    if (id) queued += 1;
+  }
+  return queued;
+}
+
 export async function integrationQueueStatus() {
   const [counts, jobs, sheets, workbooks] = await Promise.all([
     getPool().query(`SELECT status,kind,count(*)::integer AS count FROM integration_jobs GROUP BY status,kind ORDER BY kind,status`),
@@ -41,7 +66,7 @@ export async function integrationQueueStatus() {
       FROM integration_jobs ORDER BY created_at DESC LIMIT 30`),
     getPool().query(`SELECT count(*)::integer AS approved_items,
         count(*) FILTER (WHERE row.application_item_id IS NOT NULL)::integer AS synced_items
-      FROM application_items ai JOIN applications a ON a.id=ai.application_id AND a.status='approved'
+      FROM application_items ai JOIN applications a ON a.id=ai.application_id AND a.status='approved' AND a.deleted_at IS NULL
       LEFT JOIN google_workspace_sheet_rows row ON row.application_item_id=ai.id`),
     getPool().query('SELECT academic_year,title,spreadsheet_url,updated_at FROM google_workspace_spreadsheets ORDER BY academic_year DESC'),
   ]);

@@ -581,7 +581,18 @@ export function ApplicationDetailPage({ application, navigate, resultRows = [], 
               <div className="detail-competition-list">{(application.competitions || []).map((competition) => { const online = getApplicationCompetitionFormat(application, competition) === "Online"; const examEmail = getApplicationCompetitionExamEmail(application, competition); return <div className="detail-competition-item" key={competition.id}><strong>{competition.short || competition.name}</strong><span>{competition.grade || "ไม่ระบุระดับชั้น"}</span><span>{online ? "Online Exam" : "Paper-Based"}</span><small>{getApplicationCompetitionCenter(application, competition) || "—"}</small>{online ? <small>อีเมลเข้าสอบ: {examEmail || "ยังไม่ได้ระบุ"}</small> : null}</div>; })}</div>
             </section>
             {(application.competitions || []).map(competition=><FinalBookingSummary key={competition.applicationItemId || competition.id} competition={competition}/>)}
-            {(application.status === "confirmed" || (["FINAL","FINAL_X"].includes(getApplicationRoundType(application)) && ["pending","slip_issue"].includes(application.status))) ? <CertificatePhotoSection application={application} availability={certificatePhotoAvailability} onSave={(certificatePhoto) => onSaveCertificatePhoto(application.id, certificatePhoto)}><FinalShirtSection key={application.id} application={application} availability={certificatePhotoAvailability} images={finalShirtImages} onSave={(items) => onSaveShirtSizes(application.id,items)} /></CertificatePhotoSection> : null}
+            {(application.status === "confirmed" || (["FINAL","FINAL_X"].includes(getApplicationRoundType(application)) && ["pending","slip_issue"].includes(application.status))) ? (() => {
+              const primaryFinalComp = (application.competitions || []).find((item) => ["FINAL", "FINAL_X"].includes(item.roundType || getApplicationRoundType(application)));
+              const matchingRound = (examCatalog || []).find((exam) => exam.id === primaryFinalComp?.roundId);
+              const hasRoundShirtImages = Boolean(matchingRound?.shirtImages && Object.keys(matchingRound.shirtImages).length);
+              const resolvedShirtImages = hasRoundShirtImages ? matchingRound.shirtImages : finalShirtImages;
+              const resolvedRoundId = hasRoundShirtImages ? matchingRound.id : "";
+              return (
+                <CertificatePhotoSection application={application} availability={certificatePhotoAvailability} onSave={(certificatePhoto) => onSaveCertificatePhoto(application.id, certificatePhoto)}>
+                  <FinalShirtSection key={application.id} application={application} availability={certificatePhotoAvailability} roundId={resolvedRoundId} images={resolvedShirtImages} onSave={(items) => onSaveShirtSizes(application.id, items)} />
+                </CertificatePhotoSection>
+              );
+            })() : null}
           </div>
           <aside className="pc-results-card surface timeline-card p-5 max-[960px]:order-[-1]">
             <p className="eyebrow">ความคืบหน้า</p><h2>ขั้นตอนใบสมัคร</h2>

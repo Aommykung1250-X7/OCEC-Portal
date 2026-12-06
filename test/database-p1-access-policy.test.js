@@ -57,7 +57,7 @@ if (!testUrl) {
     const adminUser = await createUser('admin', { email: `admin-access-${runId}@example.test`, isAdmin: true });
     process.env.ADMIN_EMAILS = adminUser.email;
 
-    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     const heatRoundId = `oc12-heat-${runId}`;
     const finalRoundId = `oc12-final-${runId}`;

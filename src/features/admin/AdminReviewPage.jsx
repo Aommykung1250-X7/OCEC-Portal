@@ -56,7 +56,7 @@ function getApplicationExamRoundOptions(item) {
   }];
 }
 
-export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled }) {
+export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onDelete, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled }) {
   const hasUnreviewedPayment = (item) => (item.paymentRecords || []).some((payment) => payment.status === "pending");
   const pendingApps = applications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item));
   const [selectedId, setSelectedId] = useState(activeApplicationId || pendingApps[0]?.id || applications[0]?.id || "");
@@ -66,6 +66,9 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const [loadedSlip, setLoadedSlip] = useState(null);
   const [selectedPaymentId, setSelectedPaymentId] = useState("");
   const [rejectApplicationId, setRejectApplicationId] = useState("");
+  const [deleteApplicationId, setDeleteApplicationId] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const sourceApplications = sourceFilter === "all"
     ? applications
     : applications.filter((item) => sourceFilter === "school" ? item.source === "school" : item.source !== "school");
@@ -89,6 +92,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   });
   const selected = filteredApplications.find((item) => item.id === selectedId) || filteredApplications[0];
   const rejectTarget = applications.find((item) => item.id === rejectApplicationId);
+  const deleteTarget = applications.find((item) => item.id === deleteApplicationId);
   const selectedSchoolBatch = selected?.batchId ? schoolBatches.find((item) => item.id === selected.batchId) : null;
   const paymentRecords = selected?.paymentRecords || [];
   const selectedPayment = paymentRecords.find((payment) => payment.id === selectedPaymentId) || paymentRecords[0] || null;
@@ -276,7 +280,22 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                 <h2>{selected.candidate}</h2>
                 <span>{selected.school}{selected.batchId ? ` · ชุด ${selected.batchId}` : ""}</span>
               </div>
-              <div className="review-detail-actions flex items-center justify-between gap-2 max-[800px]:w-full"><StatusBadge status={selected.status} /><Button variant="outline" icon="edit" onClick={() => navigate("admin-application-edit", selected.id)}>แก้ไขใบสมัคร</Button></div>
+              <div className="review-detail-actions flex flex-wrap items-center justify-between gap-2 max-[800px]:w-full">
+                <StatusBadge status={selected.status} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" icon="edit" onClick={() => navigate("admin-application-edit", selected.id)}>แก้ไขใบสมัคร</Button>
+                  {typeof onDelete === "function" ? (
+                    <Button
+                      variant="outline"
+                      icon="close"
+                      className="border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                      onClick={() => { setDeleteReason(""); setDeleteApplicationId(selected.id); }}
+                    >
+                      ลบใบสมัคร
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </div>
             {selected.slipIssue ? <div className="review-record-issue"><Icon name="info" size={16} /><span><strong>หลักฐานการชำระเงินมีปัญหา</strong> · {selected.slipIssue} · ผู้รับลิงก์จะอัปโหลดผ่านอีเมล</span></div> : null}
             <div className="review-detail-body grid max-h-none grid-cols-1 gap-[10px] overflow-visible pt-3">
@@ -382,6 +401,47 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
       </div>
       {slipPreviewOpen && selected ? <ReviewSlipDialog key={selected.id} backendEnabled={backendEnabled} application={selected} amount={expectedTransferAmount} fileName={selectedSlipFileName} dataUrl={selectedSlipDataUrl} fileType={selectedSlipType} loading={slipLoading} loadError={slipLoadError} slipConfirmed={hasConfirmedSlip} confirmingSlip={confirmingSlip} onConfirmSlip={backendEnabled && selected.status !== "rejected" && (selected.status !== "confirmed" || pendingAdditionalPayment) && !selected.slipIssue ? confirmSlipInspection : null} onClose={() => setSlipPreviewOpen(false)} /> : null}
       {rejectTarget ? <ReviewRejectDialog key={rejectTarget.id} application={rejectTarget} onReject={onReject} onClose={() => setRejectApplicationId("")} /> : null}
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-label="ยืนยันการลบใบสมัคร">
+          <div className="grid w-full max-w-md gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl">
+            <div>
+              <p className="eyebrow m-0">ลบใบสมัคร (แยกจากสถานะไม่อนุมัติ)</p>
+              <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">ลบใบสมัครของ {deleteTarget.candidate}</h3>
+              <p className="m-0 mt-1.5 text-xs leading-relaxed text-[#5a6782]">
+                ใบสมัครที่ถูกลบจะไม่แสดงในรายการใบสมัครและจะไม่ถูกนำมาออกเลขประจำตัวสอบ Heat (ต่างจากการ “ไม่อนุมัติ” ซึ่งยังคงอยู่ในคิวออกเลขสอบ)
+              </p>
+            </div>
+            <label className="grid gap-1.5 text-xs font-semibold text-[#3d4f70]">
+              <span>เหตุผลการลบ (ไม่บังคับ)</span>
+              <input
+                className="min-h-10 rounded-lg border border-[#dce4f5] px-3 text-sm text-[#0f1b44]"
+                value={deleteReason}
+                maxLength={240}
+                placeholder="เช่น สมัครซ้ำหรือผู้สมัครขอยกเลิก"
+                onChange={(event) => setDeleteReason(event.target.value)}
+              />
+            </label>
+            <div className="flex justify-end gap-2 border-t border-[#e8eef8] pt-3">
+              <Button variant="outline" disabled={deleting} onClick={() => setDeleteApplicationId("")}>ยกเลิก</Button>
+              <Button
+                className="bg-rose-700 text-white hover:bg-rose-800"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    const ok = await onDelete(deleteTarget.id, deleteReason);
+                    if (ok) setDeleteApplicationId("");
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                {deleting ? "กำลังลบ…" : "ยืนยันลบใบสมัคร"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

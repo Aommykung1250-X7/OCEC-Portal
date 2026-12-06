@@ -1,3 +1,4 @@
+import { normalizeGradeKey } from "../shared/competitionGrades.js";
 import { getCommonCenters, ONLINE_CENTER_CODE } from "./centers.js";
 import { worksheetRows } from "./excel.js";
 
@@ -303,12 +304,13 @@ function parseSingleSheetWorkbook(rows, catalogs) {
       if (!selectionHeader || !gradeHeader) return;
       const selectionValue = text(values[selectionHeader]);
       const grade = text(values[gradeHeader]);
+      const matchedGrade = (competition.grades || []).find((entry) => normalizeGradeKey(entry) === normalizeGradeKey(grade)) || "";
       const applies = normalizeChoice(selectionValue);
       if (selectionValue && applies == null) issues.push({ sheet: "Registration", row: rowNumber, field: selectionHeader, message: "เลือก สมัคร หรือ ไม่สมัคร จากรายการ" });
       if (applies && !grade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: "เลือกระดับชั้นของรายการสอบที่สมัคร" });
       if (!applies && grade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: "เลือกรายการนี้เป็น สมัคร ก่อนเลือกระดับชั้น" });
-      if (applies && grade && !(competition.grades || []).includes(grade)) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: `ระดับชั้น ${grade} ใช้กับ ${competition.name || competition.short} ไม่ได้` });
-      if (applies && grade && (competition.grades || []).includes(grade)) {
+      if (applies && grade && !matchedGrade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: `ระดับชั้น ${grade} ใช้กับ ${competition.name || competition.short} ไม่ได้` });
+      if (applies && matchedGrade) {
         const rawFormat = formatHeader ? text(values[formatHeader]) : (get("format") || "Paper-Based");
         const format = /online/i.test(rawFormat) ? "Online" : /paper|onsite|on-site/i.test(rawFormat) ? "Paper-Based" : "";
         if (!format) issues.push({ sheet: "Registration", row: rowNumber, field: formatHeader || fields.format, message: "เลือก Paper-Based หรือ Online Exam สำหรับรายการนี้" });
@@ -323,7 +325,7 @@ function parseSingleSheetWorkbook(rows, catalogs) {
             if (!commonCenters.some((item) => item.id === center.id)) issues.push({ sheet: "Registration", row: rowNumber, field: centerHeader || fields.centerCode, message: `ศูนย์สอบนี้ไม่ได้เปิดสำหรับ ${competition.short || competition.name}` });
           }
         }
-        selected.push({ competition, grade, format: format || "Paper-Based", examEmail, examEmailHeader, center: center?.name || "", centerId: center?.id || "" });
+        selected.push({ competition, grade: matchedGrade, format: format || "Paper-Based", examEmail, examEmailHeader, center: center?.name || "", centerId: center?.id || "" });
       }
     });
 
@@ -417,7 +419,8 @@ function parseLegacyWorkbook(workbook, catalogs) {
     const applicantId = text(row["APPLICANT ROW ID"]);
     const competition = competitionById.get(text(row["COMPETITION ID"]));
     const grade = text(row.GRADE);
-    if (!competition || !(competition.grades || []).includes(grade)) {
+    const matchedGrade = (competition?.grades || []).find((entry) => normalizeGradeKey(entry) === normalizeGradeKey(grade)) || "";
+    if (!competition || !matchedGrade) {
       issues.push({ sheet: "Exam Selections", row: index + 2, field: "GRADE", message: "ไม่พบรายการสอบหรือระดับชั้นไม่ตรงกับรายการ" });
       return;
     }
@@ -427,7 +430,7 @@ function parseLegacyWorkbook(workbook, catalogs) {
     const centerCode = format === "Online" ? ONLINE_CENTER_CODE : text(row["CENTER CODE · PAPER-BASED"] || row["CENTER CODE"]) || text(applicantRow["CENTER CODE · PAPER-BASED"] || applicantRow["CENTER CODE"]);
     const center = (catalogs.centerCatalog || []).find((item) => item.code === centerCode && item.active !== false);
     if (format === "Paper-Based" && !center) issues.push({ sheet: "Exam Selections", row: index + 2, field: "CENTER CODE", message: `ไม่พบศูนย์สอบรหัส ${centerCode || "ว่าง"}` });
-    selectionsByApplicant.set(applicantId, [...(selectionsByApplicant.get(applicantId) || []), { competition, grade, format, center }]);
+    selectionsByApplicant.set(applicantId, [...(selectionsByApplicant.get(applicantId) || []), { competition, grade: matchedGrade, format, center }]);
   });
   const papersByApplicant = new Map();
   paperResult.records.forEach((row, index) => {

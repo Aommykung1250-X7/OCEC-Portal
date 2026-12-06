@@ -4,9 +4,16 @@ export function finalPackageCatalogFields(round) {
   const options=getFinalPackageOptions(round.competition_id,round.round_type);
   if(!options.length)return {};
   const prices=round.final_package_prices;
+  const isUnconfirmedDraft = round.schedule_confirmed === false;
   return {
-    packagePrices: prices ? Object.fromEntries(Object.entries(prices).map(([code,value])=>[code,Number(value)/100])) : Object.fromEntries(options.map(option=>[option.code,option.defaultPrice])),
-    guestPrice: round.final_guest_price_satang == null ? 4500 : Number(round.final_guest_price_satang)/100,
+    packagePrices: prices
+      ? Object.fromEntries(Object.entries(prices).map(([code,value])=>[code,Number(value)/100]))
+      : isUnconfirmedDraft
+        ? {}
+        : Object.fromEntries(options.map(option=>[option.code,option.defaultPrice])),
+    guestPrice: round.final_guest_price_satang == null
+      ? (isUnconfirmedDraft ? null : 4500)
+      : Number(round.final_guest_price_satang)/100,
   };
 }
 

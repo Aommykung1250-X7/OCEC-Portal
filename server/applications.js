@@ -6,7 +6,10 @@ import { deleteGoogleDriveFile, downloadGoogleDriveFile, uploadGoogleDriveFile }
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipYear } from './paymentSlipFiles.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
-import { finalPackageCatalogFields,resolveStoredFinalSelection } from './finalPackages.js';
+import { computeRoundLifecycle, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
+import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
+import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
+import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
 
 const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const duplicateKey = (applicant, roundId) => createHash('sha256').update([
@@ -264,7 +267,22 @@ function invalid(message, statusCode = 400, extra = {}) {
   return error;
 }
 
-async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, requireFinalDetails = false) {
+async function hasSourcePublishedInTx(client, competitionId, year, roundType) {
+  const sourceType = getSourceRoundTypeFor(roundType);
+  if (!sourceType) return true;
+  const res = await client.query(
+    `SELECT 1 FROM results res
+     JOIN application_items ai ON ai.id = res.application_item_id
+     JOIN exam_rounds sr ON sr.id = ai.exam_round_id
+     WHERE sr.competition_id = $1 AND sr.year = $2 AND sr.round_type = $3 AND res.published_at IS NOT NULL
+     LIMIT 1`,
+    [competitionId, year, sourceType],
+  );
+  return res.rowCount > 0;
+}
+
+async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, requireFinalDetails = false, options = {}) {
+  const tempLink = options.tempLink || null;
   const roundTypes = await client.query('SELECT id,round_type FROM exam_rounds WHERE id=ANY($1::text[])', [candidate.items.map(item => item.roundId)]);
   const overseasRoundIds = new Set(roundTypes.rows.filter(round => ['FINAL','FINAL_X'].includes(round.round_type)).map(round => round.id));
   const bookingItems = candidate.items.map(item => overseasRoundIds.has(item.roundId) && item.format === 'paper'
@@ -292,10 +310,33 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     const nextRoundKey = `${round.year}::${round.round_type}`;
     if (roundKey && roundKey !== nextRoundKey) throw invalid('One application can only contain items from the same academic year and exam round');
     roundKey = nextRoundKey;
-    if (!round.active || round.final_manually_closed) throw invalid(`Exam round is closed: ${item.roundId}`);
+    if (round.round_type === 'FINAL_X' && round.competition_id !== 'bbb') throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
+    if (!round.active) throw invalid(`Exam round is closed: ${item.roundId}`);
     const openDate = dateOnly(round.open_date);
     const closeDate = dateOnly(round.close_date);
-    if (!openDate || !closeDate || today < openDate || today > closeDate) throw invalid(`Exam round is outside registration dates: ${item.roundId}`);
+    const sourcePublished = await hasSourcePublishedInTx(client, round.competition_id, round.year, round.round_type);
+    const tempLinkCoversRound = Boolean(tempLink && tempLink.exam_round_id === item.roundId);
+    if (tempLinkCoversRound) {
+      if (!sourcePublished) throw invalid(`Exam round requires published source results: ${item.roundId}`, 403);
+    } else {
+      const lifecycle = computeRoundLifecycle({
+        id: round.id,
+        competitionId: round.competition_id,
+        year: round.year,
+        roundType: round.round_type,
+        openDate,
+        closeDate,
+        examDate: dateOnly(round.exam_date),
+        scheduleConfirmed: round.schedule_confirmed,
+        manualOpenOverride: round.manual_open_override,
+        finalManuallyClosed: round.final_manually_closed,
+        sourceResultsPublished: sourcePublished,
+      }, { today });
+      if (!lifecycle.isOpen) {
+        if (lifecycle.status === 'waiting_source_results') throw invalid(`Exam round requires published source results: ${item.roundId}`, 403);
+        throw invalid(`Exam round is closed: ${item.roundId}`);
+      }
+    }
     if (item.format === 'online') {
       if (round.center_code !== '500' || !item.examEmail) throw invalid('Online exams require center 500 and an exam email');
     } else if (!overseasRoundIds.has(round.id)) {
@@ -307,11 +348,12 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     let finalGrantId = null;
     if (round.round_type === 'FINAL_X' && round.competition_id !== 'bbb') throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
     if (['FINAL', 'FINAL_X'].includes(round.round_type)) {
-      if (round.round_type === 'FINAL_X') await ensureFinalXInvitations(client);
+      await ensureFinalXInvitations(client);
       if (!candidate.sourceHeatApplicationId) throw invalid('Final registration requires an eligible previous-round application', 403);
       const invitation = await client.query(`SELECT fi.id,fg.id AS grant_id FROM final_invitations fi
         JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
-        JOIN applications heat_application ON heat_application.id=heat_item.application_id
+        JOIN applications heat_application ON heat_application.id=heat_item.application_id AND heat_application.deleted_at IS NULL
+        JOIN applicants heat_ap ON heat_ap.id=heat_application.applicant_id
         JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
         JOIN results res ON res.application_item_id=heat_item.id AND res.eligible_for_final=true AND res.published_at IS NOT NULL
         LEFT JOIN final_verification_grants fg ON fg.final_invitation_id=fi.id
@@ -321,7 +363,8 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
         WHERE fi.final_exam_round_id=$1 AND heat_application.id=$2
           AND ((heat_round.round_type='HEAT' AND heat_application.source='self' AND heat_application.owner_user_id=$3)
             OR (heat_round.round_type='FINAL' AND heat_application.source IN ('final','self') AND heat_application.owner_user_id=$3)
-            OR (heat_application.source='school' AND fg.id IS NOT NULL))
+            OR (heat_application.source='school' AND fg.id IS NOT NULL)
+            OR ($9::text IS NOT NULL AND (lower(heat_ap.contact_email)=lower($9) OR ($10::uuid IS NOT NULL AND heat_item.id=$10::uuid))))
           AND (
             NOT EXISTS (
               SELECT 1 FROM result_import_batches rb_any
@@ -348,14 +391,25 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
             OR (heat_round.round_type='FINAL' AND $8::text='FINAL_X' AND heat_round.competition_id='bbb'
               AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'))
           AND heat_round.competition_id=$4 AND ($5::uuid IS NULL OR heat_item.id=$5::uuid) AND fi.claimed_application_id IS NULL
-        LIMIT 1 FOR UPDATE OF fi`, [item.roundId, candidate.sourceHeatApplicationId, ownerId, round.competition_id, candidate.sourceApplicationItemId || null, finalGrantHash(finalGrantToken), round.year, round.round_type]);
+        LIMIT 1 FOR UPDATE OF fi`, [
+          item.roundId,
+          candidate.sourceHeatApplicationId,
+          ownerId,
+          round.competition_id,
+          candidate.sourceApplicationItemId || null,
+          finalGrantHash(finalGrantToken),
+          round.year,
+          round.round_type,
+          tempLinkCoversRound ? tempLink.recipient_email : null,
+          tempLinkCoversRound ? (tempLink.source_application_item_id || null) : null,
+        ]);
       if (!invitation.rowCount) throw invalid('This application is not eligible for the selected Final round', 403);
       finalInvitationId = invitation.rows[0].id;
       finalGrantId = invitation.rows[0].grant_id;
     }
     const key = duplicateKey(candidate.applicant, item.roundId);
     const duplicate = await client.query(`SELECT ai.application_id, a.owner_user_id FROM application_items ai
-      JOIN applications a ON a.id=ai.application_id WHERE ai.duplicate_key=$1`, [key]);
+      JOIN applications a ON a.id=ai.application_id WHERE ai.duplicate_key=$1 AND a.deleted_at IS NULL`, [key]);
     if (duplicate.rowCount) throw invalid('Duplicate application', 409, { existingApplicationId: duplicate.rows[0].owner_user_id === ownerId ? duplicate.rows[0].application_id : null });
     const isFinal = ['FINAL','FINAL_X'].includes(round.round_type);
     if (!isFinal && (item.packageCode || item.shirtSize || item.guests?.length)) throw invalid('แพ็กเกจและ Guest ใช้เฉพาะรอบ Final');
@@ -370,11 +424,11 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
   return { items: resolved, papers: papers.rows };
 }
 
-async function insertDraft(client, candidate, ownerId, source, batchId = null, status = 'draft', finalGrantToken = null) {
-  const { items, papers } = await resolveDraft(client, candidate, ownerId, finalGrantToken, status !== 'draft');
-  const hasFinal=items.some(({round})=>['FINAL','FINAL_X'].includes(round.round_type));
+async function insertDraft(client, candidate, ownerId, source, batchId = null, status = 'draft', finalGrantToken = null, options = {}) {
+  const { items, papers } = await resolveDraft(client, candidate, ownerId, finalGrantToken, status !== 'draft', options);
+  const hasFinal = items.some(({ round }) => ['FINAL', 'FINAL_X'].includes(round.round_type));
   if (status !== 'draft' && hasFinal && source !== 'final') throw invalid('Final registration requires the Final flow', 403);
-  if (status !== 'draft' && hasFinal && !candidate.certificatePhoto) throw invalid('กรุณาแนบรูปสำหรับเกียรติบัตรก่อนส่งใบสมัคร Final');
+  if (status !== 'draft' && hasFinal && !candidate.certificatePhoto) throw invalid('กรุณาแนบรูปนักเรียนก่อนส่งใบสมัคร Final / Final X');
   if (items.some(({ finalGrantId }) => finalGrantId) && items.length !== 1) throw invalid('Verify each school Final exam separately', 403);
   const p = candidate.applicant;
   const applicant = await client.query(`INSERT INTO applicants(first_name_en,middle_name_en,last_name_en,first_name_th,last_name_th,date_of_birth,school_name,contact_email,contact_phone,address,gender,certificate_school_name)
@@ -383,11 +437,14 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
   const paperTotal = papers.reduce((sum, paper) => sum + paper.price_satang, 0);
   const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, candidate.sourceHeatApplicationId || null, Boolean(candidate.marketingConsent)]);
-  for (const { input, round, fee, key, finalInvitationId, finalGrantId,finalSelection } of items) {
-    const snapshot = { competitionId: round.competition_id, competition: round.competition_name, short: round.short_name, roundId: round.id, roundTitle: round.title, year: round.year, grade: round.grade_label, center: { id: round.center_id, code: round.center_code, name: round.center_name }, format: input.format, fee: money(fee), ...(finalSelection ? {package:{code:finalSelection.code,label:finalSelection.label,basePrice:finalSelection.basePrice,guestPrice:finalSelection.guestPrice}} : {}) };
+  for (const { input, round, fee, key, finalInvitationId, finalGrantId, finalSelection } of items) {
+    const centerName = ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online'
+      ? (String(round.venue_name || '').trim() || round.center_name)
+      : round.center_name;
+    const snapshot = { competitionId: round.competition_id, competition: round.competition_name, short: round.short_name, roundId: round.id, roundTitle: round.title, year: round.year, grade: round.grade_label, venueName: round.venue_name || null, center: { id: round.center_id, code: round.center_code, name: centerName }, format: input.format, fee: money(fee), ...(finalSelection ? {package:{code:finalSelection.code,label:finalSelection.label,basePrice:finalSelection.basePrice,guestPrice:finalSelection.guestPrice}} : {}) };
     await client.query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,online_exam_email,fee_satang,snapshot,duplicate_key,shirt_size,final_package_code,final_package_price_satang,final_guest_price_satang,final_guests)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [application.rows[0].id, input.roundId, input.gradeId, input.format, input.centerId, input.format === 'online' ? input.examEmail : null, fee, snapshot, key,
-        finalSelection?.shirtSize || null,finalSelection?.code || null,finalSelection ? Math.round(finalSelection.basePrice*100) : null,finalSelection ? Math.round(finalSelection.guestPrice*100) : null,JSON.stringify(finalSelection?.guests || [])]);
+        finalSelection?.shirtSize || null, finalSelection?.code || null, finalSelection ? Math.round(finalSelection.basePrice*100) : null, finalSelection ? Math.round(finalSelection.guestPrice*100) : null, JSON.stringify(finalSelection?.guests || [])]);
     if (finalInvitationId && status !== 'draft') {
       const claimed = await client.query('UPDATE final_invitations SET claimed_application_id=$1 WHERE id=$2 AND claimed_application_id IS NULL', [application.rows[0].id, finalInvitationId]);
       if (!claimed.rowCount) throw invalid('Final eligibility was already used by another application', 409);
@@ -401,9 +458,10 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
   for (const paper of papers) {
     await client.query('INSERT INTO application_past_papers(application_id,past_paper_id,price_satang,snapshot) VALUES($1,$2,$3,$4)', [application.rows[0].id, paper.id, paper.price_satang, { title: paper.title, detail: paper.detail, price: money(paper.price_satang) }]);
   }
-  await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'application', application.rows[0].id, status === 'draft' ? 'create_draft' : 'submit', { source, registration: money(registration), papers: money(paperTotal), status }]);
+  await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'application', application.rows[0].id, status === 'draft' ? 'create_draft' : 'submit', { source, registration: money(registration), papers: money(paperTotal), status, ...(options.tempLink ? { tempLinkId: options.tempLink.id } : {}) }]);
   return {
     id: application.rows[0].id,
+    hasFinal,
     total: money(registration + paperTotal),
     emailSummary: {
       id: application.rows[0].id,
@@ -412,10 +470,11 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
         firstNameTh: p.firstNameTh || '', lastNameTh: p.lastNameTh || '', gender: p.gender || '', dateOfBirth: p.dateOfBirth,
         schoolName: p.schoolName.trim(), email: p.contactEmail.trim(), phone: p.contactPhone.trim(), address: p.address || {},
       },
-      items: items.map(({ input, round, fee,finalSelection }) => ({
+      items: items.map(({ input, round, fee, finalSelection }) => ({
         competition: round.competition_name, short: round.short_name, subject: round.competition_subject,
         round: round.title, year: round.year, grade: round.grade_label,
-        format: input.format === 'online' ? 'Online Exam' : 'Paper-Based', center: round.center_name,
+        format: input.format === 'online' ? 'Online Exam' : 'Paper-Based',
+        center: ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online' ? (String(round.venue_name || '').trim() || round.center_name) : round.center_name,
         examEmail: input.format === 'online' ? input.examEmail : '', feeSatang: fee,
         ...(finalSelection ? {packageName:finalSelection.label,packageFee:finalSelection.basePrice,guests:finalSelection.guests,guestUnitPrice:finalSelection.guestPrice,guestsTotal:finalSelection.guestTotal,shirtSize:finalSelection.shirtSize} : {}),
       })),
@@ -470,16 +529,29 @@ function parsePaymentSlip(slip) {
   return { buffer, fileName, mimeType, sha256: createHash('sha256').update(buffer).digest('hex') };
 }
 
-async function createPaymentWithSlip(client, { applicationId = null, batchId = null, expectedSatang, slip, ownerId, owner }) {
-  const payment = await client.query(`INSERT INTO payments(application_id,school_batch_id,expected_satang,status)
-    VALUES($1,$2,$3,'pending') RETURNING id`, [applicationId, batchId, expectedSatang]);
+async function activePaymentAccountIdForGroup(client, formGroup = 'heat') {
+  const column = formGroup === 'final' ? 'show_in_final_form' : 'show_in_heat_form';
+  const res = await client.query(
+    `SELECT id FROM payment_accounts WHERE active=true AND ${column}=true ORDER BY id LIMIT 1`,
+  );
+  if (res.rowCount) return res.rows[0].id;
+  const fallback = await client.query(
+    'SELECT id FROM payment_accounts WHERE active=true AND show_in_form=true ORDER BY id LIMIT 1',
+  );
+  return fallback.rows[0]?.id || null;
+}
+
+async function createPaymentWithSlip(client, { applicationId = null, batchId = null, expectedSatang, slip, ownerId, owner, formGroup = 'heat' }) {
+  const paymentAccountId = await activePaymentAccountIdForGroup(client, formGroup);
+  const payment = await client.query(`INSERT INTO payments(application_id,school_batch_id,expected_satang,payment_account_id,status)
+    VALUES($1,$2,$3,$4,'pending') RETURNING id`, [applicationId, batchId, expectedSatang, paymentAccountId]);
   const slipRecord = await createAndUploadPaymentSlip(client, {
     paymentId: payment.rows[0].id,
     slip,
     owner,
     uploadedBy: ownerId,
   });
-  return { paymentId: payment.rows[0].id, driveFileId: slipRecord.driveFileId };
+  return { paymentId: payment.rows[0].id, paymentAccountId, driveFileId: slipRecord.driveFileId };
 }
 
 async function nextPaymentSlipFileName(client, displayName, mimeType) {
@@ -531,19 +603,42 @@ async function createAndUploadPaymentSlip(client, { paymentId, slip, owner, uplo
   }
 }
 
-export async function submitIndividualApplication(candidate, ownerId, finalGrantToken = null) {
+export async function submitIndividualApplication(candidate, ownerId, finalGrantToken = null, options = {}) {
   const slip = parsePaymentSlip(candidate.slip);
   const photo = candidate.certificatePhoto ? parseCertificatePhoto(candidate.certificatePhoto) : null;
   let uploadedFileId = '';
-  const uploadedPhotoIds=[];
+  const uploadedPhotoIds = [];
   try {
     return await transaction(async (client) => {
+      let tempLink = null;
+      if (candidate.tempLinkToken) {
+        let userEmail = options.userEmail || '';
+        let isAdmin = Boolean(options.isAdmin);
+        if (!userEmail && ownerId) {
+          const userRow = (await client.query('SELECT email, is_admin FROM users WHERE id=$1', [ownerId])).rows[0];
+          userEmail = userRow?.email || '';
+          isAdmin = Boolean(userRow?.is_admin);
+        }
+        tempLink = await lockAndVerifyTempLinkInTx(client, candidate.tempLinkToken, {
+          roundIds: (candidate.items || []).map((item) => item.roundId),
+          userEmail,
+          isAdmin,
+        });
+      }
       const source = candidate.source === 'final' ? 'final' : candidate.source === 'guest' ? 'guest' : 'self';
-      const application = await insertDraft(client, candidate, ownerId, source, null, 'pending', finalGrantToken);
+      const application = await insertDraft(client, candidate, ownerId, source, null, 'pending', finalGrantToken, { tempLink });
       const totalSatang = Math.round(application.total * 100);
-      const payment = await createPaymentWithSlip(client, { applicationId: application.id, expectedSatang: totalSatang, slip, ownerId, owner: candidate.applicant });
+      const payment = await createPaymentWithSlip(client, {
+        applicationId: application.id,
+        expectedSatang: totalSatang,
+        slip,
+        ownerId,
+        owner: candidate.applicant,
+        formGroup: application.hasFinal ? 'final' : 'heat',
+      });
       uploadedFileId = payment.driveFileId;
-      if(photo)await uploadInitialCertificatePhoto(client,application.id,photo,ownerId,uploadedPhotoIds);
+      if (photo) await uploadInitialCertificatePhoto(client, application.id, photo, ownerId, uploadedPhotoIds);
+      if (tempLink) await consumeTempLinkInTx(client, tempLink.id, application.id);
       const email = registrationEmail(application.emailSummary);
       await queueEmail(client, {
         to: candidate.applicant.contactEmail,
@@ -554,25 +649,32 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
     });
   } catch (error) {
     if (uploadedFileId) await deleteGoogleDriveFile(uploadedFileId).catch(() => {});
-    await Promise.all(uploadedPhotoIds.map(id=>deleteGoogleDriveFile(id).catch(()=>{})));
+    await Promise.all(uploadedPhotoIds.map((id) => deleteGoogleDriveFile(id).catch(() => {})));
     throw await clarifyDuplicate(error, [candidate], ownerId);
   }
 }
 
 export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
   const slip = parsePaymentSlip(batch.slip);
+  const parsedPhotos = (batch.applicants || []).map((candidate) => (
+    candidate.certificatePhoto ? parseCertificatePhoto(candidate.certificatePhoto) : null
+  ));
   let uploadedFileId = '';
+  const uploadedPhotoIds = [];
   try {
     return await transaction(async (client) => {
       const schoolBatch = await client.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
         VALUES($1,$2,$3,$4,0,'pending') RETURNING id`, [ownerId, coordinatorEmail, batch.schoolName.trim(), batch.source]);
       const applicationIds = [];
       let totalSatang = 0;
-      for (const candidate of batch.applicants) {
+      for (const [index, candidate] of batch.applicants.entries()) {
         if (normalize(candidate.applicant.schoolName) !== normalize(batch.schoolName)) throw invalid('School name must be the same for all applicants in a batch');
         const application = await insertDraft(client, candidate, ownerId, 'school', schoolBatch.rows[0].id, 'pending');
         applicationIds.push(application.id);
         totalSatang += Math.round(application.total * 100);
+        if (parsedPhotos[index]) {
+          await uploadInitialCertificatePhoto(client, application.id, parsedPhotos[index], ownerId, uploadedPhotoIds);
+        }
         const email = registrationEmail(application.emailSummary, { schoolBatchName: batch.schoolName.trim() });
         await queueEmail(client, {
           to: candidate.applicant.contactEmail,
@@ -581,14 +683,21 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
         }, `application-submitted:${application.id}`, { sensitive: true });
       }
       await client.query('UPDATE school_batches SET total_satang=$1 WHERE id=$2', [totalSatang, schoolBatch.rows[0].id]);
-      const payment = await createPaymentWithSlip(client, { batchId: schoolBatch.rows[0].id, expectedSatang: totalSatang, slip, ownerId,
-        owner: { isSchoolBatch: true, schoolName: batch.schoolName } });
+      const payment = await createPaymentWithSlip(client, {
+        batchId: schoolBatch.rows[0].id,
+        expectedSatang: totalSatang,
+        slip,
+        ownerId,
+        owner: { isSchoolBatch: true, schoolName: batch.schoolName },
+        formGroup: 'heat',
+      });
       uploadedFileId = payment.driveFileId;
       await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'school_batch', schoolBatch.rows[0].id, 'submit', { applicationIds, total: money(totalSatang), paymentId: payment.paymentId }]);
       return { id: schoolBatch.rows[0].id, applicationIds, paymentId: payment.paymentId, total: money(totalSatang) };
     });
   } catch (error) {
     if (uploadedFileId) await deleteGoogleDriveFile(uploadedFileId).catch(() => {});
+    await Promise.all(uploadedPhotoIds.map((id) => deleteGoogleDriveFile(id).catch(() => {})));
     throw await clarifyDuplicate(error, batch.applicants, ownerId);
   }
 }
@@ -1533,26 +1642,39 @@ async function assertCertificatePhotoPermission(db, applicationId, userId, _user
   assertCertificatePhotoState(application.status,await getCertificatePhotoEligibility(db, applicationId));
 }
 
-const safeFilePart = (value) => String(value || '').normalize('NFKC').trim().replace(/[^\p{L}\p{N}-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 80);
-
-function certificatePhotoFileName(application,item,extension) {
-  const final=['FINAL','FINAL_X'].includes(item.round_type);
-  const parts=final ? [application.first_name_en,application.last_name_en] : [item.exam_number,application.first_name_en,application.middle_name_en,application.last_name_en];
-  return `${parts.map(safeFilePart).filter(Boolean).join('_').slice(0,175-extension.length)}.${extension}`;
+function certificatePhotoFileName(application, item, mimeType, existingFileName = '') {
+  return buildCertificatePhotoFileName({
+    applicationId: application.id || item.application_id || '',
+    examNumber: item.exam_number || '',
+    firstNameEn: application.first_name_en,
+    middleNameEn: application.middle_name_en,
+    lastNameEn: application.last_name_en,
+    mimeType,
+    existingFileName,
+  });
 }
 
-async function uploadInitialCertificatePhoto(client,applicationId,photo,userId,uploadedIds) {
-  const context=await client.query(`SELECT ai.id AS application_item_id,r.year,r.round_type,c.short_name,
-    ap.first_name_en,ap.last_name_en FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
+async function uploadInitialCertificatePhoto(client, applicationId, photo, userId, uploadedIds) {
+  const context = await client.query(`SELECT ai.id AS application_item_id, ai.application_id, ai.exam_number, r.year, r.round_type, c.short_name,
+    ap.first_name_en, ap.middle_name_en, ap.last_name_en FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
     JOIN competitions c ON c.id=r.competition_id JOIN applications a ON a.id=ai.application_id
-    JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.application_id=$1`,[applicationId]);
-  if(context.rows.some(row=>!['FINAL','FINAL_X'].includes(row.round_type)))throw invalid('รูปในฟอร์มสมัครใช้เฉพาะรอบ Final');
-  for(const item of context.rows){
-    const fileName=certificatePhotoFileName(item,item,photo.extension);
-    const file=await uploadGoogleDriveFile({category:'photos',folders:[String(item.year),item.short_name,item.round_type==='FINAL_X'?'Final X':'Final'],name:fileName,mimeType:photo.mimeType,buffer:photo.buffer,appProperties:{ocecApplicationItemId:item.application_item_id}});
+    JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.application_id=$1 ORDER BY ai.id`, [applicationId]);
+  for (const item of context.rows) {
+    const fileName = certificatePhotoFileName({ ...item, id: applicationId }, item, photo.mimeType, photo.fileName);
+    const roundFolder = certificatePhotoRoundFolder(item.round_type);
+    const file = await uploadGoogleDriveFile({
+      category: 'photos',
+      folders: [String(item.year), item.short_name, roundFolder],
+      name: fileName,
+      mimeType: photo.mimeType,
+      buffer: photo.buffer,
+      appProperties: { ocecApplicationItemId: item.application_item_id },
+      folderLockClient: client,
+      folderLockTransactional: true,
+    });
     uploadedIds.push(file.id);
     await client.query(`INSERT INTO certificate_photos(application_item_id,drive_file_id,file_name,uploaded_by,mime_type,sha256,file_size,uploaded_at,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,now(),now())`,[item.application_item_id,file.id,fileName,userId,photo.mimeType,photo.sha256,photo.buffer.length]);
+      VALUES($1,$2,$3,$4,$5,$6,$7,now(),now())`, [item.application_item_id, file.id, fileName, userId, photo.mimeType, photo.sha256, photo.buffer.length]);
   }
 }
 
@@ -1562,9 +1684,16 @@ export async function uploadCertificatePhoto(applicationId, photoInput, userId, 
   const uploads = [];
   try {
     for (const item of items) {
-      const roundFolder = item.round_type === 'HEAT' ? 'Heat' : item.round_type === 'FINAL' ? 'Final' : 'Final X';
-      const fileName = certificatePhotoFileName(application,item,photo.extension);
-      const driveFile = await uploadGoogleDriveFile({ category:'photos', folders:[String(item.year), item.short_name, roundFolder], name:fileName, mimeType:photo.mimeType, buffer:photo.buffer });
+      const roundFolder = certificatePhotoRoundFolder(item.round_type);
+      const fileName = certificatePhotoFileName(application, item, photo.mimeType, photo.fileName);
+      const driveFile = await uploadGoogleDriveFile({
+        category: 'photos',
+        folders: [String(item.year), item.short_name, roundFolder],
+        name: fileName,
+        mimeType: photo.mimeType,
+        buffer: photo.buffer,
+        appProperties: { ocecApplicationItemId: item.application_item_id },
+      });
       uploads.push({ ...item, driveFileId: driveFile.id, fileName });
     }
     const oldFileIds = await transaction(async (client) => {
@@ -1619,8 +1748,42 @@ export async function downloadCertificatePhoto(applicationItemId, userId, _userE
 async function clarifyDuplicate(error, candidates, ownerId) {
   if (error.code !== '23505' || error.constraint !== 'application_items_duplicate_key_key') return error;
   const keys = candidates.flatMap((candidate) => candidate.items.map((item) => duplicateKey(candidate.applicant, item.roundId)));
-  const result = await getPool().query('SELECT a.id FROM application_items ai JOIN applications a ON a.id=ai.application_id WHERE ai.duplicate_key=ANY($1::text[]) AND a.owner_user_id=$2 LIMIT 1', [keys, ownerId]);
+  const result = await getPool().query('SELECT a.id FROM application_items ai JOIN applications a ON a.id=ai.application_id WHERE ai.duplicate_key=ANY($1::text[]) AND a.owner_user_id=$2 AND a.deleted_at IS NULL LIMIT 1', [keys, ownerId]);
   return invalid('Duplicate application', 409, { existingApplicationId: result.rows[0]?.id || null });
+}
+
+export async function deleteAdminApplication(applicationId, adminId, reason = '') {
+  const cleanReason = String(reason || '').trim().slice(0, 240);
+  return transaction(async (client) => {
+    const existing = await client.query(
+      'SELECT id, status, source, deleted_at FROM applications WHERE id=$1 FOR UPDATE',
+      [applicationId],
+    );
+    if (!existing.rowCount || existing.rows[0].deleted_at) {
+      throw invalid('ไม่พบใบสมัครที่ต้องการลบ', 404);
+    }
+    const appRow = existing.rows[0];
+    await client.query(
+      'UPDATE applications SET deleted_at=now(), deleted_by=$2, delete_reason=$3, version=version+1 WHERE id=$1',
+      [applicationId, adminId, cleanReason || null],
+    );
+    await client.query(
+      `UPDATE application_items
+       SET duplicate_key = 'deleted:' || id::text || ':' || duplicate_key
+       WHERE application_id=$1 AND duplicate_key NOT LIKE 'deleted:%'`,
+      [applicationId],
+    );
+    await client.query(
+      'UPDATE final_invitations SET claimed_application_id=NULL WHERE claimed_application_id=$1',
+      [applicationId],
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
+       VALUES($1,'application',$2,'admin_delete',$3,$4)`,
+      [adminId, applicationId, { status: appRow.status, source: appRow.source }, { deleted: true, reason: cleanReason || null }],
+    );
+    return { deleted: true, id: applicationId };
+  });
 }
 
 async function queryApplications({ userId = null, excludeDrafts = false, applicationId = null } = {}) {
@@ -1636,7 +1799,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       ai.online_exam_email, ai.fee_satang, ai.snapshot, ai.exam_number, ai.shirt_size,
       ai.final_package_code,ai.final_package_price_satang,ai.final_guest_price_satang,ai.final_guests,
       cp.file_name AS certificate_photo_file_name,cp.mime_type AS certificate_photo_mime_type,cp.uploaded_at AS certificate_photo_uploaded_at,
-      r.year AS academic_year, r.round_type, r.title AS round_title, r.exam_date, r.close_date::text AS registration_close_date,
+      r.year AS academic_year, r.round_type, r.title AS round_title, r.exam_date, r.close_date::text AS registration_close_date, r.venue_name AS round_venue_name,
       c.id AS competition_id, c.short_name, c.name AS competition_name, c.subject,
       g.label AS grade_label, ec.code AS center_code,
       coalesce(ai.snapshot->'center'->>'name', ec.name) AS center_name,
@@ -1742,7 +1905,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       packageFee:row.final_package_price_satang == null ? null : money(row.final_package_price_satang),
       guestUnitPrice:row.final_guest_price_satang == null ? null : money(row.final_guest_price_satang),
       guests:row.final_guests || [],guestsTotal:money(Number(row.final_guest_price_satang || 0)*(row.final_guests || []).length),
-      center: row.center_name, centerId: row.center_id, centerCode: row.center_code, centerSnapshot,
+      center: row.center_name, centerId: row.center_id, centerCode: row.center_code, centerSnapshot, venueName: row.round_venue_name || '',
       roundId: row.exam_round_id, roundType: row.round_type, examDate: row.exam_date?.toISOString?.().slice(0, 10) || row.exam_date || '', closeDate: row.registration_close_date || '', examNumber: row.exam_number || '',
       certificatePhoto: row.certificate_photo_file_name ? { name: row.certificate_photo_file_name, type: row.certificate_photo_mime_type, uploadedAt: row.certificate_photo_uploaded_at?.toISOString?.() || row.certificate_photo_uploaded_at, url: `/api/certificate-photos/${row.application_item_id}` } : null,
     });
@@ -1865,7 +2028,7 @@ export async function searchPublicApplicationStatuses(name) {
         JOIN competitions c ON c.id=r.competition_id JOIN grade_catalog g ON g.id=ai.grade_id
         WHERE ai.application_id=a.id),'') AS exam
     FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
-    WHERE a.status <> 'draft'
+    WHERE a.status <> 'draft' AND a.deleted_at IS NULL
       AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g')) LIKE $1 ESCAPE '!'
     ORDER BY a.submitted_at DESC LIMIT 100`, [`%${escapedName}%`]);
   return result.rows.map((row) => ({

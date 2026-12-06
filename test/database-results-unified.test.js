@@ -51,8 +51,8 @@ if (!databaseUrl) {
       [`u-own-${run}`, `u-own-${run}@example.test`, `u-adm-${run}`, `u-adm-${run}@example.test`],
     );
     const [ownerId, adminId] = users.rows.map((r) => r.id);
-    const p1 = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
-    const p2 = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 2'")).rows[0].id;
+    const p1 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
+    const p2 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
 
     // Keep this catalog separate from other suites when they share a test database.
@@ -120,23 +120,23 @@ if (!databaseUrl) {
 
     // Publish BBB Heat, TIMO Heat, HKISO Heat; leave HKICO Heat as draft only
     await importResultRows(bbbHeatId, 'bbb.xlsx', [
-      { candidateNo: examNo, grade: 'Primary 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: '1ST AWARD' },
-      { candidateNo: ineligibleNo, grade: 'Primary 1', schoolName: 'Zero School', candidateName: `${ineligibleApplicant.firstNameEn} Candidate`, award: 'MERIT AWARD' },
+      { candidateNo: examNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: '1ST AWARD' },
+      { candidateNo: ineligibleNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${ineligibleApplicant.firstNameEn} Candidate`, award: 'MERIT AWARD' },
     ], adminId);
     await publishResultBatch(bbbHeatId, adminId);
 
     await importResultRows(timoHeatId, 'timo.xlsx', [
-      { candidateNo: examNo, grade: 'Primary 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
+      { candidateNo: examNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
     ], adminId);
     await publishResultBatch(timoHeatId, adminId);
 
     await importResultRows(hkisoHeatId, 'hkiso.xlsx', [
-      { candidateNo: examNo, grade: 'Primary 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'SILVER AWARD' },
+      { candidateNo: examNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'SILVER AWARD' },
     ], adminId);
     await publishResultBatch(hkisoHeatId, adminId);
 
     await importResultRows(draftHeatId, 'hkico-draft.xlsx', [
-      { candidateNo: unpublishedNo, grade: 'Primary 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
+      { candidateNo: unpublishedNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
     ], adminId);
 
     // Exact match WITH leading zeros succeeds and returns all 3 published cards
@@ -213,9 +213,9 @@ if (!databaseUrl) {
       sessionCookieFor(strangerId),
     ]);
 
-    const p1 = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
-    const p2 = (await db.query("SELECT id FROM grade_catalog WHERE label='Primary 2'")).rows[0].id;
-    const s1 = (await db.query("SELECT id FROM grade_catalog WHERE label='Secondary 1'")).rows[0].id;
+    const p1 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
+    const p2 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2'")).rows[0].id;
+    const s1 = (await db.query("SELECT id FROM grade_catalog WHERE label='SECONDARY 1'")).rows[0].id;
     const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
 
     const heatRoundId = `bbb-heat-g-${run}`;
@@ -228,7 +228,7 @@ if (!databaseUrl) {
       ($3,'bbb','BBB Final X Grade','2569','FINAL_X',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,true,true)`,
     [heatRoundId, finalRoundId, finalXRoundId]);
 
-    // Heat supports Primary 1; Final supports Primary 1 + Primary 2 (NOT Secondary 1); Final X supports ONLY Primary 2 (NOT Primary 1!)
+    // Heat supports PRIMARY 1; Final supports PRIMARY 1 + PRIMARY 2 (NOT SECONDARY 1); Final X supports ONLY PRIMARY 2 (NOT PRIMARY 1!)
     await db.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$4),($2,$4),($2,$5),($3,$5)', [heatRoundId, finalRoundId, finalXRoundId, p1, p2]);
     await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$4),($2,$4),($3,$4)', [heatRoundId, finalRoundId, finalXRoundId, centerId]);
 
@@ -256,8 +256,8 @@ if (!databaseUrl) {
     const schoolHeatItemId = (await db.query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1 RETURNING id', [schoolHeatId, schoolExamNo])).rows[0].id;
 
     await importResultRows(heatRoundId, 'heat-g.xlsx', [
-      { candidateNo: selfExamNo, grade: 'Primary 1', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student`, award: '1ST AWARD' },
-      { candidateNo: schoolExamNo, grade: 'Primary 1', schoolName: 'School Grade Academy', candidateName: `${schoolApplicant.firstNameEn} Student`, award: '2ND AWARD' },
+      { candidateNo: selfExamNo, grade: 'PRIMARY 1', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student`, award: '1ST AWARD' },
+      { candidateNo: schoolExamNo, grade: 'PRIMARY 1', schoolName: 'School Grade Academy', candidateName: `${schoolApplicant.firstNameEn} Student`, award: '2ND AWARD' },
     ], adminId);
     await publishResultBatch(heatRoundId, adminId);
 
@@ -279,7 +279,7 @@ if (!databaseUrl) {
       });
       assert.equal(strangerSubmit.statusCode, 403);
 
-      // Unsupported destination grade (Secondary 1 is not in finalRoundId) MUST be rejected with 400!
+      // Unsupported destination grade (SECONDARY 1 is not in finalRoundId) MUST be rejected with 400!
       const badGradeSubmit = await app.inject({
         method: 'POST', url: '/api/applications/submit', headers: { cookie: selfCookie },
         payload: {
@@ -291,7 +291,7 @@ if (!databaseUrl) {
       });
       assert.equal(badGradeSubmit.statusCode, 400);
 
-      // Self owner submits Final with NEW supported grade Primary 2 (source Heat was Primary 1)!
+      // Self owner submits Final with NEW supported grade PRIMARY 2 (source Heat was PRIMARY 1)!
       const selfFinalRes = await app.inject({
         method: 'POST', url: '/api/applications/submit', headers: { cookie: selfCookie },
         payload: {
@@ -304,13 +304,13 @@ if (!databaseUrl) {
       assert.equal(selfFinalRes.statusCode, 201, selfFinalRes.body);
       const selfFinalId = selfFinalRes.json().application.id;
 
-      // Verify NEW Final application saved Primary 2, while source Heat application & published result stayed Primary 1!
+      // Verify NEW Final application saved PRIMARY 2, while source Heat application & published result stayed PRIMARY 1!
       const newFinalItem = (await db.query('SELECT grade_id FROM application_items WHERE application_id=$1', [selfFinalId])).rows[0];
       const sourceHeatItem = (await db.query('SELECT grade_id FROM application_items WHERE id=$1', [selfHeatItemId])).rows[0];
       const sourceResult = (await db.query('SELECT snapshot_grade FROM results WHERE application_item_id=$1', [selfHeatItemId])).rows[0];
       assert.equal(newFinalItem.grade_id, p2);
       assert.equal(sourceHeatItem.grade_id, p1);
-      assert.equal(sourceResult.snapshot_grade, 'Primary 1');
+      assert.equal(sourceResult.snapshot_grade, 'PRIMARY 1');
 
       // Verify /api/results now reports nextRound.status === 'claimed' and duplicate submit is rejected!
       const claimedLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(selfExamNo)}` });
@@ -328,17 +328,17 @@ if (!databaseUrl) {
       });
       assert.ok([403, 409].includes(dupSubmit.statusCode));
 
-      // Admin Final ID import & apply still works for the Final application that changed grade to Primary 2!
+      // Admin Final ID import & apply still works for the Final application that changed grade to PRIMARY 2!
       await db.query("UPDATE applications SET status='approved' WHERE id=$1", [selfFinalId]);
       const idBatch = await importFinalIds(finalRoundId, 'final-ids.xlsx', [
-        { candidateNo: finalExamNo, grade: 'Primary 2', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student` },
+        { candidateNo: finalExamNo, grade: 'PRIMARY 2', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student` },
       ], adminId);
       assert.equal(idBatch.rows[0].matchStatus, 'matched');
       await applyFinalIds(finalRoundId, adminId);
 
       // Publish BBB Final medal result -> check Final X card & submit Final X!
       await importResultRows(finalRoundId, 'bbb-final-g.xlsx', [
-        { candidateNo: finalExamNo, grade: 'Primary 2', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student`, award: 'GOLD AWARD' },
+        { candidateNo: finalExamNo, grade: 'PRIMARY 2', schoolName: 'Self Grade School', candidateName: `${selfApplicant.firstNameEn} Student`, award: 'GOLD AWARD' },
       ], adminId);
       await publishResultBatch(finalRoundId, adminId);
 
@@ -372,7 +372,7 @@ if (!databaseUrl) {
       assert.equal(bindRes.json().choices.length, 1);
       assert.equal(bindRes.json().choices[0].sourceApplicationItemId, schoolHeatItemId);
       assert.equal(bindRes.json().choices[0].item.sourceExamNumber, schoolExamNo);
-      assert.equal(bindRes.json().choices[0].item.sourceGradeLabel, 'Primary 1');
+      assert.equal(bindRes.json().choices[0].item.sourceGradeLabel, 'PRIMARY 1');
 
       // Stranger CANNOT bind or hijack an already-bound grant cookie!
       const hijackBind = await app.inject({
@@ -381,7 +381,7 @@ if (!databaseUrl) {
       });
       assert.equal(hijackBind.statusCode, 403);
 
-      // School student submits Final with new grade Primary 2 using bound grant
+      // School student submits Final with new grade PRIMARY 2 using bound grant
       const schoolFinalRes = await app.inject({
         method: 'POST', url: '/api/applications/submit',
         headers: { cookie: `${schoolStudentCookie}; ${grantCookie}` },

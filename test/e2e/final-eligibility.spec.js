@@ -30,7 +30,7 @@ test('authenticated applicant opens the Heat form with both applicant source cho
 });
 
 test('school applicant chooses an exam verifies phone then logs in with chosen Google account', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture({ includeDecoyFinalRound: true, finalGrades: ['Primary 1', 'Primary 2'] });
+  const fixture = await createSchoolFinalFixture({ includeDecoyFinalRound: true, finalGrades: ['PRIMARY 1', 'PRIMARY 2'] });
 
   // Legacy /final/confirm URL routes seamlessly into unified /results
   await page.goto('/final/confirm');
@@ -65,11 +65,11 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   const selectedFinal = page.locator('.competition-card-selected');
   await expect(selectedFinal).toHaveCount(1);
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ระดับชั้นเดิม');
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('Primary 1');
-  await expect(selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้')).toHaveValue('Primary 1');
+  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
+  await expect(selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้')).toHaveValue('PRIMARY 1');
 
   await selectedFinal.getByRole('radio', { name: /Onsite \+ เข้าร่วมรับรางวัล/ }).check();
-  await selectedFinal.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
+  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   const examFee = (await selectedFinal.locator('.competition-fee').innerText()).match(/฿[\d,]+/)?.[0];
   expect(examFee).toBe('฿7,900');
   await expect(page.locator('.payment-total-grid > div:nth-child(2) strong')).toHaveText(examFee);
@@ -172,8 +172,8 @@ test('self applicant continues only with the Heat owner Google account and unaut
 });
 
 test('Final form allows choosing a new destination grade when original grade is unsupported and keeps Heat grade unchanged', async ({ page }) => {
-  // Original Heat grade is Primary 1, while destination Final round ONLY supports Primary 2 & Primary 3
-  const fixture = await createSchoolFinalFixture({ finalGrades: ['Primary 2', 'Primary 3'] });
+  // Original Heat grade is PRIMARY 1, while destination Final round ONLY supports PRIMARY 2 & PRIMARY 3
+  const fixture = await createSchoolFinalFixture({ finalGrades: ['PRIMARY 2', 'PRIMARY 3'] });
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   await makeHeatSelfOwned(fixture.heatApplicationId);
 
@@ -182,19 +182,19 @@ test('Final form allows choosing a new destination grade when original grade is 
   await expect(page).toHaveURL(/\/apply\/final/);
 
   const selectedFinal = page.locator('.competition-card-selected');
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('Primary 1');
+  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ไม่อยู่ในตัวเลือก');
 
   const gradeSelect = selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้');
-  // Because Primary 1 is not supported by destination round, default must be empty so applicant chooses explicitly
+  // Because PRIMARY 1 is not supported by destination round, default must be empty so applicant chooses explicitly
   await expect(gradeSelect).toHaveValue('');
-  await expect(gradeSelect).not.toContainText('Primary 1');
-  await expect(gradeSelect).toContainText('Primary 2');
-  await expect(gradeSelect).toContainText('Primary 3');
-  await gradeSelect.selectOption('Primary 2');
+  await expect(gradeSelect).not.toContainText('PRIMARY 1');
+  await expect(gradeSelect).toContainText('PRIMARY 2');
+  await expect(gradeSelect).toContainText('PRIMARY 3');
+  await gradeSelect.selectOption('PRIMARY 2');
 
   await selectedFinal.getByRole('radio', { name: /Onsite \+ เข้าร่วมรับรางวัล/ }).check();
-  await selectedFinal.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
+  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ทดสอบ');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('เปลี่ยนชั้น');
   await page.locator('input[name="gender"][value="Female"]').check();
@@ -208,17 +208,17 @@ test('Final form allows choosing a new destination grade when original grade is 
   await page.getByRole('button', { name: 'ส่งใบสมัคร', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร', exact: true })).toBeVisible();
-  await expect(page.locator('.detail-competition-list')).toContainText('Primary 2');
+  await expect(page.locator('.detail-competition-list')).toContainText('PRIMARY 2');
 
-  // Verify in PostgreSQL: new Final item has Primary 2, while original Heat item remains Primary 1
+  // Verify in PostgreSQL: new Final item has PRIMARY 2, while original Heat item remains PRIMARY 1
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
     const newAppId = new URL(page.url()).pathname.split('/').at(-1);
     const finalRow = (await db.query('SELECT g.label FROM application_items ai JOIN grade_catalog g ON g.id=ai.grade_id WHERE ai.application_id=$1', [newAppId])).rows[0];
     const heatRow = (await db.query('SELECT g.label FROM application_items ai JOIN grade_catalog g ON g.id=ai.grade_id WHERE ai.application_id=$1', [fixture.heatApplicationId])).rows[0];
-    expect(finalRow.label).toBe('Primary 2');
-    expect(heatRow.label).toBe('Primary 1');
+    expect(finalRow.label).toBe('PRIMARY 2');
+    expect(heatRow.label).toBe('PRIMARY 1');
   } finally {
     await db.end();
   }

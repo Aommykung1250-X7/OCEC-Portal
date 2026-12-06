@@ -76,7 +76,7 @@ if (!testUrl) {
     [ownerId, adminAId, adminBId] = users.rows.map((row) => row.id);
     process.env.ADMIN_EMAILS = `${users.rows[1].email},${users.rows[2].email}`;
     [adminACookie, adminBCookie] = await Promise.all([adminAId, adminBId].map(sessionFor));
-    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     centerId = (await getPool().query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     await getPool().query("UPDATE exam_rounds SET open_date=current_date-1,close_date=current_date+1,active=true,final_manually_closed=false WHERE id='bbb-heat-2569'");
     await installMockGoogleWorkspace();

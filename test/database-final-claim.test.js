@@ -34,7 +34,7 @@ if (!databaseUrl) {
       VALUES($1,$2,'Test Coordinator'),($3,$4,'Test Applicant') RETURNING id`,
     [`school-${runId}`, `school-${runId}@example.test`, `applicant-${runId}`, `applicant-${runId}@example.test`]);
     [coordinatorId, applicantId] = users.rows.map((row) => row.id);
-    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='Primary 1'")).rows[0].id;
+    gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     centerId = (await getPool().query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     const draft = await createSchoolDraft({ schoolName: 'Claim School', source: 'manual', applicants: [{
       applicant: { firstNameEn: `Claim${runId}`, middleNameEn: '', lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Claim School', contactEmail: `child-${runId}@example.test`, contactPhone: phone },

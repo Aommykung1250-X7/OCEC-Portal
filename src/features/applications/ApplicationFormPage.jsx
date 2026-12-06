@@ -7,7 +7,7 @@ import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType, readFileAsDataUrl, selectedExamDateText } from "./formUtils.js";
 import { FORM_SCHOOLS } from "./formCatalog.js";
-import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards } from "./FormOptions.jsx";
+import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { SchoolBatchForm } from "./SchoolBatchForm.jsx";
 import { FINAL_ONSITE_CENTER } from '../../../shared/finalPackages.js';
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
@@ -15,26 +15,36 @@ import { FinalPackageFields } from './FinalPackageFields.jsx';
 import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
 import { getFinalPackageOptions,resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
 
-export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, onSubmit, navigate, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {},backendEnabled = false }) {
+export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, navigate, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false }) {
   const isFinal = kind === "Final";
-  const selectedRound = (examCatalog || []).find((exam) => allowedRoundIds?.includes(exam.id));
+  const hasTempLink = Boolean(tempLinkContext?.token && tempLinkContext?.roundId);
+  const selectedRound = (examCatalog || []).find((exam) => allowedRoundIds?.includes(exam.id) || (hasTempLink && exam.id === tempLinkContext.roundId));
   const examRoundType = isFinal && selectedRound ? getExamRoundType(selectedRound) : isFinal ? "FINAL" : "HEAT";
   const finalLabel = examRoundType === "FINAL_X" ? "Final X" : "Final";
   const sourceLabel = examRoundType === "FINAL_X" ? "Final" : "Heat";
   const sourceExamNumber = prefill?.sourceExamNumber || (examRoundType === "FINAL_X" ? prefill?.finalId : prefill?.heatId) || prefill?.heatId || prefill?.finalId || "—";
-  const examYear = isFinal && prefill?.year ? prefill.year : getActiveExamYear(examCatalog, examRoundType);
-  // Final and Final X use only the exact rounds returned by the eligibility flow.
+  const examYear = hasTempLink && tempLinkContext.year
+    ? tempLinkContext.year
+    : isFinal && prefill?.year
+      ? prefill.year
+      : getActiveExamYear(examCatalog, examRoundType);
+  // Final and Final X use only the exact rounds returned by the eligibility flow (or temp link).
   const catalogCompetitions = getFormCompetitions(examCatalog, competitionCatalog, examRoundType, {
-    openOnly: !isFinal,
+    openOnly: !isFinal && !hasTempLink,
     year: examYear,
-    ...(isFinal && Array.isArray(allowedRoundIds) ? { roundIds: allowedRoundIds } : {}),
+    ...(hasTempLink
+      ? { roundIds: [tempLinkContext.roundId] }
+      : isFinal && Array.isArray(allowedRoundIds)
+        ? { roundIds: allowedRoundIds }
+        : {}),
   });
   const allowedFinalRounds = Array.isArray(allowedRoundIds) ? new Set(allowedRoundIds) : null;
   const openCompetitions = isFinal
     ? catalogCompetitions.filter((competition) => {
       const exam = examCatalog.find((entry) => entry.id === competition.roundId);
-      return Boolean(exam && exam.competitionId === competition.id && exam.year === examYear
-        && getExamRoundType(exam) === examRoundType && !exam.finalManuallyClosed
+      if (!exam || exam.competitionId !== competition.id || exam.year !== examYear || getExamRoundType(exam) !== examRoundType) return false;
+      if (hasTempLink && exam.id === tempLinkContext.roundId) return true;
+      return Boolean(!exam.finalManuallyClosed
         && isFinalConfirmationWindowOpen(exam) && (!allowedFinalRounds || allowedFinalRounds.has(exam.id)));
     })
     : catalogCompetitions;
@@ -42,7 +52,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     ? openCompetitions.filter((competition) => prefill.competitions.some((selected) => selected.id === competition.id))
     : openCompetitions;
   const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog);
-  const formPaymentAccounts = (paymentAccounts || []).filter((account) => account.active !== false && account.showInForm !== false);
+  const paymentFormGroup = isFinal ? "final" : "heat";
+  const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, paymentFormGroup);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const schools = FORM_SCHOOLS;
   const [applicationSource, setApplicationSource] = useState("self");
@@ -70,7 +81,11 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     province: prefill?.studentInformation?.province || "",
     postalCode: prefill?.studentInformation?.postalCode || "",
     phone: prefill?.studentInformation?.phone || "",
-    competitionIds: isFinal ? (prefill?.competitions || []).map((competition) => competition.id) : [],
+    competitionIds: isFinal
+      ? (prefill?.competitions || []).map((competition) => competition.id)
+      : hasTempLink && tempLinkContext?.competitionId
+        ? [tempLinkContext.competitionId]
+        : [],
     grades: isFinal
       ? Object.fromEntries((prefill?.competitions || []).map((competition) => {
         const destination = competitions.find((item) => item.id === competition.id);
@@ -193,9 +208,9 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       return;
     }
     if(isFinal){
-      if(!certificatePhoto){setSelectionError('กรุณาแนบรูปเกียรติบัตรก่อนส่งใบสมัคร');return;}
+      if(!certificatePhoto){setPaymentError('กรุณาแนบรูปนักเรียนก่อนส่งใบสมัคร');return;}
       try{for(const competition of selectedCompetitions)resolveFinalPackageSelection(competitionRound(competition),finalValue(competition.id));}
-      catch(error){setSelectionError(error.message);return;}
+      catch(error){setPaymentError(error.message);return;}
     }
     const missingCenter = !isFinal && selectedCompetitions.find((competition) => formatForCompetition(competition.id) === "Paper-Based"
       && !centersForCompetition(competition.id).some((center) => center.name === centerForCompetition(competition.id)));
@@ -240,7 +255,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     const legacyFormat = formats.size > 1 ? "Mixed" : formats.has("Online") ? "Online Exam" : "On-site";
     setIsSubmitting(true);
     try {
-      await onSubmit({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: allPastPapers.filter((paper) => form.pastPaperIds.includes(paper.id)), pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
+      await onSubmit({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: allPastPapers.filter((paper) => form.pastPaperIds.includes(paper.id)), pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
     } finally {
       setIsSubmitting(false);
     }
@@ -276,7 +291,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
         <form className="surface form-surface registration-form grid gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={submit}>
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-student">
           <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">01</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">โปรดกรอกชื่อให้ตรงกับเอกสารที่ใช้ในการสอบและการออกใบประกาศนียบัตร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
-          {!isFinal ? (
+          {!isFinal && !hasTempLink ? (
             <div className="source-choice mb-4 grid gap-2">
               <span className="field-title text-sm font-semibold text-ocec-brand">สมัครในนาม</span>
               <div className="source-choice-grid grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -324,7 +339,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                   <label className="competition-select"><input type="checkbox" checked={selected} onChange={() => toggleCompetition(competition.id)} /><span className="competition-check-mark" aria-hidden="true" /><span><strong>{competition.name}</strong><small>{competition.subject}</small><small className="competition-session"><Icon name="clock" size={12} />สอบ {formatExamSession(competitionExam)}</small></span>{isFinal ? <span className="competition-fee grid gap-1 text-right text-sm font-semibold text-ocec-brand"><small>{getFinalPackageOptions(competition.id,examRoundType).find(option=>option.code===finalValue(competition.id).packageCode)?.label || "เลือกแพ็กเกจ"}</small><strong>฿{priceForCompetition(competition).toLocaleString()}</strong></span> : <CompetitionPriceSummary selected={selected} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} />}</label>
                   {selected ? <div className="competition-card-options mt-3 grid min-w-0 grid-cols-1 gap-3 border-t border-ocec-border pt-3 min-[701px]:ml-[27px] min-[701px]:grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)]">
                     {isFinal ? <FinalPackageFields competitionId={competition.id} roundType={examRoundType} competitionLabel={competition.short} packagePrices={competitionExam?.packagePrices} guestPrice={competitionExam?.guestPrice} value={finalValue(competition.id)} onChange={value=>updateFinalSelection(competition.id,value)} /> : <CompetitionFormatPicker variant="application" competitionId={competition.id} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} onChange={(nextFormat) => updateCompetitionFormat(competition.id, nextFormat)} />}
-                    {format === "Paper-Based" ? isFinal ? <p className="col-span-full text-sm text-ocec-muted">Onsite</p> : <ApplicationField label={`ศูนย์สอบ ${competition.short}`} required className="competition-center-field col-span-full"><select value={centerForCompetition(competition.id)} onChange={(event) => updateCompetitionCenter(competition.id, event.target.value)} required><option value="">เลือกศูนย์สอบ</option>{centerForCompetition(competition.id) && !isOnlineCenter(centerForCompetition(competition.id)) && !competitionCenters.some((center) => center.name === centerForCompetition(competition.id)) ? <option value={centerForCompetition(competition.id)}>{centerForCompetition(competition.id)} · กรุณาเลือกศูนย์ที่เปิด</option> : null}{competitionCenters.map((center) => <option key={center.id} value={center.name}>{center.name}</option>)}</select>{!competitionCenters.length ? <small className="field-hint-error">ยังไม่มีศูนย์สอบที่เปิดรับสำหรับรายการนี้</small> : null}</ApplicationField> : <div className="competition-online-fields col-span-full grid min-w-0 grid-cols-1 gap-3"><ApplicationField label={`อีเมลเข้าสอบ ${competition.short}`} required className="competition-exam-email min-w-0" hint="สามารถใช้ที่อยู่อีเมลเดียวกับรายการสอบอื่นได้ หากใช้บัญชีเดียวกัน"><input type="email" autoComplete="email" value={examEmailForCompetition(competition.id)} onChange={(event) => updateCompetitionExamEmail(competition.id, event.target.value)} placeholder="student@gmail.com" required /></ApplicationField></div>}
+                    {format === "Paper-Based" ? isFinal ? <p className="col-span-full m-0 rounded-lg border border-ocec-border bg-ocec-background px-3 py-2 text-sm text-ocec-ink"><strong className="text-ocec-brand">สถานที่จัดสอบ:</strong> {competitionExam?.venueName || "Onsite"}</p> : <ApplicationField label={`ศูนย์สอบ ${competition.short}`} required className="competition-center-field col-span-full"><select value={centerForCompetition(competition.id)} onChange={(event) => updateCompetitionCenter(competition.id, event.target.value)} required><option value="">เลือกศูนย์สอบ</option>{centerForCompetition(competition.id) && !isOnlineCenter(centerForCompetition(competition.id)) && !competitionCenters.some((center) => center.name === centerForCompetition(competition.id)) ? <option value={centerForCompetition(competition.id)}>{centerForCompetition(competition.id)} · กรุณาเลือกศูนย์ที่เปิด</option> : null}{competitionCenters.map((center) => <option key={center.id} value={center.name}>{center.name}</option>)}</select>{!competitionCenters.length ? <small className="field-hint-error">ยังไม่มีศูนย์สอบที่เปิดรับสำหรับรายการนี้</small> : null}</ApplicationField> : <div className="competition-online-fields col-span-full grid min-w-0 grid-cols-1 gap-3"><ApplicationField label={`อีเมลเข้าสอบ ${competition.short}`} required className="competition-exam-email min-w-0" hint="สามารถใช้ที่อยู่อีเมลเดียวกับรายการสอบอื่นได้ หากใช้บัญชีเดียวกัน"><input type="email" autoComplete="email" value={examEmailForCompetition(competition.id)} onChange={(event) => updateCompetitionExamEmail(competition.id, event.target.value)} placeholder="student@gmail.com" required /></ApplicationField></div>}
                     {isFinal ? (() => {
                       const prefillComp = (prefill?.competitions || []).find((entry) => entry.id === competition.id);
                       const originalGrade = prefillComp?.sourceGrade || prefillComp?.grade || prefill?.sourceGrade || "";
@@ -369,11 +384,10 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong><small className="break-words text-xs leading-snug text-ocec-muted">{paper.detail}</small></span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{paper.price}</b></label>)}</div></fieldset>)}</div>
             <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">📚 ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed"><b>HKISO / HKICO:</b> English Version · <b>Big Bay Bei:</b> English + Thai Version พร้อม VDO ภาษาไทย</p><p className="my-1 text-xs leading-relaxed">เข้าใช้งานผ่าน <a className="font-semibold text-ocec-brand underline underline-offset-2" href="https://www.learnocecth.com/" target="_blank" rel="noreferrer">Learn OCEC Thailand</a> เจ้าหน้าที่จะส่งข้อมูลทางอีเมลภายใน 3–5 วันหลังยื่นใบสมัคร</p><small className="mt-1 block text-xs leading-relaxed text-ocec-muted">สามารถซื้อข้อสอบเก่าได้ทุกหมวด แม้ไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า · หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</small></div>
           </section>
-          {isFinal ? <CertificatePhotoForm value={certificatePhoto} onChange={setCertificatePhoto} images={finalShirtImages}/> : null}
           <section className="form-zone form-zone-payment min-w-0" aria-labelledby="zone-payment">
             <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">04</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-payment">Payment and Confirmation <span className="text-sm font-medium text-ocec-muted">/ ชำระเงินและยืนยัน</span></strong><small className="text-sm leading-relaxed text-ocec-muted">โปรดตรวจสอบยอดชำระเงินก่อนแนบหลักฐาน</small></div></div>
             <div className="payment-total-grid grid grid-cols-1 gap-2 min-[701px]:grid-cols-3"><div className="flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-border bg-ocec-background p-3"><span className="text-xs font-semibold text-ocec-muted-strong">ข้อสอบเก่า</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Past Papers Total</small><strong className="text-lg font-bold text-ocec-ink">฿{pastPapersTotal.toLocaleString()}</strong></div><div className="flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-border bg-ocec-background p-3"><span className="text-xs font-semibold text-ocec-muted-strong">ค่าสมัครสอบ</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Competition Registration Fee</small><strong className="text-lg font-bold text-ocec-ink">฿{(registrationFee-guestFeesTotal).toLocaleString()}</strong></div>{isFinal ? <div className="grid gap-1 rounded-xl border border-ocec-border bg-ocec-background p-3"><span className="text-xs font-semibold text-ocec-muted-strong">Guest / ผู้ติดตาม</span><strong className="text-lg font-bold text-ocec-ink">฿{guestFeesTotal.toLocaleString()}</strong></div> : null}<div className="payment-total-grand flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-accent bg-ocec-brand-soft p-3"><span className="text-xs font-semibold text-ocec-brand">ยอดที่ต้องชำระ</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Total Payment</small><strong className="text-lg font-bold text-ocec-brand">฿{totalPayment.toLocaleString()}</strong></div></div>
-            <PaymentAccountCards accounts={formPaymentAccounts} />
+            <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
               <input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
@@ -382,7 +396,30 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
             </label>
             {fileError ? <p className="inline-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{fileError}</p> : null}
-            <label className="confirm-check mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.confirmDetails} onChange={(event) => { update("confirmDetails", event.target.checked); setSelectionError(""); setPaymentError(""); }} /><span>ข้าพเจ้ารับทราบและตรวจสอบข้อมูลเรียบร้อยแล้ว และต้องการยืนยันส่งแบบฟอร์มนี้ <b className="text-red-600">*</b></span></label>
+            <div className="mt-4">
+              <CertificatePhotoForm
+                value={certificatePhoto}
+                onChange={setCertificatePhoto}
+                required={isFinal}
+                isFinal={isFinal}
+                images={finalShirtImages}
+                roundId={selectedCompetitions.length === 1 ? selectedCompetitions[0].roundId : ""}
+                shirtItems={isFinal ? selectedCompetitions.map((competition) => {
+                  const round = competitionRound(competition);
+                  const hasRoundImages = Boolean(round?.shirtImages && Object.keys(round.shirtImages).length);
+                  return {
+                    id: competition.id,
+                    roundId: competition.roundId,
+                    label: competition.short || competition.name,
+                    shirtSize: finalValue(competition.id).shirtSize || "",
+                    shirtImages: hasRoundImages ? round.shirtImages : finalShirtImages,
+                    useGlobalFallback: !hasRoundImages,
+                  };
+                }) : []}
+                onChangeShirtSize={isFinal ? (competitionId, shirtSize) => updateFinalSelection(competitionId, { ...finalValue(competitionId), shirtSize }) : null}
+              />
+            </div>
+            <label className="confirm-check mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.confirmDetails} onChange={(event) => { update("confirmDetails", event.target.checked); setSelectionError(""); setPaymentError(""); }} /><span>ข้าพเจ้ารับทราบและตรวจสอบข้อมูลเรียบร้อยแล้ว และต้องการยืนยันส่งแบบฟอร์มนี้ <b className="text-red-600">*</b></span></label>
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.marketingConsent} onChange={(event) => update("marketingConsent", event.target.checked)} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการของ OCEC Thailand และรายการแข่งขัน</span></label>
             {paymentError ? <p className="inline-error selection-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{paymentError}</p> : null}
           <div className="form-footer form-footer-submit mt-4 flex flex-col items-stretch justify-between gap-3 border-t border-ocec-border pt-4 sm:flex-row sm:items-center"><span className="inline-flex items-center gap-1.5 text-xs text-ocec-muted"><Icon name="lock" size={14} />ข้อมูลนี้ใช้เพื่อดำเนินการสมัครสอบ</span><Button type="submit" icon={isSubmitting ? undefined : "arrow"} disabled={isSubmitting}>{isSubmitting ? "กำลังส่งใบสมัคร…" : "ส่งใบสมัคร"}</Button></div>
@@ -391,7 +428,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
         <aside className="surface side-note form-side-note order-[-1] rounded-2xl border border-ocec-border bg-white p-4 shadow-portal-card sm:p-5 min-[801px]:sticky min-[801px]:top-4 min-[801px]:order-none max-[480px]:static max-[480px]:order-0">
           <span className="side-note-icon"><Icon name="shield" /></span><h3>สรุปการสมัคร</h3>
           <div className="live-total"><span>รายการสอบ</span><strong>{selectedCompetitions.length} รายการ</strong>{selectedCompetitions.map((competition) => <small key={competition.id}>{competition.short}{form.grades[competition.id] ? ` · ${form.grades[competition.id]}` : " · เลือกระดับชั้น"}</small>)}</div>
-          <div className="live-total"><span>รูปแบบสอบ</span><strong>{formatSummary}</strong>{selectedCompetitions.map((competition) => <small key={competition.id}>{competition.short} · {formatForCompetition(competition.id) === "Online" ? `Online Exam · ${examEmailForCompetition(competition.id) || "กรอกอีเมลในรายการสอบ"}` : isFinal ? "Onsite" : `Paper-Based · ${centerForCompetition(competition.id) || "เลือกศูนย์สอบ"}`}</small>)}</div>
+          <div className="live-total"><span>รูปแบบสอบ</span><strong>{formatSummary}</strong>{selectedCompetitions.map((competition) => <small key={competition.id}>{competition.short} · {formatForCompetition(competition.id) === "Online" ? `Online Exam · ${examEmailForCompetition(competition.id) || "กรอกอีเมลในรายการสอบ"}` : isFinal ? (competitionRound(competition)?.venueName || "Onsite") : `Paper-Based · ${centerForCompetition(competition.id) || "เลือกศูนย์สอบ"}`}</small>)}</div>
           <div className="live-total live-total-highlight"><span>ยอดรวมปัจจุบัน</span><strong>฿{totalPayment.toLocaleString()}</strong><small>ค่าสอบ ฿{registrationFee.toLocaleString()} + ข้อสอบเก่า ฿{pastPapersTotal.toLocaleString()}</small></div>
           <hr /><div className="side-deadline"><Icon name="calendar" /><span><small>วันสอบ</small><strong>{selectedExamDateText(examCatalog, examRoundType, examYear, form.competitionIds, competitions.filter((competition) => form.competitionIds.includes(competition.id)).map((competition) => competition.roundId))}</strong></span></div>
           <p className="side-note-small">หลังสมัคร ระบบจะส่งข้อมูลสรุปและรายละเอียดข้อสอบเก่าไปยังอีเมลที่ระบุไว้</p>

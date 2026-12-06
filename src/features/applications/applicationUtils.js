@@ -1,4 +1,5 @@
 import { isEligibleForNextRound, nextExamRoundType } from '../../../shared/examProgression.js';
+import { computeRoundLifecycle } from '../../../shared/roundLifecycle.js';
 import { getExamRoundType } from "../../examUtils.js";
 
 export const EXAM_ROUND_LABELS = { HEAT: "HEAT ROUND", FINAL: "FINAL ROUND", FINAL_X: "FINAL X" };
@@ -133,11 +134,15 @@ export function getApplicationPhone(application) {
 }
 
 export function isWithinRegistrationWindow(exam, today = getBangkokTodayISO()) {
-  return Boolean(exam?.openDate && exam?.closeDate && today >= exam.openDate && today <= exam.closeDate);
+  if (!exam) return false;
+  if (exam.lifecycle && typeof exam.lifecycle.isOpen === "boolean") return exam.lifecycle.isOpen;
+  return computeRoundLifecycle(exam, { today }).isOpen;
 }
 
 export function isFinalConfirmationWindowOpen(exam, today = getBangkokTodayISO()) {
-  return isWithinRegistrationWindow(exam, today) && !exam?.finalManuallyClosed;
+  if (!exam) return false;
+  if (exam.lifecycle && typeof exam.lifecycle.isOpen === "boolean") return exam.lifecycle.isOpen;
+  return computeRoundLifecycle(exam, { today }).isOpen;
 }
 
 export function getEligibleFinalRounds(application, examCatalog, publishedResults, today = getBangkokTodayISO()) {

@@ -45,7 +45,7 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   await expect(card).toContainText('00421');
   await expect(card).toContainText(published.name);
   await expect(card).toContainText('1ST AWARD');
-  await expect(card).toContainText('Primary 1');
+  await expect(card).toContainText('PRIMARY 1');
   await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toBeVisible();
 
   // Stripping leading zeros MUST NOT match
@@ -124,7 +124,7 @@ test('stale search responses do not overwrite the latest search and API errors d
             candidateNo: '00111',
             examNumber: '00111',
             candidateName: 'Stale Old Student',
-            grade: 'Primary 1',
+            grade: 'PRIMARY 1',
             schoolName: 'Old School',
             award: '1ST AWARD',
             eligibleForFinal: true,
@@ -153,7 +153,7 @@ test('stale search responses do not overwrite the latest search and API errors d
             candidateNo: '00222',
             examNumber: '00222',
             candidateName: 'Latest Fast Student',
-            grade: 'Primary 2',
+            grade: 'PRIMARY 2',
             schoolName: 'Latest School',
             award: 'GOLD AWARD',
             eligibleForFinal: true,

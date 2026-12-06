@@ -1,12 +1,23 @@
 import { fileURLToPath } from 'node:url';
+import { CANONICAL_GRADES, getCompetitionGradeLabels } from '../shared/competitionGrades.js';
 import { DEFAULT_CENTER_CATALOG } from '../src/centers.js';
 import { getPool, transaction } from './db.js';
 import { migrate } from './migrate.js';
 
+function bangkokOffsetIsoDate(daysOffset) {
+  const date = new Date(Date.now() + daysOffset * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 const competitions = [
-  { id: 'bbb', short: 'BBB', name: 'Big Bay Bei (BBB)', subject: 'Mathematics', grades: ['Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'Secondary 1', 'Secondary 2', 'Secondary 3', 'Senior Secondary'], start: '11:15', end: '12:30', accent: 'coral' },
-  { id: 'hkiso', short: 'HKISO', name: 'HKISO', subject: 'Science', grades: ['Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'Secondary 1', 'Secondary 2', 'Secondary 3', 'Senior Secondary'], start: '09:45', end: '10:45', accent: 'violet' },
-  { id: 'hkico', short: 'HKICO', name: 'HKICO', subject: 'Computer', grades: ['Primary 2 — Scratch', 'Primary 3 — Scratch', 'Primary 4 — Scratch', 'Primary 5 — Blockly', 'Primary 6 — Blockly', 'Secondary 1 — Blockly', 'Secondary 2 — Python', 'Secondary 3 — Python', 'Senior Secondary — Python'], start: '08:30', end: '09:30', accent: 'pink' },
+  { id: 'bbb', short: 'BBB', name: 'Big Bay Bei (BBB)', subject: 'Mathematics', grades: getCompetitionGradeLabels('bbb'), start: '11:15', end: '12:30', accent: 'coral' },
+  { id: 'hkiso', short: 'HKISO', name: 'HKISO', subject: 'Science', grades: getCompetitionGradeLabels('hkiso'), start: '09:45', end: '10:45', accent: 'violet' },
+  { id: 'hkico', short: 'HKICO', name: 'HKICO', subject: 'Computer', grades: getCompetitionGradeLabels('hkico'), start: '08:30', end: '09:30', accent: 'pink' },
 ];
 const competitionChoices = [
   ['hkimo', 'HKIMO', 'HKIMO', 'Mathematics'],
@@ -29,17 +40,35 @@ const pastPapers = [
 export async function seed() {
   await migrate();
   await transaction(async (client) => {
-    for (const [index, label] of [...new Set(competitions.flatMap((competition) => competition.grades))].entries()) {
-      await client.query('INSERT INTO grade_catalog(id, label, sort_order) VALUES($1,$2,$3) ON CONFLICT (id) DO NOTHING', [`grade-${index + 1}`, label, index + 1]);
+    for (const grade of CANONICAL_GRADES) {
+      await client.query(
+        'INSERT INTO grade_catalog(id, label, sort_order) VALUES($1,$2,$3) ON CONFLICT (label) DO UPDATE SET sort_order=EXCLUDED.sort_order',
+        [grade.id, grade.label, grade.sortOrder],
+      );
     }
     for (const center of DEFAULT_CENTER_CATALOG) {
       await client.query('INSERT INTO exam_centers(id, code, name, active) VALUES($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [center.id, center.code, center.name, center.active]);
     }
+    for (const [id, short, name, subject] of competitionChoices) {
+      await client.query('INSERT INTO competitions(id, short_name, name, subject) VALUES($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [id, short, name, subject]);
+      const labels = getCompetitionGradeLabels(id);
+      for (const [index, label] of labels.entries()) {
+        await client.query(
+          `INSERT INTO competition_grade_sets(competition_id, grade_id, sort_order)
+           SELECT $1, id, $2 FROM grade_catalog WHERE label=$3
+           ON CONFLICT (competition_id, grade_id) DO UPDATE SET sort_order=EXCLUDED.sort_order`,
+          [id, index + 1, label],
+        );
+      }
+    }
+    const todayMinus7 = bangkokOffsetIsoDate(-7);
+    const seedOpenDate = todayMinus7 < '2026-10-01' ? todayMinus7 : '2026-10-01';
+    const seedCloseDate = bangkokOffsetIsoDate(30);
+    const seedExamDate = bangkokOffsetIsoDate(45);
     for (const competition of competitions) {
-      await client.query('INSERT INTO competitions(id, short_name, name, subject) VALUES($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [competition.id, competition.short, competition.name, competition.subject]);
       const roundId = `${competition.id}-heat-2569`;
-      await client.query(`INSERT INTO exam_rounds(id, competition_id, title, year, round_type, open_date, close_date, edit_close_date, exam_date, exam_start_time, exam_end_time, is_open, accent, paper_price_satang, online_price_satang, description)
-        VALUES($1,$2,$3,'2569','HEAT','2026-10-01','2026-11-30','2026-11-30','2026-12-13',$4,$5,true,$6,75500,65500,$7) ON CONFLICT (id) DO NOTHING`, [roundId, competition.id, competition.name, competition.start, competition.end, competition.accent, `${competition.name} · HEAT ROUND · ปีการศึกษา 2569`]);
+      await client.query(`INSERT INTO exam_rounds(id, competition_id, title, year, round_type, open_date, close_date, edit_close_date, exam_date, exam_start_time, exam_end_time, schedule_confirmed, manual_open_override, is_open, accent, paper_price_satang, online_price_satang, description)
+        VALUES($1,$2,$3,'2569','HEAT',$4,$5,$5,$6,$7,$8,true,false,true,$9,75500,65500,$10) ON CONFLICT (id) DO NOTHING`, [roundId, competition.id, competition.name, seedOpenDate, seedCloseDate, seedExamDate, competition.start, competition.end, competition.accent, `${competition.name} · HEAT ROUND · ปีการศึกษา 2569`]);
       for (const grade of competition.grades) {
         await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) SELECT $1,id FROM grade_catalog WHERE label=$2 ON CONFLICT DO NOTHING', [roundId, grade]);
       }
@@ -47,14 +76,11 @@ export async function seed() {
         await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [roundId, center.id]);
       }
     }
-    for (const [id, short, name, subject] of competitionChoices) {
-      await client.query('INSERT INTO competitions(id, short_name, name, subject) VALUES($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [id, short, name, subject]);
-    }
     for (const [id, competitionId, group, title, detail, price] of pastPapers) {
       await client.query('INSERT INTO past_papers(id, competition_id, group_name, title, detail, price_satang) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING', [id, competitionId, group, title, detail, price * 100]);
     }
-    await client.query(`INSERT INTO payment_accounts(id, bank_name, account_name, account_number, category, show_in_form, active)
-      VALUES('ocec-main-account','Kasikorn Bank','บจก. โอซีอีซี (ไทยแลนด์)','219-3-78805-2','president',true,true) ON CONFLICT (id) DO NOTHING`);
+    await client.query(`INSERT INTO payment_accounts(id, bank_name, account_name, account_number, category, show_in_form, show_in_heat_form, show_in_final_form, active)
+      VALUES('ocec-main-account','Kasikorn Bank','บจก. โอซีอีซี (ไทยแลนด์)','219-3-78805-2','president',true,true,true,true) ON CONFLICT (id) DO NOTHING`);
   });
   process.stdout.write('Seed catalog ready\n');
 }

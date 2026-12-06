@@ -45,7 +45,7 @@ if (!testUrl) {
       VALUES($1,$2,'Test Admin',true) RETURNING id`, [`test-admin-${runId}`, adminEmail]);
     adminId = admin.rows[0].id;
     process.env.ADMIN_EMAILS = adminEmail;
-    const grade = await getPool().query("SELECT id FROM grade_catalog WHERE label='Primary 1' LIMIT 1");
+    const grade = await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1' LIMIT 1");
     gradeId = grade.rows[0].id;
     await getPool().query(`UPDATE exam_rounds SET open_date=(now() AT TIME ZONE 'Asia/Bangkok')::date - 1,
       close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1, active=true,
@@ -78,7 +78,7 @@ if (!testUrl) {
     const heat = catalog.exams.find(({ id }) => id === 'bbb-heat-2569');
     assert.ok(heat);
     assert.equal(heat.isOpen, true);
-    assert.ok(heat.gradeOptions.includes('Primary 1'));
+    assert.ok(heat.gradeOptions.includes('PRIMARY 1'));
     assert.ok(heat.centerIds.includes('center-554'));
   });
 
@@ -532,7 +532,7 @@ if (!testUrl) {
       assert.equal((await syncGoogleWorkspaceSheetItem(item.rows[0].id)).outcome, 'updated');
       assert.ok(sheetRows[0].includes('Outage Test School'));
       const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-      const selection = { year, competition: 'BBB', grade: 'Primary 1', startDate: today, endDate: today };
+      const selection = { year, competition: 'BBB', grade: 'PRIMARY 1', startDate: today, endDate: today };
       const outside = await addFilteredApplicationsToMockSheet({ ...selection, startDate: '2000-01-01', endDate: '2000-01-01' });
       assert.equal(outside.selected, 0);
       assert.equal(mockRows.length, 0);
@@ -634,7 +634,7 @@ if (!testUrl) {
       await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=$1', ['hkico-heat-2569']);
       const draft = await createIndividualDraft(candidate('ClosedRound'), ownerId);
       const currentItem = await getPool().query(`SELECT id,exam_round_id,grade_id,center_id FROM application_items WHERE application_id=$1`, [draft.id]);
-      const closedGrade = await getPool().query("SELECT id FROM grade_catalog WHERE label='Primary 2 — Scratch'");
+      const closedGrade = await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2 - Scratch'");
       await assert.rejects(updateAdminApplication(draft.id, {
         profile: { firstNameEn: `Test${runId}ClosedRound`, lastNameEn: 'Candidate', schoolName: 'Test School',
           contactEmail: `closedround-${runId}@example.test`, contactPhone: '0812345678', address: {} },
@@ -882,7 +882,7 @@ if (!testUrl) {
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [application.id]);
     const item = await getPool().query("UPDATE application_items SET exam_number='5549001' WHERE application_id=$1 RETURNING id", [application.id]);
     const rows = [{
-      candidateNo: '5549001', grade: 'Primary 1', schoolName: 'Wrong School',
+      candidateNo: '5549001', grade: 'PRIMARY 1', schoolName: 'Wrong School',
       candidateName: `${input.applicant.firstNameEn} Candidate`, award: '1ST AWARD',
     }];
     const imported = await importResultRows(roundId, 'results.xlsx', rows, adminId);
@@ -913,7 +913,7 @@ if (!testUrl) {
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [finalApplication.id]);
     await getPool().query('UPDATE final_invitations SET claimed_application_id=$1 WHERE heat_application_item_id=$2 AND final_exam_round_id=$3', [finalApplication.id, publishedHeat.itemId, publishedHeat.finalRoundId]);
     const imported = await importFinalIds(publishedHeat.finalRoundId, 'final-matched.xlsx', [{
-      candidateNo: 'F-5540001', grade: 'Primary 1', schoolName: 'Test School',
+      candidateNo: 'F-5540001', grade: 'PRIMARY 1', schoolName: 'Test School',
       candidateName: `${input.applicant.firstNameEn} Candidate`,
     }], adminId);
     assert.equal(imported.rows[0].matchStatus, 'matched');
@@ -977,7 +977,7 @@ if (!testUrl) {
     const roundIds = ['bbb-heat-2569', 'hkiso-heat-2569', 'hkico-heat-2569'];
     const priorRounds = await getPool().query(`SELECT id,open_date::text,close_date::text,final_manually_closed,is_open
       FROM exam_rounds WHERE id=ANY($1::text[])`, [roundIds]);
-    const labels = ['Primary 1', 'Primary 2', 'Primary 2 — Scratch'];
+    const labels = ['PRIMARY 1', 'PRIMARY 2', 'PRIMARY 2 - Scratch'];
     const gradeRows = await getPool().query('SELECT id,label FROM grade_catalog WHERE label=ANY($1::text[])', [labels]);
     const gradeIds = Object.fromEntries(gradeRows.rows.map(({ id, label }) => [label, id]));
     assert.equal(priorRounds.rowCount, 3, 'all three seeded Heat rounds are available');
@@ -988,9 +988,9 @@ if (!testUrl) {
         final_manually_closed=false,is_open=true WHERE id=ANY($1::text[])`, [roundIds]);
       const input = candidate('MultiItemNumbers');
       input.items = [
-        { roundId: roundIds[0], gradeId: gradeIds['Primary 1'], format: 'paper', centerId: 'center-554' },
-        { roundId: roundIds[1], gradeId: gradeIds['Primary 2'], format: 'paper', centerId: 'center-554' },
-        { roundId: roundIds[2], gradeId: gradeIds['Primary 2 — Scratch'], format: 'paper', centerId: 'center-554' },
+        { roundId: roundIds[0], gradeId: gradeIds['PRIMARY 1'], format: 'paper', centerId: 'center-554' },
+        { roundId: roundIds[1], gradeId: gradeIds['PRIMARY 2'], format: 'paper', centerId: 'center-554' },
+        { roundId: roundIds[2], gradeId: gradeIds['PRIMARY 2 - Scratch'], format: 'paper', centerId: 'center-554' },
       ];
       input.pastPaperIds = [];
       const application = await createIndividualDraft(input, ownerId);

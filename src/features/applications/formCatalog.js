@@ -1,7 +1,9 @@
+import { getCompetitionGradeLabels } from "../../../shared/competitionGrades.js";
+
 export const FORM_COMPETITIONS = [
-  { id: "bbb", short: "BBB", name: "Big Bay Bei (BBB)", subject: "Mathematics", grades: ["Primary 1", "Primary 2", "Primary 3", "Primary 4", "Primary 5", "Primary 6", "Secondary 1", "Secondary 2", "Secondary 3", "Senior Secondary"] },
-  { id: "hkiso", short: "HKISO", name: "HKISO", subject: "Science", grades: ["Primary 2", "Primary 3", "Primary 4", "Primary 5", "Primary 6", "Secondary 1", "Secondary 2", "Secondary 3", "Senior Secondary"] },
-  { id: "hkico", short: "HKICO", name: "HKICO", subject: "Computer", grades: ["Primary 2 — Scratch", "Primary 3 — Scratch", "Primary 4 — Scratch", "Primary 5 — Blockly", "Primary 6 — Blockly", "Secondary 1 — Blockly", "Secondary 2 — Python", "Secondary 3 — Python", "Senior Secondary — Python"] },
+  { id: "bbb", short: "BBB", name: "Big Bay Bei (BBB)", subject: "Mathematics", grades: getCompetitionGradeLabels("bbb") },
+  { id: "hkiso", short: "HKISO", name: "HKISO", subject: "Science", grades: getCompetitionGradeLabels("hkiso") },
+  { id: "hkico", short: "HKICO", name: "HKICO", subject: "Computer", grades: getCompetitionGradeLabels("hkico") },
 ];
 
 export const DEFAULT_GRADE_CATALOG = [...new Set(FORM_COMPETITIONS.flatMap((competition) => competition.grades))];

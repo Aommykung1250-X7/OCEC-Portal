@@ -5,7 +5,7 @@ import { closeFixtures, createSchoolFinalFixture, makeHeatSelfOwned } from './fi
 test.afterAll(closeFixtures);
 
 test('BBB Final medal holder sees the Final X invitation and opens the correct prefilled registration form', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture({ examNumber: '00881', finalGrades: ['Primary 1', 'Primary 2'] });
+  const fixture = await createSchoolFinalFixture({ examNumber: '00881', finalGrades: ['PRIMARY 1', 'PRIMARY 2'] });
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   const ownerId = await makeHeatSelfOwned(fixture.heatApplicationId);
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -39,7 +39,7 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await expect(page.locator('.final-source-banner')).toContainText('00881');
   await expect(page.getByText(/ข้อมูลจากใบสมัครรอบ Final/)).toBeVisible();
   await expect(page.locator('.competition-card-selected')).toHaveCount(1);
-  await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('Primary 1');
-  await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('Primary 1');
+  await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('PRIMARY 1');
+  await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
 });

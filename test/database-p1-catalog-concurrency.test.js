@@ -48,7 +48,7 @@ if (!testUrl) {
       await app.inject({ method: 'PUT', url: '/api/admin/catalog', headers: { cookie: admin.cookie }, payload: { ...catalogWithoutRevision, exams: validExams } }),
       await app.inject({ method: 'PUT', url: '/api/admin/catalog/options', headers: { cookie: admin.cookie }, payload: { competitions: catalog.competitions, grades: catalog.grades, centers: catalog.centers, pastPapers: catalog.pastPapers } }),
       await app.inject({ method: 'PUT', url: '/api/admin/payment-accounts', headers: { cookie: admin.cookie }, payload: { paymentAccounts: catalog.paymentAccounts } }),
-      await app.inject({ method: 'POST', url: '/api/admin/exams', headers: { cookie: admin.cookie }, payload: { exams: [{ id: `missing-rev-${runId}`, competitionId: 'timo', roundType: 'HEAT', title: 'No Rev', year: '2569', openDate: '2026-01-01', closeDate: '2026-12-31', gradeOptions: ['Primary 1'], centerIds: ['center-554'], prices: { paperBased: 700, onlineExam: 600 } }] } }),
+      await app.inject({ method: 'POST', url: '/api/admin/exams', headers: { cookie: admin.cookie }, payload: { exams: [{ id: `missing-rev-${runId}`, competitionId: 'timo', roundType: 'HEAT', title: 'No Rev', year: '2569', openDate: '2026-01-01', closeDate: '2026-12-31', gradeOptions: ['PRIMARY 1'], centerIds: ['center-554'], prices: { paperBased: 700, onlineExam: 600 } }] } }),
       await app.inject({ method: 'PATCH', url: '/api/admin/exams/bbb-heat-2569', headers: { cookie: admin.cookie }, payload: { prices: { paperBased: 888, onlineExam: 777 } } }),
       await app.inject({ method: 'DELETE', url: '/api/admin/exams/bbb-heat-2569', headers: { cookie: admin.cookie } }),
     ];
@@ -142,7 +142,7 @@ if (!testUrl) {
           year: '2569',
           openDate: '2026-01-01',
           closeDate: '2026-10-15',
-          gradeOptions: ['Primary 1'],
+          gradeOptions: ['PRIMARY 1'],
           centerIds: ['center-554'],
           prices: { paperBased: 800, onlineExam: 700 },
         }],

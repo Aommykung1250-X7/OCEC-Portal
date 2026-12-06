@@ -6,17 +6,18 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getPool, transaction } from './db.js';
-import { archiveExamRound, createExamRounds, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
-import { registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
-import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
+import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
+import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
+import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
-import { applyFinalIds, generateExamNumbers, getFinalIdImport, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
+import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
 import { bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
 import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
-import { getFinalShirtImage, removeFinalShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
+import { getExamRoundShirtImage, getFinalShirtImage, removeExamRoundShirtImage, removeFinalShirtImage, saveExamRoundShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
+import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
 import { checkDatabaseReadiness } from './migrate.js';
 
 export function sanitizeRequestPath(rawUrl) {
@@ -194,6 +195,17 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   });
   app.put('/api/admin/final-shirt-images/:kind', { preHandler: requireAdmin, schema: { params: shirtImageParams, body: centerPosterUploadSchema } }, async (request) => saveFinalShirtImage(request.params.kind,request.body,request.user.id));
   app.delete('/api/admin/final-shirt-images/:kind', { preHandler: requireAdmin, schema: { params: shirtImageParams } }, async (request) => removeFinalShirtImage(request.params.kind,request.user.id));
+  const roundShirtImageParams = { type: 'object', required: ['id', 'kind'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 }, kind: { type: 'string', enum: ['chart', 'sample'] } } };
+  app.get('/api/exams/:id/shirt-images/:kind', { schema: { params: roundShirtImageParams } }, async (request, reply) => {
+    const image = await getExamRoundShirtImage(request.params.id, request.params.kind);
+    const etag = `"${createHash('sha256').update(image.content).digest('hex')}"`;
+    reply.header('ETag', etag).header('Cache-Control', 'public, max-age=0, must-revalidate')
+      .header('X-Content-Type-Options', 'nosniff').type(image.mimeType);
+    if (String(request.headers['if-none-match'] || '').split(',').map((value) => value.trim()).some((value) => value === etag || value === '*')) return reply.code(304).send();
+    return reply.send(image.content);
+  });
+  app.put('/api/admin/exams/:id/shirt-images/:kind', { preHandler: requireAdmin, schema: { params: roundShirtImageParams, body: centerPosterUploadSchema } }, async (request) => saveExamRoundShirtImage(request.params.id, request.params.kind, request.body, request.user.id));
+  app.delete('/api/admin/exams/:id/shirt-images/:kind', { preHandler: requireAdmin, schema: { params: roundShirtImageParams } }, async (request) => removeExamRoundShirtImage(request.params.id, request.params.kind, request.user.id));
   app.put('/api/applications/:id/shirt-sizes', { preHandler: requireUser, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: {
@@ -252,6 +264,48 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     const created = await createExamRounds(request.body?.exams, request.user.id, extractCatalogRevision(request, { required: true }));
     return reply.code(201).header('ETag', formatCatalogEtag(created.revision)).send(created);
   });
+  app.post('/api/admin/exams/yearly', { preHandler: requireAdmin, schema: {
+    body: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['competitionId', 'year'],
+      properties: {
+        competitionId: { type: 'string', minLength: 1, maxLength: 80 },
+        year: { type: 'string', pattern: '^\\d{4}$' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+      },
+    },
+  } }, async (request, reply) => {
+    const created = await createYearlyCompetitionRounds(request.body, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.code(201).header('ETag', formatCatalogEtag(created.revision)).send(created);
+  });
+
+  app.get('/api/admin/exams/:id/temp-links', { preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
+  } }, async (request) => ({ links: await listTempRegistrationLinks(request.params.id) }));
+  app.post('/api/admin/exams/:id/temp-links', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
+    body: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['recipientEmail', 'recipientName', 'expiresAt'],
+      properties: {
+        recipientEmail: { type: 'string', format: 'email', maxLength: 255 },
+        recipientName: { type: 'string', minLength: 1, maxLength: 160 },
+        expiresAt: { type: 'string', minLength: 10, maxLength: 64 },
+        sourceApplicationItemId: { type: ['string', 'null'], format: 'uuid' },
+      },
+    },
+  } }, async (request, reply) => reply.code(201).send(await createTempRegistrationLink(request.params.id, request.body, request.user.id)));
+  app.post('/api/admin/temp-links/:linkId/revoke', { preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['linkId'], properties: { linkId: { type: 'string', format: 'uuid' } } },
+  } }, async (request) => ({ link: await revokeTempRegistrationLink(request.params.linkId, request.user.id) }));
+  app.post('/api/temp-links/validate', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('temp-link-validate', 60), schema: {
+    body: { type: 'object', additionalProperties: false, required: ['token'], properties: { token: { type: 'string', minLength: 20, maxLength: 128 } } },
+  } }, async (request) => {
+    const user = await currentUser(request).catch(() => null);
+    return validateTempRegistrationLink(request.body.token, user ? { id: user.id, email: user.email, isAdmin: Boolean(user.is_admin) } : null);
+  });
 
   const publicResultsQuerySchema = {
     type: 'object',
@@ -275,10 +329,13 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     return { results, total: results.length, filters };
   });
   app.get('/api/admin/results', { preHandler: requireAdmin }, async () => ({ workflows: await listAdminResultWorkflows() }));
+  app.get('/api/admin/exams/:id/exam-numbers/preview', { preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
+  } }, async (request) => getHeatExamNumberPreview(request.params.id));
   app.post('/api/admin/exams/:id/exam-numbers', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
     body: { type: 'object', additionalProperties: false, required: ['confirm'], properties: { confirm: { const: true } } },
-  } }, async (request) => generateExamNumbers(request.params.id,request.user.id));
+  } }, async (request) => generateExamNumbers(request.params.id, request.user.id));
 
   const resultRowSchema = { type: 'object', additionalProperties: false, required: ['candidateNo','grade','schoolName','candidateName','award'], properties: {
     candidateNo: { type: 'string', minLength: 1, maxLength: 80 }, examNumber: { type: 'string', maxLength: 80 },
@@ -331,7 +388,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   app.get('/api/admin/integrations/status', { preHandler: requireAdmin }, async () => ({ workspace: await googleWorkspaceStatus(), queue: await integrationQueueStatus() }));
   app.post('/api/admin/integrations/sheets/sync', { preHandler: requireAdmin }, async () => {
     const result = await getPool().query(`SELECT ai.id AS application_item_id,a.version FROM application_items ai
-      JOIN applications a ON a.id=ai.application_id WHERE a.status='approved' ORDER BY a.approved_at,a.id,ai.id`);
+      JOIN applications a ON a.id=ai.application_id WHERE a.status='approved' AND a.deleted_at IS NULL ORDER BY a.approved_at,a.id,ai.id`);
     await transaction(async (client) => {
       const batchKey = Date.now();
       for (const row of result.rows) {
@@ -362,7 +419,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     packageCode: {type:'string',enum:['onsite','onsite_ceremony','online']},shirtSize:{type:'string',enum:[...FINAL_SHIRT_SIZES]},
     guests:{type:'array',maxItems:4,items:{type:'object',additionalProperties:false,required:['firstNameEn','lastNameEn','shirtSize'],properties:{firstNameEn:{type:'string',minLength:1,maxLength:120},lastNameEn:{type:'string',minLength:1,maxLength:120},shirtSize:{type:'string',enum:[...FINAL_SHIRT_SIZES]}}}},
   };
-  const finalPackagePriceSchema={type:"object",additionalProperties:false,properties:{onsite:{type:"number",minimum:0},onsite_ceremony:{type:"number",minimum:0},online:{type:"number",minimum:0}}};
+  const finalPackagePriceSchema = { type: 'object', additionalProperties: false, properties: { onsite: { type: ['number', 'null'], minimum: 0 }, onsite_ceremony: { type: ['number', 'null'], minimum: 0 }, online: { type: ['number', 'null'], minimum: 0 } } };
   const candidateSchema = {
     type: 'object', additionalProperties: false, required: ['applicant', 'items'], properties: {
       applicant: { type: 'object', additionalProperties: false, required: ['firstNameEn', 'lastNameEn', 'dateOfBirth', 'schoolName', 'contactEmail', 'contactPhone'], properties: {
@@ -378,6 +435,8 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       pastPaperIds: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string' } },
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
+      certificatePhoto: certificatePhotoSchema,
+      tempLinkToken: { type: 'string', minLength: 20, maxLength: 128 },
     },
   };
 
@@ -385,7 +444,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     fileName: { type: 'string', minLength: 1, maxLength: 255 }, mimeType: { type: 'string', enum: ['application/pdf', 'image/jpeg', 'image/png'] }, dataBase64: { type: 'string', minLength: 1, maxLength: 14_000_000 },
   } };
   const individualSubmissionSchema = { ...candidateSchema, required: [...candidateSchema.required, 'slip'], properties: {
-    ...candidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: slipSchema,certificatePhoto:certificatePhotoSchema,
+    ...candidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: slipSchema, certificatePhoto: certificatePhotoSchema,
   } };
   const schoolSubmissionSchema = { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants', 'slip'], properties: {
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
@@ -399,8 +458,10 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema },
   } } } }, async (request, reply) => reply.code(201).send({ batch: await createSchoolDraft(request.body, request.user.id, request.user.email) }));
 
-  app.post('/api/applications/submit', { bodyLimit:32*1024*1024,preHandler: requireUser, schema: { body: individualSubmissionSchema } }, async (request, reply) => reply.code(201).send({ application: await submitIndividualApplication(request.body, request.user.id, finalGrantTokenFromRequest(request)) }));
-  app.post('/api/school-batches/submit', { preHandler: requireUser, schema: { body: schoolSubmissionSchema } }, async (request, reply) => reply.code(201).send({ batch: await submitSchoolBatch(request.body, request.user.id, request.user.email) }));
+  app.post('/api/applications/submit', { bodyLimit: 32 * 1024 * 1024, preHandler: requireUser, schema: { body: individualSubmissionSchema } }, async (request, reply) => reply.code(201).send({
+    application: await submitIndividualApplication(request.body, request.user.id, finalGrantTokenFromRequest(request), { userEmail: request.user.email, isAdmin: Boolean(request.user.is_admin) }),
+  }));
+  app.post('/api/school-batches/submit', { bodyLimit: 64 * 1024 * 1024, preHandler: requireUser, schema: { body: schoolSubmissionSchema } }, async (request, reply) => reply.code(201).send({ batch: await submitSchoolBatch(request.body, request.user.id, request.user.email) }));
   app.patch('/api/applications/:id/profile', { preHandler: requireUser, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
@@ -504,7 +565,12 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     } },
   } }, async (request) => reviewApplication(request.params.id, request.body, request.user.id));
 
-  app.patch('/api/admin/exams/:id', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } }, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { expectedRevision: { type: 'integer', minimum: 1 }, title: { type: 'string', minLength: 1 }, openDate: { type: ['string','null'], format: 'date' }, closeDate: { type: ['string','null'], format: 'date' }, editCloseDate: { type: ['string','null'], format: 'date' }, examDate: { type: ['string','null'], format: 'date' }, finalConfirmCloseDate: { type: ['string','null'], format: 'date' }, examStartTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, examEndTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, manualClosed: { type: 'boolean' }, finalManuallyClosed: { type: 'boolean' }, isOpen: { type: 'boolean' }, accent: { type: ['string','null'] }, logoDataUrl: { type: 'string', maxLength: 7000000 }, description: { type: 'string' }, packagePrices:finalPackagePriceSchema,guestPrice:{type:'number',minimum:0}, prices: { type: 'object', additionalProperties: false, properties: { paperBased: { type: 'number', minimum: 0 }, onlineExam: { type: 'number', minimum: 0 } } }, gradeOptions: { type: 'array', uniqueItems: true, items: { type: 'string' } }, centerIds: { type: 'array', uniqueItems: true, items: { type: 'string' } } } } } }, async (request, reply) => {
+  app.delete('/api/admin/applications/:id', { preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+    body: { type: ['object', 'null'], additionalProperties: false, properties: { reason: { type: 'string', maxLength: 240 } } },
+  } }, async (request) => deleteAdminApplication(request.params.id, request.user.id, request.body?.reason || ''));
+
+  app.patch('/api/admin/exams/:id', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } }, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { expectedRevision: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['save_draft', 'confirm_schedule', 'open_now', 'close_now', 'reopen'] }, title: { type: 'string', minLength: 1 }, openDate: { type: ['string','null'], format: 'date' }, closeDate: { type: ['string','null'], format: 'date' }, editCloseDate: { type: ['string','null'], format: 'date' }, examDate: { type: ['string','null'], format: 'date' }, finalConfirmCloseDate: { type: ['string','null'], format: 'date' }, examStartTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, examEndTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, venueName: { type: ['string','null'], maxLength: 255 }, scheduleConfirmed: { type: 'boolean' }, manualOpenOverride: { type: 'boolean' }, manualClosed: { type: 'boolean' }, finalManuallyClosed: { type: 'boolean' }, isOpen: { type: 'boolean' }, accent: { type: ['string','null'] }, logoDataUrl: { type: 'string', maxLength: 7000000 }, description: { type: 'string' }, packagePrices: finalPackagePriceSchema, guestPrice: { type: ['number','null'], minimum: 0 }, prices: { type: 'object', additionalProperties: false, properties: { paperBased: { type: 'number', minimum: 0 }, onlineExam: { type: 'number', minimum: 0 } } }, gradeOptions: { type: 'array', uniqueItems: true, items: { type: 'string' } }, centerIds: { type: 'array', uniqueItems: true, items: { type: 'string' } } } } } }, async (request, reply) => {
     const { expectedRevision: _ignored, ...patch } = request.body;
     const updated = await updateExamRound(request.params.id, patch, request.user.id, extractCatalogRevision(request, { required: true }));
     if (!updated) return reply.code(404).send({ error: 'Exam round not found' });
@@ -528,7 +594,8 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       const status = isKnownSpaLocation(location) ? 200 : 404;
       const isTokenBearingPage = location.pathname.startsWith('/slip-replacement')
         || location.pathname.startsWith('/slip-upload')
-        || location.searchParams.has('token');
+        || location.searchParams.has('token')
+        || location.searchParams.has('invite');
       if (isTokenBearingPage) {
         const html = await readFile(join(distDir, 'index.html'));
         return reply
