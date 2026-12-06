@@ -203,7 +203,6 @@ export function PublicResultsPage({
   const resultRowsRef = useRef(resultRows);
   resultRowsRef.current = resultRows;
 
-  const hasPublishedResults = resultRows.length > 0;
   const cardKeyFor = (item) => `${item.applicationItemId || item.applicationId}:${item.targetId || item.roundType}`;
 
   const fetchEligibilityChoices = useCallback(async (signal) => {
@@ -945,16 +944,6 @@ export function PublicResultsPage({
               </button>
             </section>
           )
-        ) : !hasPublishedResults ? (
-          <section className="pc-results-pending" aria-live="polite">
-            <span className="pc-results-pending-icon"><Icon name="clock" size={24} /></span>
-            <h2>รอประกาศผลอย่างเป็นทางการ</h2>
-            <p>เมื่อมีการประกาศผลรายการสอบแล้ว สามารถกรอกเลขประจำตัวสอบเพื่อตรวจสอบผลและเริ่มสมัครรอบถัดไปได้จากหน้านี้</p>
-            <span className="pc-results-pending-pill">
-              <Icon name="calendar" size={14} />
-              <span>ประกาศผลตามกำหนดการของแต่ละรายการ</span>
-            </span>
-          </section>
         ) : (
           <section className="pc-results-guide-card" aria-label="ขั้นตอนการตรวจผลและสมัครรอบถัดไป">
             <h2>ขั้นตอนตรวจสอบผลและสมัครรอบถัดไป</h2>

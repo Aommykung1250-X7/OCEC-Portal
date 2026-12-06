@@ -1983,7 +1983,6 @@
 }
 
 /* Pending & Empty States */
-.pc-results-pending,
 .pc-results-empty-card {
   display: flex;
   flex-direction: column;
@@ -2004,34 +2003,6 @@
   border-radius: 14px;
   background: var(--pc-tint);
   color: var(--pc-cobalt);
-}
-
-.pc-results-pending h2 {
-  margin: 14px 0 6px;
-  color: var(--pc-ink);
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.pc-results-pending p {
-  margin: 0;
-  max-width: 440px;
-  color: var(--pc-muted);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.pc-results-pending-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 16px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--pc-pearl);
-  border: 1px solid var(--pc-border);
-  color: var(--pc-muted);
-  font-size: 12.5px;
 }
 
 .pc-results-empty-card strong {

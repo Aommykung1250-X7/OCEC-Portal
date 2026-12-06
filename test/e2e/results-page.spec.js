@@ -4,14 +4,24 @@ import { closeFixtures, createSchoolFinalFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
-test('public results page explains that results are pending when none are published', async ({ page }) => {
+test('public results page shows the three-step guide even when no results are published', async ({ page }) => {
   await page.route('**/api/results*', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ results: [], total: 0, filters: { targets: [], competitions: [], years: [], rounds: [], grades: [] } }),
   }));
   await page.goto('/results');
-  await expect(page.getByRole('heading', { name: 'รอประกาศผลอย่างเป็นทางการ' })).toBeVisible();
+  const guide = page.getByRole('region', { name: 'ขั้นตอนการตรวจผลและสมัครรอบถัดไป' });
+  const input = page.getByLabel('เลขประจำตัวสอบ');
+  await expect(input).toBeVisible();
+  await expect(guide.getByRole('listitem')).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: 'รอประกาศผลอย่างเป็นทางการ' })).toHaveCount(0);
+
+  await input.fill('00001');
+  await input.press('Enter');
+  await expect(page.locator('.results-empty-state')).toContainText('ไม่พบผลสอบ');
+  await page.getByRole('button', { name: 'ล้างคำค้นหา' }).click();
+  await expect(guide).toBeVisible();
 });
 
 test('exact exam-number search preserves leading zeros, submits on Enter, hides unpublished results, and rejects stripped zeros', async ({ page }) => {
