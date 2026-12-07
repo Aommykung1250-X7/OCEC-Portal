@@ -63,8 +63,6 @@
   box-shadow: 0 7px 18px rgba(75, 35, 47, 0.15);
 }
 .public-landing .google-signin-button:hover { color: #fff; background-color: #7d243b; }
-.public-landing .landing-note { color: #683047; border-color: #eadde0; background-color: #f7e6e9; }
-.public-landing .landing-note .ocec-icon { color: #9e2e4a; }
 .public-landing .landing-footer { color: #663d47; border-color: #f0c2ca; background-color: #fff4e0; }
 .public-landing .landing-footer > span,
 .public-landing .flaticon-attribution { color: #663d47; }

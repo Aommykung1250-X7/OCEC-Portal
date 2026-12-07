@@ -68,12 +68,14 @@ export function StatusBadge({ status }) {
   );
 }
 
-export function PageHeading({ eyebrow, title, description, action, className = "" }) {
+export function PageHeading({ eyebrow, title, description, action, className = "", titleFirst = false }) {
+  const kicker = eyebrow ? <p className="eyebrow">{eyebrow}</p> : null;
   return (
     <div className={`page-heading ${className}`}>
       <div>
-        {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
+        {!titleFirst ? kicker : null}
         <h1>{title}</h1>
+        {titleFirst ? kicker : null}
         {description ? <p className="page-description">{description}</p> : null}
       </div>
       {action ? <div className="heading-action">{action}</div> : null}

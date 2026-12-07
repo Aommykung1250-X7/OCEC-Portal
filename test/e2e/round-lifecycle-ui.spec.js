@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { nextApplicationStep } from './application-steps.js';
 
 const png = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -111,6 +112,13 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await expect(page.getByRole('heading', { name: 'สมัครสอบ OCEC' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText('กรณีพิเศษ');
 
+  await page.getByRole('link', { name: 'OCEC Portal หน้าแรก' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/apply\?invite=/);
+  await expect(page.getByRole('heading', { name: 'สมัครสอบ OCEC' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toHaveCount(0);
+
   await page.getByLabel('English First Name').fill('Late');
   await page.getByLabel('English Last Name').fill('Candidate');
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
@@ -124,8 +132,11 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('วัฒนา');
   await page.getByLabel('Province / จังหวัด').fill('กรุงเทพมหานคร');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
+  await nextApplicationStep(page);
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
   await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input[type="checkbox"]').first().check();

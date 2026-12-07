@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
+import { fillApplicationContactDetails, nextApplicationStep, selectApplicationSource } from './application-steps.js';
 import { closeFixtures, createSchoolFinalFixture, finalClaimState, makeHeatSelfOwned } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -11,6 +12,7 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   await expect(page.getByRole('heading', { name: 'สมัครสอบ OCEC' })).toBeVisible();
   await expect(page.locator('input[type="radio"][name="source"]')).toHaveCount(2);
+  await selectApplicationSource(page);
   await expect(page.getByLabel('English First Name')).toBeVisible();
   await page.getByLabel('English First Name').fill('Heat');
   await page.getByLabel('English Last Name').fill('Applicant');
@@ -25,7 +27,8 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('Bangkok');
   await page.getByLabel('Province / จังหวัด').fill('Bangkok');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
-  await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
   await expect(page.getByRole('alert')).toContainText('กรุณาเลือกรายการสอบอย่างน้อย 1 รายการ');
 });
 
@@ -62,6 +65,8 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   await expect(page.locator(`input[value="${fixture.firstName}"]`)).toHaveCount(1);
   await expect(page.locator('input[value="Browser School"]')).toHaveCount(1);
 
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   const selectedFinal = page.locator('.competition-card-selected');
   await expect(selectedFinal).toHaveCount(1);
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ระดับชั้นเดิม');
@@ -69,9 +74,10 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   await expect(selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้')).toHaveValue('PRIMARY 1');
 
   await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
-  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   const examFee = (await selectedFinal.locator('.competition-fee').innerText()).match(/฿[\d,]+/)?.[0];
   expect(examFee).toBe('฿7,900');
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
   await expect(page.locator('.payment-total-grid > div:nth-child(2) strong')).toHaveText(examFee);
 
   const submission = {
@@ -181,6 +187,8 @@ test('Final form allows choosing a new destination grade when original grade is 
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
 
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   const selectedFinal = page.locator('.competition-card-selected');
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ไม่อยู่ในตัวเลือก');
@@ -194,14 +202,9 @@ test('Final form allows choosing a new destination grade when original grade is 
   await gradeSelect.selectOption('PRIMARY 2');
 
   await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
-  await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ทดสอบ');
-  await page.getByLabel('นามสกุล (ภาษาไทย)').fill('เปลี่ยนชั้น');
-  await page.locator('input[name="gender"][value="Female"]').check();
-  await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 Test Road');
-  await page.getByLabel('District / City / เขตหรืออำเภอ').fill('Bangkok');
-  await page.getByLabel('Province / จังหวัด').fill('Bangkok');
-  await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'certificate.png', mimeType: 'image/png', buffer: png });
   await page.getByLabel('แนบหลักฐานการชำระเงิน', { exact: true }).setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input').first().check();

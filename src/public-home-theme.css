@@ -2118,19 +2118,23 @@
   background: #dce6fc;
 }
 
-.public-landing.pc-form-theme .landing-note {
-  color: #24386b;
-  border-color: #d7e2f6;
-  background-color: #eef3fc;
-}
 
-.public-landing.pc-form-theme .landing-note .ocec-icon,
-.public-landing.pc-form-theme .landing-note a {
-  color: #1d39a8;
-}
 
 .public-landing.pc-form-theme .page-heading::before {
   background: #1d39a8;
+}
+
+.public-landing.pc-form-theme .page-heading.application-form-heading::before {
+  content: none;
+}
+
+@media (max-width: 700px) {
+  .public-landing.pc-form-theme .page-heading.application-form-heading {
+    align-items: center;
+    justify-content: center;
+    padding-inline: 16px;
+    text-align: center;
+  }
 }
 
 .public-landing.pc-form-theme .page-heading,
@@ -2368,11 +2372,6 @@
 .public-landing.pc-form-theme .public-page-main .confirm-check {
   border: 1px solid #e2e8f4;
   background: #f6f8fc;
-}
-
-.public-landing.pc-form-theme .public-page-main .payment-total-grid > div {
-  border: 1px solid #e2e8f4;
-  background: #f4f7fc;
 }
 
 .public-landing.pc-form-theme .public-page-main .payment-total-grand,

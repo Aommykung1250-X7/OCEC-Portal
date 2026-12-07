@@ -79,8 +79,6 @@ body { color: var(--foreground); background: var(--background); }
   background: radial-gradient(circle at 93% 340px, rgba(226, 218, 250, .3), transparent 27%), #fbfcff;
   color: #283453;
 }
-.landing-note { color: #565b92; background: #f1f1fb; border-color: #e7e5f6; }
-.landing-note .ocec-icon { color: #5a54a8; }
 .landing-header {
   min-height: 82px;
   position: sticky;

@@ -32,6 +32,7 @@ export function PublicPortalHeader({
   demoProfile,
   backendEnabled,
   demoSignIn = false,
+  requiresRegistrationLogin = false,
 }) {
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -52,7 +53,6 @@ export function PublicPortalHeader({
   });
   const [desktopIndicator, setDesktopIndicator] = useState({ left: 0, width: 0, visible: false });
 
-  const requiresRegistrationLogin = !authProfile && page === "apply-heat";
   const activeTabIndex = resolveNavTabIndex(page);
   const routeKey = typeof window !== "undefined"
     ? `${page}:${window.location.pathname}${window.location.search}`

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FINAL_SHIRT_SIZES } from '../../../shared/finalShirts.js';
 import { readFileAsDataUrl } from './formUtils.js';
 import { FinalShirtImages } from '../../components/FinalShirtImages.jsx';
-import { Button } from '../../components/ui/index.jsx';
+import { Button, Icon } from '../../components/ui/index.jsx';
 
 export function CertificatePhotoForm({
   value,
@@ -15,6 +15,7 @@ export function CertificatePhotoForm({
   shirtItems = [],
   onChangeShirtSize = null,
 }) {
+  const uploadHintId = useId();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -49,58 +50,63 @@ export function CertificatePhotoForm({
       aria-label={isFinal ? 'รูปนักเรียนและไซซ์เสื้อผู้สมัคร' : 'รูปนักเรียน (ไม่บังคับ)'}
     >
       <div className="grid gap-1">
-        <h2 className="m-0 text-base font-semibold text-ocec-brand">
+        <h2 className="m-0 text-base font-bold text-ocec-ink [overflow-wrap:anywhere]">
           {isFinal ? `รูปนักเรียนและไซซ์เสื้อผู้สมัคร${headingSuffix}` : `รูปนักเรียน${headingSuffix}`}{' '}
           {required ? <span className="required-mark">*</span> : <span className="text-xs font-medium text-ocec-muted">(ไม่บังคับ)</span>}
         </h2>
         <p className="m-0 text-sm leading-relaxed text-ocec-muted">
-          {isFinal
-            ? 'ต้องแนบรูปนักเรียนและเลือกไซซ์เสื้อของผู้สมัครก่อนส่งใบสมัคร Final / Final X · รองรับ JPG, PNG หรือ WebP ไม่เกิน 10 MB'
-            : 'สามารถแนบรูปนักเรียนล่วงหน้าสำหรับเกียรติบัตรได้ตามสมัครใจ (ส่งใบสมัครได้แม้ยังไม่มีรูป) · รองรับ JPG, PNG หรือ WebP ไม่เกิน 10 MB'}
+          {isFinal ? 'แนบรูปสำหรับเกียรติบัตรและเลือกไซซ์เสื้อก่อนส่งใบสมัคร' : 'ใช้สำหรับออกเกียรติบัตร'}
         </p>
       </div>
 
-      {value ? (
-        <div className="grid justify-items-center gap-2 rounded-lg border border-ocec-border bg-ocec-background p-3">
-          <img
-            src={`data:${value.mimeType};base64,${value.dataBase64}`}
-            alt="รูปนักเรียนที่เลือก"
-            className="mx-auto h-40 w-full max-w-full rounded-lg object-contain"
-          />
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-ocec-muted">
-            <span className="break-all font-medium text-ocec-ink">{value.fileName}</span>
-            {!required ? (
-              <Button variant="text" icon="close" onClick={() => onChange(null)}>
-                ลบรูป
-              </Button>
-            ) : null}
+      <div className={`min-w-0 rounded-xl border p-3 ${value ? 'border-ocec-border bg-ocec-background' : 'border-dashed border-ocec-accent bg-ocec-brand-soft'}`}>
+        {value ? (
+          <div className="mb-3 flex min-w-0 items-center gap-3">
+            <img
+              src={`data:${value.mimeType};base64,${value.dataBase64}`}
+              alt="รูปนักเรียนที่เลือก"
+              className="h-20 w-16 shrink-0 rounded-lg border border-ocec-border bg-white object-contain"
+            />
+            <div className="min-w-0">
+              <span className="flex items-center gap-1 text-sm font-semibold text-ocec-brand" role="status">
+                <Icon name="check" size={16} className="shrink-0" />
+                แนบรูปแล้ว
+              </span>
+              <span className="mt-1 block text-sm text-ocec-muted-strong [overflow-wrap:anywhere]">{value.fileName}</span>
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      <label className="grid min-w-0 gap-2 text-sm font-semibold text-ocec-brand">
-        <span>
-          {busy
-            ? 'กำลังอ่านรูป…'
-            : value
-              ? 'เปลี่ยนรูปนักเรียน'
-              : required
-                ? 'เลือกรูปนักเรียน (จำเป็น)'
-                : 'เลือกรูปนักเรียน (ไม่บังคับ)'}
-        </span>
-        <input
-          className="min-h-11 w-full min-w-0 rounded-lg border border-ocec-border bg-ocec-background p-2 text-base"
-          aria-label="รูปสำหรับเกียรติบัตร"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          required={required && !value}
-          disabled={busy}
-          onChange={(event) => {
-            void choose(event.target.files?.[0]);
-            event.target.value = '';
-          }}
-        />
-      </label>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <label className={`relative flex min-h-12 min-w-0 cursor-pointer items-center gap-3 rounded-lg text-sm font-semibold text-ocec-brand focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ocec-brand has-[:disabled]:cursor-wait has-[:disabled]:opacity-70 ${value ? 'border border-ocec-border bg-white px-3 hover:border-ocec-accent' : 'w-full hover:bg-ocec-background'}`}>
+            <span className={`grid shrink-0 place-items-center ${value ? 'size-5' : 'size-10 rounded-lg border border-ocec-border bg-white'}`}>
+              <Icon name={value ? 'upload' : 'image'} size={value ? 17 : 20} />
+            </span>
+            <span className="min-w-0">
+              <span className="block" aria-live="polite">{busy ? 'กำลังอ่านรูป…' : value ? 'เปลี่ยนรูป' : 'เลือกรูปนักเรียน'}</span>
+              {!value ? <small id={uploadHintId} className="mt-0.5 block text-xs font-normal text-ocec-muted">JPG, PNG หรือ WebP · สูงสุด 10 MB</small> : null}
+            </span>
+            <input
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
+              aria-label="รูปสำหรับเกียรติบัตร"
+              aria-describedby={value ? undefined : uploadHintId}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              required={required && !value}
+              disabled={busy}
+              onChange={(event) => {
+                void choose(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+          </label>
+          {value && !required ? (
+            <Button variant="text" onClick={() => { setError(''); onChange(null); }} disabled={busy}>
+              ลบรูป
+            </Button>
+          ) : null}
+        </div>
+      </div>
 
       {error ? <p className="m-0 text-sm text-red-700" role="alert">{error}</p> : null}
 

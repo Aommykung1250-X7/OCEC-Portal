@@ -1,5 +1,6 @@
 import { expect,test } from '@playwright/test';
 import pg from 'pg';
+import { fillApplicationContactDetails, nextApplicationStep } from './application-steps.js';
 import { closeFixtures,createSchoolFinalFixture,makeHeatSelfOwned } from './fixtures.js';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
@@ -24,27 +25,19 @@ async function openForm(page,competition='bbb'){
   await expect(page.getByRole('heading',{name:'สมัครสอบ Final',exact:true})).toBeVisible();
   return fixture;
 }
-async function profile(page){
-  await page.getByLabel('ชื่อ (ภาษาไทย)').fill('แอนนา');
-  await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ทดสอบ');
-  await page.locator('input[name="gender"][value="Female"]').check();
-  await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 Test Road');
-  await page.getByLabel('District / City / เขตหรืออำเภอ').fill('Bangkok');
-  await page.getByLabel('Province / จังหวัด').fill('Bangkok');
-  await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
-}
 test('Final packages calculate Guests, require photo/size, and submit a complete pending registration',async({page})=>{
   const fixture=await openForm(page);
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   const fields=page.locator('.final-package-fields');
   await expect(fields).toBeVisible();
   await expect(page.locator('.competition-format-picker')).toHaveCount(0);
   await fields.getByRole('radio',{name:/Full Student/}).check();
-  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
   for(let i=1;i<=4;i++)await fields.getByRole('button',{name:'เพิ่ม Guest',exact:true}).click();
   await expect(fields.getByRole('button',{name:'เพิ่ม Guest',exact:true})).toBeDisabled();
   await fields.getByRole('radio',{name:/Online/}).check();
   await expect(fields.locator('.final-guest-row')).toHaveCount(0);
-  await expect(page.locator('.payment-total-grand strong')).toHaveText('฿4,500');
+  await expect(page.locator('.application-step-total strong')).toHaveText('฿4,500');
   await fields.getByRole('radio',{name:/Full Student/}).check();
   for(let i=1;i<=2;i++){
     await fields.getByRole('button',{name:'เพิ่ม Guest',exact:true}).click();
@@ -52,10 +45,12 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
     await fields.getByLabel(`นามสกุลภาษาอังกฤษ Guest ${i}`,{exact:true}).fill('Smith');
     await fields.getByLabel(`ไซซ์เสื้อ Guest ${i}`,{exact:true}).selectOption('XL');
   }
-  await expect(page.locator('.payment-total-grand strong')).toHaveText('฿16,900');
-  await profile(page);
+  await expect(page.locator('.application-step-total strong')).toHaveText('฿16,900');
   await expect(page.locator('.competition-center-field')).toHaveCount(0);
   await expect(page.locator('.center-poster-preview')).toHaveCount(0);
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
+  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
   await page.getByLabel('แนบหลักฐานการชำระเงิน',{exact:true}).setInputFiles({name:'slip.png',mimeType:'image/png',buffer:png});
   await page.locator('.confirm-check input').first().check();
   await page.getByRole('button',{name:'ส่งใบสมัคร',exact:true}).click();
@@ -87,19 +82,21 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await expect(page.locator('.final-booking-summary')).toContainText('Guest 0 คน');
   await expect(page.locator('.final-booking-summary')).toContainText('7,900');
 });
-test('TIMO offers only its two onsite packages and the new form stays within mobile bounds',async({page})=>{
+test('TIMO offers only its two onsite packages and the new form stays within mobile bounds',async({page},testInfo)=>{
   await openForm(page,'timo');
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   const fields=page.locator('.final-package-fields');
   await expect(fields.getByRole('radio')).toHaveCount(2);
   await expect(fields.getByRole('radio',{name:/Online/})).toHaveCount(0);
   await fields.getByRole('radio',{name:/Competition Only.*฿4,500/}).check();
   await expect(fields.getByRole('button',{name:'เพิ่ม Guest',exact:true})).toHaveCount(0);
-  await expect(page.locator('.payment-total-grand strong')).toHaveText('฿4,500');
+  await expect(page.locator('.application-step-total strong')).toHaveText('฿4,500');
   for(const width of [320,768,1024,1440]){
     await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);
     const bounds=await fields.evaluate(element=>({right:element.getBoundingClientRect().right,scroll:element.scrollWidth,client:element.clientWidth}));
     expect(bounds.right).toBeLessThanOrEqual(width);expect(bounds.scroll).toBeLessThanOrEqual(bounds.client);
-    if(width===320||width===1440)await fields.screenshot({path:`outputs/final-packages/form-${width}.png`});
+    if(width===320||width===1440)await fields.screenshot({path:testInfo.outputPath(`form-${width}.png`)});
   }
 });
 test('admin edits round-specific package and Guest prices instead of format prices',async({page})=>{
@@ -174,6 +171,8 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await page.goto(`/results?candidateNo=${fixture.examNumber}`);
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   const appFields = page.locator('.final-package-fields');
   await expect(appFields.getByRole('radio')).toHaveCount(1);
   await expect(appFields.getByRole('radio', { name: /Competition Only.*ฟรี/ })).toBeVisible();
@@ -213,10 +212,12 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await page.goto(`/results?candidateNo=${fixture.examNumber}`);
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   await expect(appFields.getByRole('radio')).toHaveCount(1);
   await expect(appFields.getByRole('radio', { name: /Full Student.*฿7,900/ })).toBeVisible();
   await appFields.getByRole('radio', { name: /Full Student/ }).check();
   await expect(appFields.locator('.final-guest-section')).toBeVisible();
   await appFields.getByRole('button', { name: 'เพิ่ม Guest', exact: true }).click();
-  await expect(page.locator('.payment-total-grand strong')).toHaveText('฿12,400');
+  await expect(page.locator('.application-step-total strong')).toHaveText('฿12,400');
 });

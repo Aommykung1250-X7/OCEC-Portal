@@ -1,10 +1,15 @@
 import { expect, test } from '@playwright/test';
+import { nextApplicationStep, selectApplicationSource } from './application-steps.js';
 import { closeFixtures } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
 test('applicant can complete and submit a Heat application from the migrated form', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+  await expect(page.getByRole('button', { name: 'ถัดไป', exact: true })).toBeDisabled();
+  await expect(page.getByLabel('English First Name')).toHaveCount(0);
+  await selectApplicationSource(page);
   await page.getByLabel('English First Name').fill('Tailwind');
   await page.getByLabel('English Last Name').fill('Applicant');
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
@@ -19,18 +24,71 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByLabel('Province / จังหวัด').fill('กรุงเทพมหานคร');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
 
+  await nextApplicationStep(page);
+  await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
+  await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
+  await nextApplicationStep(page);
   await page.locator('.competition-select input').first().check();
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
+  await expect(page.locator('.form-side-note')).toHaveCount(0);
+  await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('เลือก 1 รายการ');
+  const next = page.getByRole('button', { name: 'ถัดไป', exact: true });
+  const back = page.getByRole('button', { name: 'ย้อนกลับ', exact: true });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const nextBounds = await next.boundingBox();
+    const backBounds = await back.boundingBox();
+    expect(nextBounds.y).toBeCloseTo(backBounds.y, 0);
+    expect(nextBounds.x).toBeGreaterThanOrEqual(backBounds.x + backBounds.width);
+    expect(nextBounds.height).toBeGreaterThanOrEqual(44);
+  }
+  await nextApplicationStep(page);
+  await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('ยอดรวม');
+  await nextApplicationStep(page);
+  await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
   await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({
     name: 'receipt.png',
     mimeType: 'image/png',
     buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   });
-  await page.locator('.confirm-check input[type="checkbox"]').first().check();
+  const photo = page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true });
+  await expect(photo).not.toHaveAttribute('required');
+  await expect(page.getByText('เลือกรูปนักเรียน', { exact: true })).toBeVisible();
+  const photoBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await photo.setInputFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: photoBuffer });
+  await expect(page.getByRole('img', { name: 'รูปนักเรียนที่เลือก' })).toBeVisible();
+  await expect(page.getByText('เปลี่ยนรูป', { exact: true })).toBeVisible();
+  await photo.setInputFiles({ name: 'portrait-new.png', mimeType: 'image/png', buffer: photoBuffer });
+  await expect(page.getByText('portrait-new.png', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'ลบรูป', exact: true }).click();
+  await expect(page.getByRole('img', { name: 'รูปนักเรียนที่เลือก' })).toHaveCount(0);
+  const confirmation = page.locator('.confirm-check input[type="checkbox"]').first();
+  await confirmation.check();
+  await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).click();
+  await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
+  await page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true }).click();
+  await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว')).toBeVisible();
+  await expect(confirmation).not.toBeChecked();
+  await confirmation.check();
 
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tailwind Applicant' })).toBeVisible();
+});
+
+test('Heat resumes the chosen school form after Google sign-in', async ({ page }) => {
+  await page.goto('/apply');
+  await selectApplicationSource(page, 'school');
+
+  const login = page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google', exact: true });
+  await expect(login).toBeVisible();
+  const signInRequest = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/auth/google/start');
+  await login.click();
+  expect(new URL((await signInRequest).url()).searchParams.get('returnTo')).toBe('/apply?registration=school');
+
+  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน', exact: true })).toBeVisible();
+  await expect(page.getByText('นำเข้ารายชื่อจาก Excel')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toHaveCount(0);
 });

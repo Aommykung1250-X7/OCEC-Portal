@@ -10,7 +10,7 @@ import { useConfirm } from "./ConfirmDialog.jsx";
 import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
 import { BrandMark, Button, Field, Icon, PageHeading, StatusBadge } from "./components/ui/index.jsx";
-import { formatThaiDate, getExamRoundType } from "./examUtils.js";
+import { getExamRoundType } from "./examUtils.js";
 import { PublicPortalLayout } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications } from "./features/home/homeDesignFixtures.js";
@@ -82,14 +82,6 @@ const demoExamCatalog = DEMO_COMPETITION_ROUNDS.map((competition) => ({
   prices: { paperBased: 755, onlineExam: 655 },
   description: `${competition.title} · HEAT ROUND · ปีการศึกษา 2569`,
 }));
-
-function ExamScheduleNotice({ examCatalog = [], navigate }) {
-  const exam = examCatalog.find((item) => getExamRoundType(item) === "HEAT" && item.isOpen && item.examDate)
-    || examCatalog.find((item) => getExamRoundType(item) === "HEAT" && item.examDate);
-  return <div className="landing-note"><Icon name="calendar" size={15} />{exam
-    ? <span>รอบรับสมัครปีการศึกษา {exam.year} · สอบวันที่ {formatThaiDate(exam.examDate)}</span>
-    : <a href="/#open-exams" onClick={(event) => { event.preventDefault(); navigate("home"); window.setTimeout(() => document.getElementById("open-exams")?.scrollIntoView(), 80); }}>ดูรายการสอบที่เปิดรับสมัคร</a>}</div>;
-}
 
 function millisecondsUntilBangkokMidnight() {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -1113,7 +1105,7 @@ function App() {
       ? applications.filter((item) => item.owner === "guest")
       : applications.filter((item) => item.owner === "candidate");
   const pageTitle = pageLabels[page] || pageLabels.home;
-  const requiresRegistrationLogin = !authProfile && page === "apply-heat";
+  const requiresRegistrationLogin = BACKEND_ENABLED && !authProfile && page === "apply-heat" && Boolean(tempInviteToken);
 
   useEffect(() => {
     const syncRoute = () => {
@@ -1125,6 +1117,7 @@ function App() {
       }
       setAdminPortalPath(isAdminPortalPath() || route.page.startsWith('admin-'));
       setPage(route.page);
+      setTempInviteToken(new URLSearchParams(window.location.search).get("invite") || "");
       setActiveApplicationId(route.applicationId || "");
       if (route.page === "admin-review" && route.applicationId) {
         setAdminReviewNavigation((current) => ({ ...current, source: "all", status: "all" }));
@@ -1236,6 +1229,15 @@ function App() {
     setPersona("candidate");
     setAuthProfile(demoGoogleProfile);
     setApplications(createHomeDemoApplications(demoGoogleProfile, examCatalog));
+  }
+
+  function signInForRegistration(source) {
+    if (!BACKEND_ENABLED) {
+      signInForHomePreview();
+      return;
+    }
+    const returnTo = `${routeUrlFor("apply-heat")}?registration=${encodeURIComponent(source)}`;
+    window.location.assign(`/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`);
   }
 
   function signInAdmin() {
@@ -2222,7 +2224,7 @@ function App() {
         return <NotFoundPage navigate={navigate} />;
       case "admin-login":
         return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
-      case "apply-heat":
+      case "apply-heat": {
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
             return <section className="surface empty-state"><strong>กำลังตรวจสอบลิงก์สมัครสอบ…</strong></section>;
@@ -2235,10 +2237,13 @@ function App() {
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
             const isFinalInvite = ["FINAL", "FINAL_X"].includes(tempInviteState.data.roundType);
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
           }
         }
-        return <ApplicationFormPage key={page} kind="Heat" onSubmit={submitApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+        const source = new URLSearchParams(window.location.search).get("registration");
+        const registrationSource = source === "self" || source === "school" ? source : "";
+        return <ApplicationFormPage key={page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+      }
       case "apply-final":
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
@@ -2251,11 +2256,11 @@ function App() {
             return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
           }
         }
         return authProfile && finalAccess && finalAccess.heatId === activeApplicationId
-          ? <ApplicationFormPage key={`${page}-${activeApplicationId}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />
+          ? <ApplicationFormPage key={`${page}-${activeApplicationId}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
         if (BACKEND_ENABLED && !authProfile) {
@@ -2402,9 +2407,9 @@ function App() {
         demoProfile={demoGoogleProfile}
         backendEnabled={BACKEND_ENABLED}
         demoSignIn={previewSignIn}
+        requiresRegistrationLogin={requiresRegistrationLogin}
         toast={toast}
         setToast={setToast}
-        scheduleNotice={<ExamScheduleNotice examCatalog={effectiveExamCatalog} navigate={navigate} />}
       >
         {pageBody}
       </PublicPortalLayout>

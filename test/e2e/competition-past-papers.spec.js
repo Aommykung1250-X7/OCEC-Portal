@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
 
 async function adminSignIn(page, path) {
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(path)}&testPersona=admin`);
@@ -118,6 +119,14 @@ test('TIMO exam settings show only TIMO past papers, select all initially, persi
   // 6. Open applicant registration form (/apply, Heat) -> shows ONLY TIMO Past Papers - 2026 (not 2025 or unreviewed 2027)
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   await expect(page).toHaveURL(/\/apply/);
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page);
+  await nextApplicationStep(page);
+  const competition = page.locator('.competition-card').filter({ hasText: 'TIMO' }).first();
+  await competition.locator('.competition-select input').check();
+  await competition.locator('.competition-grade select').selectOption({ index: 1 });
+  await competition.locator('.competition-center-field select').selectOption({ index: 1 });
+  await nextApplicationStep(page);
   const pastPaperZone = page.locator('.past-paper-grid');
   await expect(pastPaperZone).toContainText('TIMO Past Papers - 2026');
   await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2025');

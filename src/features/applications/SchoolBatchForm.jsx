@@ -6,13 +6,15 @@ import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWo
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { Button, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicationField } from "./FormFields.jsx";
+import { APPLICATION_STEPS, ApplicationPaymentTotals, ApplicationProgress, ApplicationReviewBlock, ApplicationStepActions, ApplicationStepTotal, useApplicationReview } from "./ApplicationSteps.jsx";
 import { getActiveExamYear, normalizeExamFormat } from "./applicationUtils.js";
-import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, groupPastPaperCatalog, readFileAsDataUrl, selectedExamDateText } from "./formUtils.js";
+import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, groupPastPaperCatalog, readFileAsDataUrl } from "./formUtils.js";
 import { CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
 
-export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navigate, onBack, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+  const review = useApplicationReview(step, setStep);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [errorSection, setErrorSection] = useState("");
@@ -86,7 +88,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
     setErrorSection("");
   }
 
-  function applicantIssue(applicant) {
+  function studentIssue(applicant) {
     if (!applicant.firstName.trim()) return "กรุณากรอกชื่อภาษาอังกฤษ";
     if (!applicant.lastName.trim()) return "กรุณากรอกนามสกุลภาษาอังกฤษ";
     if (!applicant.thaiFirstName.trim()) return "กรุณากรอกชื่อภาษาไทย";
@@ -101,8 +103,12 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
     if (!applicant.city.trim()) return "กรุณากรอกเขตหรืออำเภอ";
     if (!applicant.province.trim()) return "กรุณากรอกจังหวัด";
     if (!applicant.postalCode.trim()) return "กรุณากรอกรหัสไปรษณีย์";
-    if (applicant.competitionIds.length === 0) return "กรุณาเลือกรายการสอบอย่างน้อย 1 รายการ";
+    return "";
+  }
+
+  function examIssue(applicant) {
     const selectedCompetitions = competitions.filter((competition) => applicant.competitionIds.includes(competition.id));
+    if (!selectedCompetitions.length) return "กรุณาเลือกรายการสอบอย่างน้อย 1 รายการ";
     if (selectedCompetitions.some((competition) => !competition.grades.includes(applicant.grades[competition.id]))) return "กรุณาเลือกระดับชั้นที่เปิดรับในแต่ละรายการสอบ";
     const missingCenter = selectedCompetitions.find((competition) => formatForApplicantCompetition(applicant, competition.id) === "Paper-Based"
       && !centersForCompetition(competition.id).some((center) => center.name === centerForApplicantCompetition(applicant, competition.id)));
@@ -190,20 +196,21 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
     setErrorSection("");
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (isSubmitting) return;
-    const invalidApplicantIndex = batch.applicants.findIndex((applicant) => applicantIssue(applicant));
-    if (invalidApplicantIndex >= 0) {
-      const invalidApplicant = batch.applicants[invalidApplicantIndex];
-      setBatch((current) => ({ ...current, activeId: invalidApplicant.id }));
-      const name = `${invalidApplicant.firstName} ${invalidApplicant.lastName}`.trim();
-      const label = name || `ผู้เข้าสอบคนที่ ${invalidApplicantIndex + 1}`;
-      setFormError(`${label}: ${applicantIssue(invalidApplicant)}`);
-      setErrorSection("applicant");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
+  function validateApplicants(issueFor, destination) {
+    for (const [index, applicant] of batch.applicants.entries()) {
+      const issue = issueFor(applicant);
+      if (!issue) continue;
+      setBatch((current) => ({ ...current, activeId: applicant.id }));
+      const name = `${applicant.firstName} ${applicant.lastName}`.trim();
+      setFormError(`${name || `ผู้เข้าสอบคนที่ ${index + 1}`}: ${issue}`);
+      setErrorSection(destination === APPLICATION_STEPS.student ? "applicant" : "exam");
+      setStep(destination);
+      return false;
     }
+    return true;
+  }
+
+  function validateSchool() {
     const schoolFor = (applicant) => (applicant.schoolName === "Other" ? applicant.certificateSchoolName : applicant.schoolName).normalize("NFKC").trim().replace(/\s+/g, " ");
     const firstSchool = schoolFor(batch.applicants[0]);
     const differentSchoolIndex = batch.applicants.findIndex((applicant) => schoolFor(applicant).toLowerCase() !== firstSchool.toLowerCase());
@@ -212,7 +219,29 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
       setBatch((current) => ({ ...current, activeId: applicant.id }));
       setFormError(`ผู้สมัครในชุดเดียวกันต้องระบุชื่อโรงเรียนให้ตรงกัน: ${applicant.firstName} ${applicant.lastName} ระบุ “${schoolFor(applicant)}” ขณะที่ผู้สมัครคนแรกระบุ “${firstSchool}” โปรดแก้ไขชื่อโรงเรียนของผู้สมัครรายนี้`);
       setErrorSection("applicant");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      setStep(APPLICATION_STEPS.student);
+      return false;
+    }
+    return true;
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+    const studentStep = step === APPLICATION_STEPS.student;
+    const examStep = step === APPLICATION_STEPS.competition;
+    const paymentStep = step === APPLICATION_STEPS.payment;
+    if (studentStep || paymentStep) {
+      if (!validateApplicants(studentIssue, APPLICATION_STEPS.student)) return;
+      if (!validateSchool()) return;
+    }
+    if (examStep || paymentStep || (studentStep && review.editing)) {
+      if (!validateApplicants(examIssue, APPLICATION_STEPS.competition)) return;
+    }
+    if (!paymentStep) {
+      setFormError("");
+      setErrorSection("");
+      review.advance();
       return;
     }
     if (!formPaymentAccounts.length) {
@@ -299,21 +328,44 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
   const activeTotals = totalsFor(activeApplicant);
   const totalLabel = (value) => `฿${value.toLocaleString()}`;
 
+  function editReviewStep(destination) {
+    setBatch((current) => ({ ...current, confirmDetails: false }));
+    setFormError("");
+    setErrorSection("");
+    review.open(destination);
+  }
+
+  const applicantPicker = (
+    <ApplicationField label="เลือกผู้เข้าสอบ" hint={`ผู้เข้าสอบ ${activeIndex + 1} จาก ${batch.applicants.length} คน`} className="mb-4">
+      <select value={activeApplicant.id} onChange={(event) => {
+        setBatch((current) => ({ ...current, activeId: event.target.value }));
+        setFormError("");
+        setErrorSection("");
+      }}>
+        {batch.applicants.map((applicant, index) => (
+          <option key={applicant.id} value={applicant.id}>
+            {index + 1}. {`${applicant.firstName} ${applicant.lastName}`.trim() || "ยังไม่ระบุชื่อ"}
+          </option>
+        ))}
+      </select>
+    </ApplicationField>
+  );
+
   return (
     <div className="page-stack">
       <PageHeading
+        className="application-form-heading"
+        titleFirst
         eyebrow={`สมัครผ่านโรงเรียน · ปีการศึกษา ${examYear}`}
         title={kind === "Final" ? "สมัครสอบ Final แบบโรงเรียน" : "สมัครสอบแบบโรงเรียน"}
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
-        action={<div className="school-form-actions flex flex-wrap items-center justify-end gap-2 max-[600px]:gap-1.5" role="group" aria-label="การดำเนินการสมัคร">
-          <Button icon="arrow" className="school-mode-return-button shadow-[0_3px_9px_rgba(89,85,168,0.2)] hover:shadow-[0_5px_13px_rgba(89,85,168,0.26)] [&_.ocec-icon]:rotate-180 max-[600px]:min-h-[42px] max-[600px]:px-[9px] max-[600px]:text-[11px]" onClick={onBack}>กลับไปสมัครด้วยตนเอง</Button>
-          <Button variant="outline" icon="close" className="max-[600px]:min-h-[42px] max-[600px]:px-[9px] max-[600px]:text-[11px]" onClick={() => navigate(kind === "Final" ? "results" : "home")}>ยกเลิก</Button>
-        </div>}
       />
-      <div className="form-layout school-batch-layout grid min-w-0 grid-cols-1 items-start gap-4 min-[801px]:grid-cols-[minmax(0,1fr)_255px] min-[1021px]:grid-cols-[minmax(0,1fr)_300px]">
+      <ApplicationProgress step={step} />
+      <div className="school-batch-layout mx-auto w-full min-w-0 max-w-4xl">
         <form className="surface form-surface registration-form school-batch-form grid min-w-0 gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={handleSubmit} noValidate>
+          {step === APPLICATION_STEPS.student ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="school-zone-student">
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">01</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="school-zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">สร้างใบสมัครแยก 1 ใบต่อผู้เข้าสอบ</small></div><span className="applicant-count-chip inline-flex shrink-0 items-center gap-1 rounded-full border border-ocec-border bg-ocec-brand-soft px-2.5 py-1.5 text-xs font-semibold text-ocec-brand"><Icon name="users" size={14} />{batch.applicants.length} คน</span></div>
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="school-zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">สร้างใบสมัครแยก 1 ใบต่อผู้เข้าสอบ</small></div><span className="applicant-count-chip inline-flex shrink-0 items-center gap-1 rounded-full border border-ocec-border bg-ocec-brand-soft px-2.5 py-1.5 text-xs font-semibold text-ocec-brand"><Icon name="users" size={14} />{batch.applicants.length} คน</span></div>
             <div className="school-mode-note mb-3 flex items-start gap-2 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-sm leading-relaxed text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="info" size={17} /><span>ผู้สมัครแต่ละรายมีข้อมูล รายการสอบ และระดับชั้นแยกจากกัน · เลือกชื่อผู้สมัครเพื่อแก้ไขข้อมูล</span></div>
             <section className="school-import-panel grid min-w-0 gap-3 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby="school-excel-heading">
               <div className="school-import-copy flex min-w-0 items-start gap-3"><span className="school-import-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="file" /></span><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold text-ocec-brand" id="school-excel-heading">นำเข้ารายชื่อจาก Excel</strong><small className="text-xs leading-relaxed text-ocec-muted">ใช้ชีตเดียว · 1 แถวต่อผู้เข้าสอบ · เลือกรายการสอบ ระดับชั้น รูปแบบสอบ ศูนย์สอบ และอีเมลเข้าสอบออนไลน์แยกตามรายการในแถวเดียวกัน</small></div></div>
@@ -330,7 +382,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
               <div className="school-applicant-switcher grid grid-cols-1 gap-2 xl:grid-cols-2" role="group" aria-label="เลือกผู้เข้าสอบ">
               {batch.applicants.map((applicant, index) => {
                 const applicantName = `${applicant.firstName} ${applicant.lastName}`.trim();
-                const complete = !applicantIssue(applicant);
+                const complete = !studentIssue(applicant);
                 return <div className={`school-applicant-tab-wrap grid min-w-0 grid-cols-[minmax(0,1fr)_44px] items-stretch gap-1.5 rounded-xl border border-ocec-border bg-white p-1.5 transition-colors motion-reduce:transition-none${applicant.id === activeApplicant.id ? " school-applicant-tab-active border-ocec-accent bg-ocec-brand-soft shadow-[inset_0_0_0_1px_var(--color-ocec-accent)]" : ""}`} key={applicant.id}>
                   <button type="button" aria-pressed={applicant.id === activeApplicant.id} className="school-applicant-tab flex min-w-0 min-h-14 cursor-pointer items-center gap-2 rounded-lg bg-transparent p-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ocec-accent focus-visible:outline-offset-2" onClick={() => { setBatch((current) => ({ ...current, activeId: applicant.id })); setFormError(""); setErrorSection(""); }}>
                     <span className="applicant-number grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-xs font-bold tabular-nums text-ocec-brand">{String(index + 1).padStart(2, "0")}</span>
@@ -362,15 +414,19 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
                     <ApplicationField label="Address Line 1 / ที่อยู่" required><input autoComplete="address-line1" value={activeApplicant.address1} onChange={(event) => updateApplicant(activeApplicant.id, "address1", event.target.value)} placeholder="บ้านเลขที่ ถนน" /></ApplicationField>
                     <ApplicationField label="Address Line 2 / ที่อยู่เพิ่มเติม"><input autoComplete="address-line2" value={activeApplicant.address2} onChange={(event) => updateApplicant(activeApplicant.id, "address2", event.target.value)} placeholder="อาคาร หมู่บ้าน (ถ้ามี)" /></ApplicationField>
                     <ApplicationField label="District / City / เขตหรืออำเภอ" required><input autoComplete="address-level2" value={activeApplicant.city} onChange={(event) => updateApplicant(activeApplicant.id, "city", event.target.value)} /></ApplicationField>
+                    <ApplicationField label="Province / จังหวัด" required><input autoComplete="address-level1" value={activeApplicant.province} onChange={(event) => updateApplicant(activeApplicant.id, "province", event.target.value)} /></ApplicationField>
                     <ApplicationField label="Postal Code / รหัสไปรษณีย์" required><input autoComplete="postal-code" inputMode="numeric" maxLength={10} value={activeApplicant.postalCode} onChange={(event) => updateApplicant(activeApplicant.id, "postalCode", event.target.value.replace(/[^\d-]/g, ""))} /></ApplicationField>
                   </div>
                 </section>
               </div>
             </div>
           </section>
+          ) : null}
 
+          {step === APPLICATION_STEPS.competition ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby={`school-zone-competition-${activeApplicant.id}`}>
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">02</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-competition-${activeApplicant.id}`}>Competition Selection <span className="text-sm font-medium text-ocec-muted">/ รายการสอบและระดับชั้น</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกได้หลายรายการ และเลือกระดับชั้นแยกในแต่ละรายการ</small></div></div>
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-competition-${activeApplicant.id}`}>Competition Selection <span className="text-sm font-medium text-ocec-muted">/ รายการสอบและระดับชั้น</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกได้หลายรายการ และเลือกระดับชั้นแยกในแต่ละรายการ</small></div></div>
+            {applicantPicker}
             {activeApplicantHasPaperBased ? <CenterPosterPreview version={centerPosterVersion} backendEnabled={backendEnabled} /> : null}
             <div className="competition-list grid min-w-0 grid-cols-1 gap-3">{competitions.map((competition) => {
               const selected = activeApplicant.competitionIds.includes(competition.id);
@@ -390,21 +446,61 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
             })}{!competitions.length ? <div className="empty-inline flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-4 text-sm leading-relaxed text-ocec-muted"><Icon className="shrink-0" name="calendar" /><span>ขณะนี้ยังไม่มีรายการสอบรอบ HEAT ที่เปิดรับสมัคร</span></div> : null}</div>
             <div className="schedule-note mt-3 flex min-w-0 items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="calendar" size={16} /><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold">กำหนดการรอบสอบ</strong><span className="text-sm leading-relaxed">ปิดรับสมัคร {formatThaiDate(examCatalog.find((exam) => exam.year === activeExamYear && getExamRoundType(exam) === "HEAT")?.closeDate)} · วันสอบ {formatThaiDate(examCatalog.find((exam) => exam.year === activeExamYear && getExamRoundType(exam) === "HEAT")?.examDate)}</span><small className="text-xs leading-relaxed text-ocec-muted">{examScheduleSummary}</small></div></div>
           </section>
+          ) : null}
 
+          {step === APPLICATION_STEPS.papers ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby={`school-zone-papers-${activeApplicant.id}`}>
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">03</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-papers-${activeApplicant.id}`}>Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการให้ผู้เข้าสอบคนนี้</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวม {totalLabel(activeTotals.papersTotal)}</span></div>
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-papers-${activeApplicant.id}`}>Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการให้ผู้เข้าสอบคนนี้</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวม {totalLabel(activeTotals.papersTotal)}</span></div>
+            {applicantPicker}
             <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={activeApplicant.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong><small className="break-words text-xs leading-snug text-ocec-muted">{paper.detail}</small></span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{paper.price}</b></label>)}</div></fieldset>)}</div>
             <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed"><b>HKISO / HKICO:</b> English Version · <b>Big Bay Bei:</b> English + Thai Version พร้อม VDO ภาษาไทย</p><p className="my-1 text-xs leading-relaxed">สามารถซื้อข้อสอบเก่าได้ทุกหมวด แม้ไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า</p><p className="my-1 text-xs leading-relaxed">เจ้าหน้าที่ส่งข้อมูลเข้าใช้งานทางอีเมลภายใน 3–5 วันหลังสมัคร หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</p></div>
           </section>
+          ) : null}
 
+          {step === APPLICATION_STEPS.payment ? (
           <section className="form-zone form-zone-payment min-w-0" id="school-payment-zone" aria-labelledby="school-zone-payment">
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><span className="form-progress-number grid size-10 shrink-0 place-items-center rounded-xl bg-ocec-brand text-base font-bold text-white">04</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="school-zone-payment">Payment and Confirmation <span className="text-sm font-medium text-ocec-muted">/ ชำระเงินและยืนยัน</span></strong><small className="text-sm leading-relaxed text-ocec-muted">ชำระรวม 1 บิลสำหรับผู้เข้าสอบ {batch.applicants.length} คน</small></div></div>
-            <div className="payment-total-grid grid grid-cols-1 gap-2 min-[701px]:grid-cols-3"><div className="flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-border bg-ocec-background p-3"><span className="text-xs font-semibold text-ocec-muted-strong">ข้อสอบเก่า</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Past Papers Total · รวมทุกคน</small><strong className="text-lg font-bold text-ocec-ink">{totalLabel(batchTotals.papersTotal)}</strong></div><div className="flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-border bg-ocec-background p-3"><span className="text-xs font-semibold text-ocec-muted-strong">ค่าสมัครสอบ</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Competition Registration Fee · รวมทุกคน</small><strong className="text-lg font-bold text-ocec-ink">{totalLabel(batchTotals.registrationFee)}</strong></div><div className="payment-total-grand flex min-w-0 min-h-[82px] flex-col justify-center gap-1 rounded-xl border border-ocec-accent bg-ocec-brand-soft p-3"><span className="text-xs font-semibold text-ocec-brand">ยอดที่ต้องชำระ</span><small className="min-h-0 text-xs leading-snug text-ocec-muted">Total Payment · รวมทุกคน</small><strong className="text-lg font-bold text-ocec-brand">{totalLabel(batchTotals.totalPayment)}</strong></div></div>
-            <div className="school-payment-breakdown mt-3 overflow-hidden rounded-xl border border-ocec-border bg-white"><div className="school-breakdown-heading flex flex-col gap-1 border-b border-ocec-border bg-ocec-background p-3"><strong className="text-sm font-semibold text-ocec-ink">สรุปยอดแยกตามผู้เข้าสอบ</strong><small className="text-xs leading-relaxed text-ocec-muted">ชำระยอดรวมด้วยใบแจ้งชำระและหลักฐานการชำระเงินเพียงชุดเดียว</small></div>{batch.applicants.map((applicant, index) => {
-              const totals = totalsFor(applicant);
-              const applicantName = `${applicant.firstName} ${applicant.lastName}`.trim() || `ผู้เข้าสอบคนที่ ${index + 1}`;
-              return <div key={applicant.id} className="school-breakdown-row flex min-w-0 items-center justify-between gap-3 border-b border-slate-100 p-3 last:border-b-0"><div className="flex min-w-0 flex-col gap-1"><strong className="break-words text-sm font-semibold text-ocec-muted-strong">{String(index + 1).padStart(2, "0")} · {applicantName}</strong><small className="text-xs leading-relaxed text-ocec-muted">{totals.selectedCompetitions.length} รายการสอบ · ข้อสอบเก่า {totalLabel(totals.papersTotal)}</small></div><b className="shrink-0 whitespace-nowrap text-sm font-bold tabular-nums text-ocec-brand">{totalLabel(totals.totalPayment)}</b></div>;
-            })}</div>
+            <h2 id="school-zone-payment" className="mb-3 text-lg font-bold text-ocec-ink">สรุปใบสมัคร</h2>
+            <div className="grid gap-2">
+              <ApplicationReviewBlock title="ข้อมูลผู้สมัคร" onEdit={() => editReviewStep(APPLICATION_STEPS.student)} disabled={isSubmitting}>
+                <span>{batch.applicants.length} คน · {batch.applicants[0].schoolName === "Other" ? batch.applicants[0].certificateSchoolName : batch.applicants[0].schoolName}</span>
+              </ApplicationReviewBlock>
+              <ApplicationReviewBlock title="รายการสอบ" onEdit={() => editReviewStep(APPLICATION_STEPS.competition)} disabled={isSubmitting}>
+                <ul className="m-0 list-none divide-y divide-ocec-border p-0">
+                  {batch.applicants.map((applicant, index) => {
+                    const totals = applicantTotals[index];
+                    return (
+                      <li key={applicant.id} className="school-breakdown-row py-2 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                          <strong className="text-ocec-ink">{applicant.firstName} {applicant.lastName}</strong>
+                          <strong className="whitespace-nowrap text-ocec-brand">{totalLabel(totals.totalPayment)}</strong>
+                        </div>
+                        <ul className="mt-1 list-disc space-y-1 pl-4">
+                          {totals.selectedCompetitions.map((competition) => {
+                            const round = examCatalog.find((exam) => exam.id === competition.roundId);
+                            const online = formatForApplicantCompetition(applicant, competition.id) === "Online";
+                            return <li key={competition.id}>
+                              <span className="block">{competition.short} · {applicant.grades[competition.id]}</span>
+                              <span className="block">{formatExamSession(round)}</span>
+                              <span className="block">{online ? `Online · ${examEmailForApplicantCompetition(applicant, competition.id)}` : centerForApplicantCompetition(applicant, competition.id)}</span>
+                            </li>;
+                          })}
+                        </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </ApplicationReviewBlock>
+              <ApplicationReviewBlock title="ข้อสอบเก่า" onEdit={() => editReviewStep(APPLICATION_STEPS.papers)} disabled={isSubmitting}>
+                {applicantTotals.some((totals) => totals.selectedPapers.length) ? (
+                  <ul className="m-0 list-none space-y-1 p-0">
+                    {batch.applicants.map((applicant, index) => applicantTotals[index].selectedPapers.length ? (
+                      <li key={applicant.id}>{applicant.firstName} {applicant.lastName} · {applicantTotals[index].selectedPapers.map((paper) => paper.title).join(", ")}</li>
+                    ) : null)}
+                  </ul>
+                ) : "ไม่ได้เลือกข้อสอบเก่า"}
+              </ApplicationReviewBlock>
+            </div>
+            <ApplicationPaymentTotals papers={batchTotals.papersTotal} registration={batchTotals.registrationFee} total={batchTotals.totalPayment} />
             <PaymentAccountCards accounts={paymentAccounts} formGroup="heat" />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline school-batch-slip registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${batch.paymentSlipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}><input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" aria-label="แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร" onChange={async (event) => {
@@ -431,6 +527,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
               }
             }} /><span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={batch.paymentSlipFile?.dataUrl ? "check" : "upload"} /></span><span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{batch.paymentSlipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : batch.paymentSlipFileName || "แนบหลักฐานการชำระเงินยอดรวม 1 ไฟล์"}</strong>{batch.paymentSlipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={batch.paymentSlipFileName}>{batch.paymentSlipFileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">ยอด {totalLabel(batchTotals.totalPayment)} · JPG, PNG หรือ PDF · ไม่เกิน 10 MB{batch.paymentSlipError ? ` · ${batch.paymentSlipError}` : ""}</small></span><span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{batch.paymentSlipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span></label>
             <div className="mt-4">
+              {batch.applicants.length > 1 ? applicantPicker : null}
               <CertificatePhotoForm
                 value={activeApplicant.certificatePhoto || null}
                 onChange={(photo) => updateApplicant(activeApplicant.id, "certificatePhoto", photo)}
@@ -442,20 +539,27 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, navi
             <label className="confirm-check mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.confirmDetails} onChange={(event) => { setBatch((current) => ({ ...current, confirmDetails: event.target.checked })); setFormError(""); setErrorSection(""); }} /><span>ข้าพเจ้าได้ตรวจสอบข้อมูลของผู้สมัครทุกคนและยอดชำระเงินรวมเรียบร้อยแล้ว <b className="text-red-600">*</b></span></label>
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.marketingConsent} onChange={(event) => setBatch((current) => ({ ...current, marketingConsent: event.target.checked }))} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการ</span></label>
             {formError && errorSection === "payment" ? <p className="inline-error school-form-error mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{formError}</p> : null}
-            <div className="form-footer form-footer-submit mt-4 flex flex-col items-stretch justify-between gap-3 border-t border-ocec-border pt-4 sm:flex-row sm:items-center"><span className="inline-flex items-center gap-1.5 text-xs text-ocec-muted"><Icon name="lock" size={14} />แยกใบสมัครตามผู้เข้าสอบ · ชำระเงินรวมหนึ่งรายการ</span><Button type="submit" icon={isSubmitting ? undefined : "arrow"} disabled={isSubmitting}>{isSubmitting ? "กำลังส่งใบสมัคร…" : `ส่งใบสมัคร ${batch.applicants.length} คน`}</Button></div>
+
           </section>
+          ) : null}
+          {formError && errorSection === "exam" ? <p className="inline-error mt-3 text-sm text-red-700" role="alert">{formError}</p> : null}
+          <ApplicationStepActions
+            onBack={!review.editing || step === APPLICATION_STEPS.competition ? () => {
+              setFormError("");
+              setErrorSection("");
+              if (step === APPLICATION_STEPS.payment) setBatch((current) => ({ ...current, confirmDetails: false }));
+              setStep(step - 1);
+            } : undefined}
+            last={step === APPLICATION_STEPS.payment}
+            submitLabel={`ส่งใบสมัคร ${batch.applicants.length} คน`}
+            submitting={isSubmitting}
+            editing={review.editing}
+          >
+            {step === APPLICATION_STEPS.competition ? <ApplicationStepTotal label={`ผู้เข้าสอบ ${batch.applicants.length} คน · ค่าสอบรวม`} amount={batchTotals.registrationFee} /> : null}
+            {step === APPLICATION_STEPS.papers ? <ApplicationStepTotal label={`ผู้เข้าสอบ ${batch.applicants.length} คน · ยอดรวม`} amount={batchTotals.totalPayment} /> : null}
+          </ApplicationStepActions>
         </form>
-        <aside className="surface side-note form-side-note school-batch-summary rounded-2xl border border-ocec-border bg-white p-4 shadow-portal-card sm:p-5 min-[801px]:sticky min-[801px]:top-4">
-          <span className="side-note-icon"><Icon name="users" /></span><h3>สรุปชุดใบสมัคร</h3>
-          <div className="live-total"><span>ผู้เข้าสอบ</span><strong>{batch.applicants.length} คน</strong>{batch.applicants.map((applicant, index) => {
-            const name = `${applicant.firstName} ${applicant.lastName}`.trim();
-            const totals = totalsFor(applicant);
-            return <small key={applicant.id}>{index + 1}. {name || "ยังไม่ระบุชื่อ"} · {totals.selectedCompetitions.length} รายการ</small>;
-          })}</div>
-          <div className="live-total live-total-highlight"><span>ยอดชำระรวม</span><strong>{totalLabel(batchTotals.totalPayment)}</strong><small>ค่าสอบ {totalLabel(batchTotals.registrationFee)} + ข้อสอบเก่า {totalLabel(batchTotals.papersTotal)}</small></div>
-          <div className="side-deadline"><Icon name="calendar" /><span><small>วันสอบ</small><strong>{selectedExamDateText(examCatalog, kind === "Final" ? "FINAL" : "HEAT", examYear, [...new Set(batch.applicants.flatMap((applicant) => applicant.competitionIds || []))])}</strong></span></div>
-          <p className="side-note-small">ใบสมัครแยกตามผู้เข้าสอบ แต่ใช้ยอดชำระรวมและแนบหลักฐานการชำระเงินเพียงไฟล์เดียวต่อชุด</p>
-        </aside>
+
       </div>
     </div>
   );

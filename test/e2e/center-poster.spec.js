@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
 import { expect, test } from '@playwright/test';
 
 const testPng = readFileSync(new URL('../../public/paper-based-centers-poster.png', import.meta.url));
@@ -24,6 +25,9 @@ test('public poster read serves an image and anonymous writes require admin acce
   expect([401, 403]).toContain(anonymousDelete.status());
 
   await signIn(page, 'candidate', '/apply');
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page);
+  await nextApplicationStep(page);
   const userPut = await page.request.put('/api/admin/center-poster', { data: upload });
   expect(userPut.status()).toBe(403);
   const userDelete = await page.request.delete('/api/admin/center-poster');
@@ -121,6 +125,9 @@ test('admin can manage the shared poster separately from center catalog saves', 
 
 test('individual application shows one poster before selected Paper-Based center selectors', async ({ page }) => {
   await signIn(page, 'candidate', '/apply');
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page);
+  await nextApplicationStep(page);
   const poster = page.locator('.center-poster-preview');
   await expect(poster).toHaveCount(0);
 
@@ -128,7 +135,7 @@ test('individual application shows one poster before selected Paper-Based center
   await firstCard.locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
   await expect(firstCard.locator('.competition-center-field')).toBeVisible();
-  await expect(poster.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toBeVisible();
+  await expect(poster.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toBeVisible();
   await expect(poster.getByRole('img')).toHaveAttribute('src', '/paper-based-centers-poster.png');
 
   const posterPrecedesCenter = await page.evaluate(() => {
@@ -141,8 +148,8 @@ test('individual application shows one poster before selected Paper-Based center
   await page.locator('.competition-card').nth(1).locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
 
-  await poster.getByRole('button', { name: 'ดูโปสเตอร์ขนาดใหญ่' }).click();
-  const viewer = page.getByRole('dialog', { name: 'โปสเตอร์ศูนย์สอบ Paper Based' });
+  await poster.getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' }).click();
+  const viewer = page.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' });
   await expect(viewer).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
@@ -155,8 +162,13 @@ test('individual application shows one poster before selected Paper-Based center
 
 test('school application poster follows the active applicant’s Paper-Based selections', async ({ page }) => {
   await signIn(page, 'candidate', '/apply');
-  await page.locator('input[type="radio"][name="source"]').nth(1).click({ noWaitAfter: true });
+  await selectApplicationSource(page, 'school');
   await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน' })).toBeVisible();
+  await fillApplicationStudent(page, 'Ada');
+  await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
+  await fillApplicationStudent(page, 'Grace');
+  await nextApplicationStep(page);
+  await page.getByLabel('เลือกผู้เข้าสอบ').selectOption({ index: 0 });
   const poster = page.locator('.center-poster-preview');
   await expect(poster).toHaveCount(0);
 
@@ -164,7 +176,7 @@ test('school application poster follows the active applicant’s Paper-Based sel
   await firstCard.locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
 
-  await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
+  await page.getByLabel('เลือกผู้เข้าสอบ').selectOption({ index: 1 });
   await expect(poster).toHaveCount(0);
   const activeCard = page.locator('.competition-card').first();
   await activeCard.locator('.competition-select input').check();
@@ -176,6 +188,9 @@ test('school application poster follows the active applicant’s Paper-Based sel
 test('mobile poster preview fits 390px and the full-size viewer works by keyboard and touch', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'candidate', '/apply');
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page);
+  await nextApplicationStep(page);
   await page.locator('.competition-card').first().locator('.competition-select input').check();
   const preview = page.locator('.center-poster-preview');
   await expect(preview).toBeVisible();
@@ -188,10 +203,10 @@ test('mobile poster preview fits 390px and the full-size viewer works by keyboar
   expect(dimensions.imageLeft).toBeGreaterThanOrEqual(dimensions.formLeft);
   expect(dimensions.imageRight).toBeLessThanOrEqual(dimensions.formRight);
 
-  const zoomButton = preview.getByRole('button', { name: 'ดูโปสเตอร์ขนาดใหญ่' });
+  const zoomButton = preview.getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' });
   await zoomButton.focus();
   await page.keyboard.press('Enter');
-  const viewer = page.getByRole('dialog', { name: 'โปสเตอร์ศูนย์สอบ Paper Based' });
+  const viewer = page.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' });
   await expect(viewer).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
@@ -201,13 +216,16 @@ test('mobile poster preview fits 390px and the full-size viewer works by keyboar
   try {
     const touchPage = await touchContext.newPage();
     await touchPage.goto('/api/auth/google/start?returnTo=%2Fapply&testPersona=candidate');
+    await selectApplicationSource(touchPage);
+    await fillApplicationStudent(touchPage);
+    await nextApplicationStep(touchPage);
     await touchPage.locator('.competition-card').first().locator('.competition-select input').check();
-    const touchButton = touchPage.locator('.center-poster-preview').getByRole('button', { name: 'ดูโปสเตอร์ขนาดใหญ่' });
+    const touchButton = touchPage.locator('.center-poster-preview').getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' });
     const buttonBox = await touchButton.boundingBox();
     expect(buttonBox).not.toBeNull();
     if (!buttonBox) throw new Error('Poster viewer button is not visible on mobile');
     await touchPage.touchscreen.tap(buttonBox.x + buttonBox.width / 2, buttonBox.y + buttonBox.height / 2);
-    await expect(touchPage.getByRole('dialog', { name: 'โปสเตอร์ศูนย์สอบ Paper Based' })).toBeVisible();
+    await expect(touchPage.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' })).toBeVisible();
   } finally {
     await touchContext.close();
   }

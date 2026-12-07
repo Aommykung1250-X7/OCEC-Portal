@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { nextApplicationStep } from './application-steps.js';
 import { closeFixtures, withExamDates, withHeatYear } from './fixtures.js';
 
 test.afterAll(closeFixtures);
@@ -55,14 +56,19 @@ test('schedule with no exam date shows an honest unscheduled state', async ({ pa
 
 test('homepage actions open the application and status routes', async ({ page }) => {
   await page.goto('/');
-  await page.locator('.landing-gallery-primary').click();
+  await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบ', exact: true }).click();
   await expect(page).toHaveURL(/\/apply$/);
-  await expect(page.getByRole('dialog', { name: 'เข้าสู่ระบบก่อนสมัคร' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('radio', { name: /สมัครผ่านโรงเรียน/ }).check();
+  await nextApplicationStep(page);
+  await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบเพื่อกรอกข้อมูลผู้สมัคร' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible();
 
   await page.goto('/');
-  await page.locator('.landing-gallery-secondary').click();
-  await expect(page).toHaveURL(/\/lookup$/);
-  await expect(page.getByRole('heading', { name: 'ค้นหาหรือแก้ไขใบสมัคร' })).toBeVisible();
+  await page.getByRole('button', { name: 'ตรวจสอบสถานะใบสมัคร', exact: true }).click();
+  await expect(page).toHaveURL(/\/status$/);
+  await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
 });
 
 test('public navigation shows the current page and keeps the exams link underline intentional', async ({ page }) => {
@@ -115,8 +121,8 @@ test('homepage empty catalog shows the no-open-rounds state and keeps status loo
   await expect(page.locator('.landing-gallery-empty')).toBeVisible();
   await expect(page.locator('.landing-gallery-grid')).toHaveCount(0);
   await page.locator('.landing-gallery-empty-actions').getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
-  await expect(page).toHaveURL(/\/lookup$/);
-  await expect(page.getByRole('heading', { name: 'ค้นหาหรือแก้ไขใบสมัคร' })).toBeVisible();
+  await expect(page).toHaveURL(/\/status$/);
+  await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
 });
 
 test('homepage populated and empty layouts fit mobile and desktop viewports', async ({ page }) => {

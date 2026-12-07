@@ -17,9 +17,9 @@ export function PublicPortalLayout({
   demoProfile,
   backendEnabled,
   demoSignIn,
+  requiresRegistrationLogin,
   toast,
   setToast,
-  scheduleNotice,
   children,
 }) {
   const isHomePage = page === "home";
@@ -42,7 +42,6 @@ export function PublicPortalLayout({
     <div className={wrapperClassName}>
       {usePearlShell ? null : <PublicGradientBackground />}
       <a className="skip-link" href="#landing-main">ข้ามไปยังเนื้อหาหลัก</a>
-      {isHomePage || isPearlServicePage ? null : scheduleNotice}
       <PublicPortalHeader
         page={page}
         navigate={navigate}
@@ -53,6 +52,7 @@ export function PublicPortalLayout({
         demoProfile={demoProfile}
         backendEnabled={backendEnabled}
         demoSignIn={demoSignIn}
+        requiresRegistrationLogin={requiresRegistrationLogin}
       />
       <main id="landing-main" className={mainClassName} tabIndex="-1">{children}</main>
       {usePearlShell ? <HomeFooter /> : <PublicPortalFooter />}
