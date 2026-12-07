@@ -2263,6 +2263,16 @@
   color: #0f1b44;
 }
 
+.public-landing.pc-form-theme .competition-card-title > strong {
+  font-size: 16px;
+}
+
+.public-landing.pc-form-theme .competition-card-title > .competition-card-full-name {
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .public-landing.pc-form-theme .live-total-highlight,
 .public-landing.pc-form-theme .info-banner,
 .public-landing.pc-form-theme .schedule-note,
@@ -3950,6 +3960,44 @@
     left: 14px;
     bottom: 92px;
     max-width: none;
+  }
+
+  .public-landing .toast.toast-signed-out {
+    left: 50%;
+    right: auto;
+    top: calc(70px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    width: max-content;
+    max-width: calc(100% - 28px);
+    transform: translateX(-50%);
+    gap: 9px;
+    padding: 3px 4px 3px 10px;
+    border: 1px solid #d7e2f6;
+    border-radius: 999px;
+    box-shadow: 0 6px 24px rgba(15, 27, 68, 0.15);
+  }
+
+  .public-landing .toast.toast-signed-out > span {
+    color: #166534;
+    background: #e8f7ed;
+  }
+
+  .public-landing .toast.toast-signed-out p {
+    color: var(--pc-ink);
+    font-weight: 600;
+  }
+
+  .public-landing .toast.toast-signed-out button {
+    width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+    margin-left: 0;
+    border-radius: 50%;
+    touch-action: manipulation;
+  }
+
+  .public-landing .toast.toast-signed-out button:active {
+    background: #eef3fc;
   }
 }
 

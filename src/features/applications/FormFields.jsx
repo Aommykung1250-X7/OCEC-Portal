@@ -1,9 +1,11 @@
 import { Field } from "../../components/ui/index.jsx";
 
-const applicationControlClasses = "w-full min-w-0 min-h-11 rounded-lg border border-ocec-border bg-white px-3 text-base text-ocec-ink transition-[border-color,box-shadow,background-color] placeholder:text-slate-400 hover:border-slate-300 focus:border-ocec-accent focus:outline-none focus:ring-4 focus:ring-ocec-accent/20 aria-[invalid=true]:border-red-500 aria-[invalid=true]:focus:ring-red-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 md:text-xs";
+const applicationControlClasses = "w-full min-w-0 rounded-lg border border-ocec-border bg-white px-3 text-ocec-ink transition-[border-color,box-shadow,background-color] placeholder:text-slate-400 hover:border-slate-300 focus:border-ocec-accent focus:outline-none focus:ring-4 focus:ring-ocec-accent/20 aria-[invalid=true]:border-red-500 aria-[invalid=true]:focus:ring-red-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
 
-export function ApplicationField({ label, hint, error, required = false, children, className = "" }) {
-  return <Field label={label} hint={hint} error={error} required={required} className={`application-field ${className}`} controlClassName={applicationControlClasses}>{children}</Field>;
+export function ApplicationField({ label, hint, error, required = false, children, className = "", largeSelect = false }) {
+  const controlSize = largeSelect ? "min-h-12 text-base" : "min-h-11 text-base md:text-xs";
+  const labelSize = largeSelect ? "[&>label]:text-sm" : "";
+  return <Field label={label} hint={hint} error={error} required={required} className={`application-field ${labelSize} ${className}`} controlClassName={`${applicationControlClasses} ${controlSize}`}>{children}</Field>;
 }
 
 export function ApplicantProfileFields({ values, onChange, disabled = false, showThaiNames = false }) {

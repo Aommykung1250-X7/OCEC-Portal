@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test';
+
+test('admin can cancel or confirm a Google Workspace disconnect and reconnect', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/integrations/sheets&testPersona=admin');
+  const card = page.locator('.google-drive-connection');
+  const disconnect = card.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ', exact: true });
+  await disconnect.click();
+  const dialog = page.getByRole('dialog', { name: 'ยกเลิกการเชื่อมต่อบัญชี Google?' });
+  await dialog.getByRole('button', { name: 'กลับ', exact: true }).click();
+  await expect(card).toContainText('เชื่อมต่อแล้ว · workspace@ocec.test');
+
+  await disconnect.click();
+  await dialog.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ', exact: true }).click();
+  await expect(card.getByRole('status')).toContainText('ยกเลิกการเชื่อมต่อแล้ว');
+  await expect(disconnect).toHaveCount(0);
+
+  await page.reload();
+  const reconnect = card.getByRole('button', { name: 'เชื่อมบัญชี Google' });
+  await expect(reconnect).toBeEnabled();
+  const origin = new URL(page.url()).origin;
+  const authorization = page.waitForRequest((request) => new URL(request.url()).hostname === 'accounts.google.com');
+  await page.route('https://accounts.google.com/**', route => {
+    const state = new URL(route.request().url()).searchParams.get('state');
+    const callback = new URL('/api/admin/google-workspace/callback', origin);
+    callback.search = new URLSearchParams({ code: 'workspace-mock-code', state });
+    return route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
+  await reconnect.click();
+  expect(new URL((await authorization).url()).pathname).toBe('/o/oauth2/v2/auth');
+  await expect(card).toContainText('เชื่อมต่อแล้ว · workspace@ocec.test');
+  await expect(card.getByText('Drive พร้อมใช้งาน', { exact: true })).toBeVisible();
+});

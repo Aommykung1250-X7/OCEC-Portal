@@ -11,7 +11,7 @@ import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
 import { BrandMark, Button, Field, Icon, PageHeading, StatusBadge } from "./components/ui/index.jsx";
 import { getExamRoundType } from "./examUtils.js";
-import { PublicPortalLayout } from "./components/public/PublicPortalLayout.jsx";
+import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications } from "./features/home/homeDesignFixtures.js";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
@@ -752,6 +752,7 @@ function AdminFinalIdsPage({ applications, examCatalog, publishedHeatResults, on
 }
 
 function GoogleDriveConnectionCard() {
+  const confirmAction = useConfirm();
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -773,6 +774,29 @@ function GoogleDriveConnectionCard() {
       if (!response.ok) throw new Error(result.error || "เริ่มเชื่อม Google Drive ไม่สำเร็จ");
       window.location.assign(result.authorizationUrl);
     } catch (error) { setMessage(error.message || "เริ่มเชื่อม Google Drive ไม่สำเร็จ"); setBusy(false); }
+  }
+  async function disconnectGoogle() {
+    const confirmed = await confirmAction({
+      title: "ยกเลิกการเชื่อมต่อบัญชี Google?",
+      message: "การส่งใบสมัครและอัปโหลดไฟล์ รวมถึงงาน Gmail และ Google Sheets จะหยุดจนกว่าจะเชื่อมต่ออีกครั้ง ไฟล์เดิมจะยังอยู่ใน Google Drive",
+      confirmLabel: "ยกเลิกการเชื่อมต่อ",
+      cancelLabel: "กลับ",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch('/api/admin/google-workspace/disconnect', { method: 'POST', credentials: 'same-origin' });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "ยกเลิกการเชื่อมต่อบัญชี Google ไม่สำเร็จ");
+      setStatus(result);
+      setMessage("ยกเลิกการเชื่อมต่อแล้ว สามารถเชื่อมบัญชี Google อีกครั้งได้");
+    } catch (error) {
+      setMessage(error.message || "ยกเลิกการเชื่อมต่อบัญชี Google ไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
   }
   async function prepareFolders() {
     setBusy(true); setMessage("");
@@ -804,6 +828,7 @@ function GoogleDriveConnectionCard() {
       {!status.foldersInitialized ? <Button variant="outline" disabled={busy} onClick={prepareFolders}>{busy ? "กำลังเตรียม…" : "เตรียมโฟลเดอร์ Drive"}</Button> : <span className="schedule-open">Drive พร้อมใช้งาน</span>}
       <Button variant="outline" disabled={busy} onClick={organizePaymentSlips}>{busy ? "กำลังจัดระเบียบสลิป…" : "รวมสลิปเดิมตามปี"}</Button>
       {scopeLabels.length ? <Button variant="outline" disabled={busy} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : "เชื่อมต่ออีกครั้งเพื่อเพิ่มสิทธิ์"}</Button> : null}
+      <Button variant="outline" disabled={busy} onClick={disconnectGoogle}>ยกเลิกการเชื่อมต่อ</Button>
     </div> : <Button variant="outline" disabled={busy || !status?.configured} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : "เชื่อมบัญชี Google"}</Button>}
   </section>;
 }
@@ -1272,7 +1297,7 @@ function App() {
       window.history.replaceState(null, "", routeUrlFor("home"));
       setAdminPortalPath(false);
     }
-    notify("ออกจากระบบแล้ว");
+    notify(SIGNED_OUT_NOTICE);
   }
 
   function updateApplication(id, updates) {

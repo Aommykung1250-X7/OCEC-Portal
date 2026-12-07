@@ -18,7 +18,12 @@ export async function installMockGoogleWorkspace() {
       if (['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) return originalFetch(url, options);
       throw new Error(`External request blocked in browser tests: ${target.hostname}`);
     }
-    if (target.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'ocec-mock-access-token', expires_in: 3600 });
+    if (target.hostname === 'oauth2.googleapis.com') return Response.json({
+      access_token: 'ocec-mock-access-token',
+      ...(options.body?.get('grant_type') === 'authorization_code' ? { refresh_token: 'mock-refresh-token' } : {}),
+      expires_in: 3600,
+    });
+    if (target.hostname === 'openidconnect.googleapis.com') return Response.json({ email: 'workspace@ocec.test', email_verified: true });
     if (target.pathname === '/drive/v3/files' && options.method === 'POST') return Response.json({ id: `mock-folder-${nextFile++}`, name: JSON.parse(options.body).name, mimeType: 'application/vnd.google-apps.folder' });
     if (target.pathname === '/drive/v3/files') return Response.json({ files: [] });
     if (target.pathname === '/upload/drive/v3/files' && options.method === 'POST') return Response.json({ id: `mock-upload-${nextFile++}` });

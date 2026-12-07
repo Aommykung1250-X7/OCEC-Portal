@@ -1,6 +1,6 @@
 import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow, readApplicationSheetRows } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { getPool } from './db.js';
+import { getPool, transaction } from './db.js';
 import { buildCertificatePhotoFileName } from './certificatePhotoFiles.js';
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipFolderName, paymentSlipYear } from './paymentSlipFiles.js';
 
@@ -25,8 +25,7 @@ const FOLDER_NAMES = {
 };
 const SHEET_HEADERS = APPLICATION_HEADERS;
 
-let cachedAccessToken = '';
-let cachedAccessTokenExpiresAt = 0;
+let cachedAccess = null;
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const money = (value) => Number(value || 0) / 100;
@@ -99,7 +98,7 @@ function decryptToken(value) {
 
 async function getConnection(client = null) {
   const query = client ? client.query.bind(client) : getPool().query.bind(getPool());
-  const result = await query('SELECT * FROM google_workspace_connection WHERE singleton=true');
+  const result = await query("SELECT * FROM google_workspace_connection WHERE singleton=true AND encrypted_refresh_token <> ''");
   return result.rows[0] || null;
 }
 
@@ -115,6 +114,31 @@ export async function googleWorkspaceStatus() {
     scopes: grantedScopes,
     missingScopes: GOOGLE_SCOPES.filter((scope) => scope.startsWith('https://') && !grantedScopes.includes(scope)),
   };
+}
+
+export async function disconnectGoogleWorkspace() {
+  await transaction(async (client) => {
+    await client.query('DELETE FROM google_workspace_oauth_attempts');
+    // Keep the folder references so reconnecting the same account reuses them.
+    await client.query(`UPDATE google_workspace_connection
+      SET encrypted_refresh_token='', granted_scopes='{}', connected_by=NULL, updated_at=now()
+      WHERE singleton=true AND encrypted_refresh_token <> ''`);
+  });
+  cachedAccess = null;
+  return googleWorkspaceStatus();
+}
+
+function cacheAccess(tokens, encryptedRefreshToken) {
+  cachedAccess = {
+    token: tokens.access_token,
+    encryptedRefreshToken,
+    expiresAt: Date.now() + Math.max(0, Number(tokens.expires_in || 3600) - 90) * 1000,
+  };
+  return cachedAccess.token;
+}
+
+function workspaceUnavailable(code, message) {
+  return Object.assign(new Error(message), { code, statusCode: 503 });
 }
 
 export async function createGoogleWorkspaceAuthorizationUrl(adminUserId) {
@@ -140,15 +164,27 @@ async function postToken(values, { timeoutMs = null } = {}) {
   const body = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...values });
   const response = await fetchWithDeadline(TOKEN_API, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body }, timeoutMs);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error('Google authorization token exchange failed');
+  if (!response.ok) {
+    if (values.grant_type === 'refresh_token') {
+      if (data.error === 'invalid_grant') {
+        throw workspaceUnavailable('GOOGLE_WORKSPACE_RECONNECT_REQUIRED', 'เชื่อมต่อ Google Drive ไม่สำเร็จ กรุณาให้ผู้ดูแลระบบเชื่อมต่อบัญชี Google ใหม่ แล้วลองอีกครั้ง');
+      }
+      throw Object.assign(new Error('ระบบเชื่อมต่อ Google ไม่สำเร็จ กรุณาลองอีกครั้งหรือติดต่อผู้ดูแลระบบ'), {
+        statusCode: 502, code: 'GOOGLE_WORKSPACE_TOKEN_EXCHANGE_FAILED',
+      });
+    }
+    throw new Error('Google authorization token exchange failed');
+  }
   return data;
 }
 
 export async function completeGoogleWorkspaceAuthorization(adminUserId, code, state) {
   assertConfigured();
   if (typeof code !== 'string' || typeof state !== 'string') throw new Error('Google authorization response is incomplete');
-  const attempt = await getPool().query(`DELETE FROM google_workspace_oauth_attempts
-    WHERE state_hash=$1 AND admin_user_id=$2 AND expires_at>now() RETURNING state_hash`, [sha256(state), adminUserId]);
+  const stateHash = sha256(state);
+  const attemptParams = [stateHash, adminUserId];
+  const attemptFilter = 'WHERE state_hash=$1 AND admin_user_id=$2 AND expires_at>now()';
+  const attempt = await getPool().query(`SELECT state_hash FROM google_workspace_oauth_attempts ${attemptFilter}`, attemptParams);
   if (!attempt.rowCount) throw new Error('Google authorization expired or does not match the current administrator');
 
   const config = integrationConfig();
@@ -158,46 +194,61 @@ export async function completeGoogleWorkspaceAuthorization(adminUserId, code, st
   const profile = await userResponse.json().catch(() => ({}));
   if (!userResponse.ok || !profile.email || profile.email_verified !== true) throw new Error('Google account email could not be verified');
 
-  let encryptedRefreshToken;
-  if (tokens.refresh_token) encryptedRefreshToken = encryptToken(tokens.refresh_token);
-  else {
-    const prior = await getConnection();
-    if (!prior || prior.account_email.toLowerCase() !== profile.email.toLowerCase()) {
-      throw new Error('Google did not return a refresh token. Revoke the app in Google Account permissions and reconnect with consent.');
+  const encryptedRefreshToken = await transaction(async (client) => {
+    // Consume the state and save the connection together. Disconnect can invalidate an in-flight callback.
+    const consumed = await client.query(`DELETE FROM google_workspace_oauth_attempts ${attemptFilter} RETURNING state_hash`, attemptParams);
+    if (!consumed.rowCount) throw new Error('Google authorization expired or does not match the current administrator');
+    let encryptedRefreshToken;
+    if (tokens.refresh_token) encryptedRefreshToken = encryptToken(tokens.refresh_token);
+    else {
+      const prior = await getConnection(client);
+      if (!prior || prior.account_email.toLowerCase() !== profile.email.toLowerCase()) {
+        throw new Error('Google did not return a refresh token. Revoke the app in Google Account permissions and reconnect with consent.');
+      }
+      encryptedRefreshToken = prior.encrypted_refresh_token;
     }
-    encryptedRefreshToken = prior.encrypted_refresh_token;
-  }
-  const scopes = typeof tokens.scope === 'string' ? tokens.scope.split(' ').filter(Boolean) : GOOGLE_SCOPES;
-  await getPool().query(`INSERT INTO google_workspace_connection(singleton, account_email, encrypted_refresh_token, granted_scopes, connected_by)
-    VALUES(true,$1,$2,$3,$4)
-    ON CONFLICT (singleton) DO UPDATE SET
-      drive_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.drive_root_folder_id ELSE NULL END,
-      slip_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.slip_root_folder_id ELSE NULL END,
-      certificate_photo_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.certificate_photo_root_folder_id ELSE NULL END,
-      spreadsheet_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.spreadsheet_root_folder_id ELSE NULL END,
-      account_email=excluded.account_email, encrypted_refresh_token=excluded.encrypted_refresh_token,
-      granted_scopes=excluded.granted_scopes, connected_by=excluded.connected_by,
-      connected_at=now(), updated_at=now()`, [profile.email, encryptedRefreshToken, scopes, adminUserId]);
-  cachedAccessToken = tokens.access_token;
-  cachedAccessTokenExpiresAt = Date.now() + Math.max(0, Number(tokens.expires_in || 3600) - 90) * 1000;
+    const scopes = typeof tokens.scope === 'string' ? tokens.scope.split(' ').filter(Boolean) : GOOGLE_SCOPES;
+    await client.query(`INSERT INTO google_workspace_connection(singleton, account_email, encrypted_refresh_token, granted_scopes, connected_by)
+      VALUES(true,$1,$2,$3,$4)
+      ON CONFLICT (singleton) DO UPDATE SET
+        drive_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.drive_root_folder_id ELSE NULL END,
+        slip_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.slip_root_folder_id ELSE NULL END,
+        certificate_photo_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.certificate_photo_root_folder_id ELSE NULL END,
+        spreadsheet_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.spreadsheet_root_folder_id ELSE NULL END,
+        account_email=excluded.account_email, encrypted_refresh_token=excluded.encrypted_refresh_token,
+        granted_scopes=excluded.granted_scopes, connected_by=excluded.connected_by,
+        connected_at=now(), updated_at=now()`, [profile.email, encryptedRefreshToken, scopes, adminUserId]);
+    return encryptedRefreshToken;
+  });
+  cacheAccess(tokens, encryptedRefreshToken);
   return { email: profile.email };
 }
 
-async function accessToken({ timeoutMs = null } = {}) {
-  if (cachedAccessToken && cachedAccessTokenExpiresAt > Date.now()) return cachedAccessToken;
-  const connection = await getConnection();
-  if (!connection) throw new Error('Connect a Google account before using Drive, Sheets, or Gmail');
-  const refreshToken = decryptToken(connection.encrypted_refresh_token);
+async function accessToken({ timeoutMs = null, client = null } = {}) {
+  const connection = await getConnection(client);
+  if (!connection) throw workspaceUnavailable('GOOGLE_WORKSPACE_NOT_CONNECTED', 'ระบบยังไม่ได้เชื่อมบัญชี Google กรุณาติดต่อผู้ดูแลระบบ');
+  const encryptedRefreshToken = connection.encrypted_refresh_token;
+  if (cachedAccess?.encryptedRefreshToken === encryptedRefreshToken && cachedAccess.expiresAt > Date.now()) return cachedAccess.token;
+
+  let refreshToken;
+  try {
+    assertConfigured();
+    refreshToken = decryptToken(encryptedRefreshToken);
+  } catch {
+    throw workspaceUnavailable('GOOGLE_WORKSPACE_CREDENTIALS_UNAVAILABLE', 'ระบบใช้ข้อมูลเชื่อมต่อ Google Drive ไม่ได้ กรุณาให้ผู้ดูแลตรวจการตั้งค่าและเชื่อมต่อบัญชี Google ใหม่');
+  }
   const tokens = await postToken({ refresh_token: refreshToken, grant_type: 'refresh_token' }, { timeoutMs });
-  if (!tokens.access_token) throw new Error('Google did not return an access token');
-  cachedAccessToken = tokens.access_token;
-  cachedAccessTokenExpiresAt = Date.now() + Math.max(0, Number(tokens.expires_in || 3600) - 90) * 1000;
-  return cachedAccessToken;
+  if (!tokens.access_token) {
+    throw Object.assign(new Error('Google ไม่ส่งข้อมูลสำหรับเชื่อมต่อกลับมา กรุณาลองอีกครั้ง'), {
+      statusCode: 502, code: 'GOOGLE_WORKSPACE_MISSING_ACCESS_TOKEN',
+    });
+  }
+  return cacheAccess(tokens, encryptedRefreshToken);
 }
 
 async function googleRequest(url, options = {}) {
-  const { timeoutMs = null, ...fetchOptions } = options;
-  const token = await accessToken({ timeoutMs });
+  const { timeoutMs = null, client = null, ...fetchOptions } = options;
+  const token = await accessToken({ timeoutMs, client });
   const response = await fetchWithDeadline(url, {
     ...fetchOptions,
     headers: { authorization: `Bearer ${token}`, ...(fetchOptions.body && !(fetchOptions.body instanceof Buffer) ? { 'content-type': 'application/json' } : {}), ...fetchOptions.headers },
@@ -215,10 +266,10 @@ function driveQueryString(value) {
   return String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 }
 
-async function getDriveFile(fileId) {
+async function getDriveFile(fileId, client = null) {
   if (!fileId) return null;
   try {
-    const file = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,parents,trashed,appProperties,webViewLink`);
+    const file = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,parents,trashed,appProperties,webViewLink`, { client });
     return file?.trashed ? null : file;
   } catch (error) {
     if (error.statusCode === 404 || String(error.message).includes('(404)')) return null;
@@ -226,24 +277,24 @@ async function getDriveFile(fileId) {
   }
 }
 
-async function findDriveFolder(parentId, name) {
+async function findDriveFolder(parentId, name, client) {
   const query = [`name='${driveQueryString(name)}'`, "mimeType='application/vnd.google-apps.folder'", 'trashed=false'];
   query.push(parentId ? `'${driveQueryString(parentId)}' in parents` : "'root' in parents");
   const params = new URLSearchParams({ q: query.join(' and '), pageSize: '100', fields: 'files(id,name,mimeType,parents,webViewLink)' });
-  const result = await googleRequest(`${DRIVE_API}/files?${params}`);
+  const result = await googleRequest(`${DRIVE_API}/files?${params}`, { client });
   return result?.files?.[0] || null;
 }
 
-async function createDriveFolder(parentId, name) {
+async function createDriveFolder(parentId, name, client) {
   const body = { name, mimeType: 'application/vnd.google-apps.folder', ...(parentId ? { parents: [parentId] } : {}) };
   const params = new URLSearchParams({ fields: 'id,name,mimeType,parents,webViewLink' });
-  return googleRequest(`${DRIVE_API}/files?${params}`, { method: 'POST', body: JSON.stringify(body) });
+  return googleRequest(`${DRIVE_API}/files?${params}`, { method: 'POST', body: JSON.stringify(body), client });
 }
 
-async function ensureDriveFolder(parentId, name, preferredId = '') {
-  const existing = await getDriveFile(preferredId);
+async function ensureDriveFolder(parentId, name, preferredId, client) {
+  const existing = await getDriveFile(preferredId, client);
   if (existing && existing.mimeType === 'application/vnd.google-apps.folder') return existing;
-  return await findDriveFolder(parentId, name) || await createDriveFolder(parentId, name);
+  return await findDriveFolder(parentId, name, client) || await createDriveFolder(parentId, name, client);
 }
 
 export async function ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient = null, transactionLock = false, connection: suppliedConnection = null } = {}) {
@@ -263,7 +314,7 @@ export async function ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient =
   try {
     await client.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [lockName]);
     locked = true;
-    return await ensureDriveFolder(parentId, paymentSlipFolderName(uploadedAt));
+    return await ensureDriveFolder(parentId, paymentSlipFolderName(uploadedAt), null, client);
   } finally {
     if (locked) await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockName]).catch(() => {});
     if (ownClient) client.release();
@@ -272,14 +323,15 @@ export async function ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient =
 
 async function initializeGoogleDriveFoldersUnlocked(connection, client) {
   if (!connection) throw new Error('Connect a Google account before initializing Drive folders');
-  const root = await ensureDriveFolder('', ROOT_FOLDER_NAME, connection.drive_root_folder_id);
+  const root = await ensureDriveFolder('', ROOT_FOLDER_NAME, connection.drive_root_folder_id, client);
   const [slips, photos, sheets] = await Promise.all([
-    ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id),
-    ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id),
-    ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id),
+    ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id, client),
+    ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id, client),
+    ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id, client),
   ]);
   await client.query(`UPDATE google_workspace_connection SET drive_root_folder_id=$1, slip_root_folder_id=$2,
-    certificate_photo_root_folder_id=$3, spreadsheet_root_folder_id=$4, updated_at=now() WHERE singleton=true`, [root.id, slips.id, photos.id, sheets.id]);
+    certificate_photo_root_folder_id=$3, spreadsheet_root_folder_id=$4, updated_at=now()
+    WHERE singleton=true AND encrypted_refresh_token=$5`, [root.id, slips.id, photos.id, sheets.id, connection.encrypted_refresh_token]);
   return { root, slips, photos, sheets };
 }
 
@@ -321,10 +373,10 @@ export async function uploadGoogleDriveFile({ category, folders = [], name, mime
       transactionLock: folderLockTransactional, connection })).id;
   } else {
     parentId = connection.certificate_photo_root_folder_id;
-    if (!parentId) parentId = (await initializeGoogleDriveFolders()).photos.id;
+    if (!parentId) parentId = (await initializeGoogleDriveFolders({ lockClient: folderLockClient, transactionLock: folderLockTransactional })).photos.id;
     for (const part of folders.map(safeFolderName)) parentId = (await (async () => {
-      const folder = await findDriveFolder(parentId, part);
-      return folder || createDriveFolder(parentId, part);
+      const folder = await findDriveFolder(parentId, part, folderLockClient);
+      return folder || createDriveFolder(parentId, part, folderLockClient);
     })()).id;
   }
 
@@ -342,6 +394,7 @@ export async function uploadGoogleDriveFile({ category, folders = [], name, mime
   const params = new URLSearchParams({ uploadType: 'multipart', fields: 'id,name,mimeType,size,webViewLink,webContentLink,parents' });
   return googleRequest(`${DRIVE_UPLOAD_API}/files${path}?${params}`, {
     method: existingFileId ? 'PATCH' : 'POST',
+    client: folderLockClient,
     body,
     headers: { 'content-type': `multipart/related; boundary=${boundary}` },
   });

@@ -18,6 +18,7 @@ test('admin and account data routes reject anonymous requests', async () => {
     ['PUT', '/api/admin/final-shirt-images/chart', { mimeType: 'image/png', dataBase64: 'AAAA' }],
     ['DELETE', '/api/admin/final-shirt-images/sample'],
     ['POST', '/api/admin/google-workspace/connect'],
+    ['POST', '/api/admin/google-workspace/disconnect'],
     ['POST', '/api/admin/google-workspace/initialize-drive'],
     ['POST', '/api/admin/mock-sheets/add', { year: '2569', competition: 'BBB', grade: 'Primary 1', startDate: '2026-10-01', endDate: '2026-10-21' }],
     ['POST', '/api/admin/exams/heat-2026/exam-numbers', { confirm: true }],

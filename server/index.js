@@ -9,7 +9,7 @@ import { getPool, transaction } from './db.js';
 import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveCompetitionPastPaperSettings, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
 import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
 import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
-import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
+import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
 import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
 import { bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
@@ -401,6 +401,11 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   } } } } } }, async (request) => replacePaymentSlip(request.body.token, request.body.slip));
 
   app.get('/api/admin/google-workspace/status', { preHandler: requireAdmin }, async () => googleWorkspaceStatus());
+  app.post('/api/admin/google-workspace/disconnect', { onRequest: sensitiveNoStore, preHandler: requireAdmin }, async (request) => {
+    const status = await disconnectGoogleWorkspace();
+    request.log.info({ adminUserId: request.user.id }, 'Google Workspace account disconnected');
+    return status;
+  });
   app.post('/api/admin/google-workspace/connect', { onRequest: sensitiveNoStore, preHandler: requireAdmin }, async (request) => ({ authorizationUrl: await createGoogleWorkspaceAuthorizationUrl(request.user.id) }));
   app.get('/api/admin/google-workspace/callback', { onRequest: sensitiveNoStore, preHandler: requireAdmin }, async (request, reply) => {
     if (request.query?.error) return reply.code(400).send({ error: 'Google account authorization was cancelled' });

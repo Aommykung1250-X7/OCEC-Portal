@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Field, GoogleMark, Icon } from "../../components/ui/index.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
-import { getCompetitionDisplayMeta, toThaiYear } from "../home/homeUtils.js";
+import { toThaiYear } from "../home/homeUtils.js";
+import { getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import {
   getBangkokTodayISO,
   isFinalConfirmationWindowOpen,

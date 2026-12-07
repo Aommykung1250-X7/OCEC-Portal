@@ -172,6 +172,7 @@ if (!testUrl) {
     let nextFolder = 1;
     let nextSlipFile = 1;
     let failNextSlipUpload = false;
+    let rejectRefresh = false;
     Object.assign(process.env, {
       GOOGLE_INTEGRATION_CLIENT_ID: 'mock-workspace-client',
       GOOGLE_INTEGRATION_CLIENT_SECRET: 'mock-workspace-secret',
@@ -181,10 +182,15 @@ if (!testUrl) {
     globalThis.fetch = async (url, options = {}) => {
       const target = new URL(url);
       requests.push({ url: target.toString(), method: options.method || 'GET', body: options.body });
-      if (target.hostname === 'oauth2.googleapis.com') return Response.json({
-        access_token: 'mock-access-token', refresh_token: 'mock-refresh-token', expires_in: 3600,
-        scope: GOOGLE_WORKSPACE_REQUIRED_SCOPES.join(' '),
-      });
+      if (target.hostname === 'oauth2.googleapis.com') {
+        if (rejectRefresh && options.body.get('grant_type') === 'refresh_token') {
+          return Response.json({ error: 'invalid_grant' }, { status: 400 });
+        }
+        return Response.json({
+          access_token: 'mock-access-token', refresh_token: 'mock-refresh-token', expires_in: rejectRefresh ? 1 : 3600,
+          scope: GOOGLE_WORKSPACE_REQUIRED_SCOPES.join(' '),
+        });
+      }
       if (target.hostname === 'openidconnect.googleapis.com') return Response.json({ email: testEmail, email_verified: true });
       if (target.pathname === '/drive/v3/files' && options.method === 'POST') {
         const metadata = JSON.parse(options.body);
@@ -334,6 +340,37 @@ if (!testUrl) {
       const raw = Buffer.from(JSON.parse(mailRequest.body).raw, 'base64url').toString('utf8');
       assert.match(raw, new RegExp(`To: ${testEmail}`));
       assert.match(raw, new RegExp(`Message-ID: <test-${runId}@portal>`));
+      const staleAuthorization = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      const ownerCookie = await sessionFor(ownerId);
+      const disconnect = (cookie) => app.inject({ method: 'POST', url: '/api/admin/google-workspace/disconnect', headers: { cookie } });
+      assert.equal((await disconnect(ownerCookie)).statusCode, 403);
+      const disconnected = await disconnect(migrationCookie);
+      assert.equal(disconnected.statusCode, 200, disconnected.body);
+      assert.equal(disconnected.json().connected, false);
+      assert.equal((await disconnect(migrationCookie)).json().connected, false);
+      await assert.rejects(completeGoogleWorkspaceAuthorization(adminId, 'stale-code', staleAuthorization.searchParams.get('state')), /expired or does not match/);
+      const savedFolders = await getPool().query('SELECT drive_root_folder_id, encrypted_refresh_token FROM google_workspace_connection WHERE singleton=true');
+      assert.equal(savedFolders.rows[0].drive_root_folder_id, folders.root.id);
+      assert.equal(savedFolders.rows[0].encrypted_refresh_token, '');
+      const submit = () => app.inject({
+        method: 'POST', url: '/api/applications/submit', headers: { cookie: ownerCookie },
+        payload: { ...candidate('DriveReconnect'), source: 'self', pastPaperIds: [], slip: {
+          fileName: 'slip.png', mimeType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        } },
+      });
+      const submissionWhileDisconnected = await submit();
+      assert.equal(submissionWhileDisconnected.statusCode, 503, submissionWhileDisconnected.body);
+
+      rejectRefresh = true;
+      const reconnect = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      await completeGoogleWorkspaceAuthorization(adminId, 'new-code', reconnect.searchParams.get('state'));
+      assert.equal((await googleWorkspaceStatus()).foldersInitialized, true);
+      const expired = await submit();
+      assert.equal(expired.statusCode, 503, expired.body);
+      assert.match(expired.json().error, /เชื่อมต่อ.*ใหม่/);
+      rejectRefresh = false;
+      const retry = await submit();
+      assert.equal(retry.statusCode, 201, retry.body);
       assert.ok(requests.every(({ url }) => new URL(url).hostname.endsWith('googleapis.com')));
     } finally {
       globalThis.fetch = originalFetch;

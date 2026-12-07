@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/ui/index.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../applications/applicationUtils.js";
-import { formatShortThaiDate, getCompetitionDisplayMeta, splitThaiDate, toThaiYear } from "./homeUtils.js";
+import { formatShortThaiDate, splitThaiDate, toThaiYear } from "./homeUtils.js";
+import { getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 
 const HERO_DIVIDER_WAVES = 12;
 const HERO_WAVE_PATH = "M0 24 " + Array.from({ length: HERO_DIVIDER_WAVES }, (_, index) => {

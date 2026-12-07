@@ -1,4 +1,17 @@
 import { Icon } from "../../components/ui/index.jsx";
+import { getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { formatExamSession } from "./formUtils.js";
+
+export function CompetitionCardTitle({ competition, exam }) {
+  const { short, name } = getCompetitionDisplayMeta(exam, competition);
+  return (
+    <span className="competition-card-title">
+      <strong>{short}</strong>
+      {name !== short ? <small className="competition-card-full-name">{name}</small> : null}
+      <small className="competition-session"><Icon name="clock" size={12} />สอบ {formatExamSession(exam)}</small>
+    </span>
+  );
+}
 
 const applicationFormatClasses = {
   fieldset: "application-format-picker col-span-full m-0 grid min-w-0 gap-2 border-0 p-0",
