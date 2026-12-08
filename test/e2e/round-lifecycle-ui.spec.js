@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { nextApplicationStep } from './application-steps.js';
+import { nextApplicationStep, selectBirthDate } from './application-steps.js';
 
 const png = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -25,9 +25,19 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
   const yearlyDialog = page.getByRole('dialog', { name: 'สร้างรายการสอบประจำปี' });
   await yearlyDialog.getByLabel('รายการสอบ').selectOption('bbb');
-  await yearlyDialog.getByLabel('ปีการศึกษา').fill('2027');
+  const yearInput = yearlyDialog.getByLabel('ปีการศึกษา');
+  const createYearly = yearlyDialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' });
+  for (const invalidYear of ['', '202', '20270', '20a27', '0000']) {
+    await yearInput.fill(invalidYear);
+    await createYearly.click();
+    await expect(yearInput).toHaveValue(invalidYear);
+    await expect(yearInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(yearlyDialog.getByRole('alert')).toContainText('4 หลัก');
+  }
+  await yearInput.fill('2027');
+  await expect(yearInput).not.toHaveAttribute('aria-invalid', 'true');
   const yearlyCreated = page.waitForResponse((res) => res.url().endsWith('/api/admin/exams/yearly') && res.request().method() === 'POST' && res.ok());
-  await yearlyDialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' }).click();
+  await createYearly.click();
   await yearlyCreated;
 
   const cards = page.locator('[data-round-card]');
@@ -124,7 +134,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ชั่วคราว');
   await page.getByRole('radio', { name: 'หญิง' }).check();
-  await page.getByLabel('Date of Birth / วันเกิด').fill('2015-06-15');
+  await selectBirthDate(page, '2015-06-15');
   await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('candidate@ocec.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');

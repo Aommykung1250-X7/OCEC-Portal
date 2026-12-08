@@ -14,13 +14,13 @@ export function toThaiYear(year) {
 
 export function formatShortThaiDate(date) {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
-  return new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T12:00:00`));
+  return new Intl.DateTimeFormat('th-TH', { calendar: 'gregory', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T12:00:00`));
 }
 
 export function splitThaiDate(date) {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const parsed = new Date(`${date}T12:00:00`);
-  const day = new Intl.DateTimeFormat('th-TH', { day: 'numeric' }).format(parsed);
-  const monthYear = new Intl.DateTimeFormat('th-TH', { month: 'long', year: 'numeric' }).format(parsed);
+  const day = new Intl.DateTimeFormat('th-TH', { calendar: 'gregory', day: 'numeric' }).format(parsed);
+  const monthYear = new Intl.DateTimeFormat('th-TH', { calendar: 'gregory', month: 'long', year: 'numeric' }).format(parsed);
   return { day, monthYear };
 }

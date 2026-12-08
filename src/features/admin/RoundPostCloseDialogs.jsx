@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, Field, Icon } from "../../components/ui/index.jsx";
+import { Button, CivilDateInput, Field, Icon } from "../../components/ui/index.jsx";
+import { isCivilDate } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 
 export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
@@ -9,7 +10,7 @@ export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (!newCloseDate || newCloseDate < today) {
+    if (!isCivilDate(newCloseDate) || newCloseDate < today) {
       setError("กรุณากำหนดวันปิดรับสมัครใหม่ตั้งแต่วันนี้เป็นต้นไป");
       return;
     }
@@ -33,11 +34,10 @@ export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
           <p className="m-0 mt-1">คำสั่งนี้จะเปิดหน้าสมัครสาธารณะให้ผู้มีสิทธิ์ทุกคนสมัครได้อีกครั้งจนถึงวันปิดรับใหม่ (หากต้องการเปิดเฉพาะผู้สมัครรายเดียวโดยหน้าสาธารณะยังปิดรับ ให้ใช้คำสั่ง “สร้างลิงก์สมัครชั่วคราว” แทน)</p>
         </div>
         <Field label="วันปิดรับสมัครใหม่ (เวลาไทย)" required>
-          <input
-            type="date"
+          <CivilDateInput
             min={today}
             value={newCloseDate}
-            onChange={(event) => { setNewCloseDate(event.target.value); setError(""); }}
+            onChange={(date) => { setNewCloseDate(date); setError(""); }}
             required
           />
         </Field>
@@ -73,7 +73,10 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   const [revokingId, setRevokingId] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
-  const [expiresAtLocal, setExpiresAtLocal] = useState(defaultExpiry);
+  const [{ expiryDate, expiryTime }, setExpiry] = useState(() => {
+    const [date, time] = defaultExpiry().split("T");
+    return { expiryDate: date, expiryTime: time };
+  });
   const [createdUrl, setCreatedUrl] = useState("");
   const [error, setError] = useState("");
 
@@ -101,10 +104,8 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
     setCreatedUrl("");
     if (!recipientName.trim()) { setError("กรุณากรอกชื่อผู้สมัคร"); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) { setError("กรุณากรอกอีเมลผู้สมัครให้ถูกต้อง"); return; }
-    if (!expiresAtLocal) { setError("กรุณากำหนดวันและเวลาหมดอายุของลิงก์"); return; }
-    const isoWithBangkokOffset = expiresAtLocal.includes("+") || expiresAtLocal.endsWith("Z")
-      ? expiresAtLocal
-      : `${expiresAtLocal}:00+07:00`;
+    if (!isCivilDate(expiryDate) || !expiryTime) { setError("กรุณากำหนดวันและเวลาหมดอายุของลิงก์"); return; }
+    const isoWithBangkokOffset = `${expiryDate}T${expiryTime}:00+07:00`;
     setCreating(true);
     try {
       const response = await fetch(`/api/admin/exams/${encodeURIComponent(exam.id)}/temp-links`, {
@@ -162,7 +163,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   }
 
   const fmtTime = (iso) => iso
-    ? new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date(iso))
+    ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date(iso))
     : "—";
 
   return (
@@ -190,9 +191,14 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
               <input type="email" value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} placeholder="student@example.com" required />
             </Field>
           </div>
-          <Field label="วันและเวลาหมดอายุ (เวลาไทย)" required>
-            <input type="datetime-local" value={expiresAtLocal} onChange={(event) => setExpiresAtLocal(event.target.value)} required />
-          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="วันหมดอายุ (เวลาไทย)" required>
+              <CivilDateInput value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
+            </Field>
+            <Field label="เวลาหมดอายุ (เวลาไทย)" required>
+              <input type="time" value={expiryTime} onChange={(event) => { const time = event.target.value; setExpiry((current) => ({ ...current, expiryTime: time })); }} required />
+            </Field>
+          </div>
           {error ? <p className="m-0 text-xs font-semibold text-red-700" role="alert">{error}</p> : null}
           <div className="flex justify-end">
             <Button type="submit" icon="plus" disabled={creating}>{creating ? "กำลังสร้างลิงก์…" : "สร้างลิงก์สมัครชั่วคราว"}</Button>

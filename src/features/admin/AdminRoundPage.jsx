@@ -2,20 +2,21 @@ import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
 import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
 import { readWorkbook, worksheetRows } from "../../excel.js";
-import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { FORM_PAST_PAPER_GROUPS } from "../applications/formCatalog.js";
-import { Button, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
+import { Button, CivilDateInput, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { CenterSelectionList } from "./CenterSelectionList.jsx";
 import { CatalogOptions } from "./CatalogOptions.jsx";
 import { FinalPackagePriceFields } from "./FinalPackagePriceFields.jsx";
 import { RoundShirtImageUploader } from "./RoundShirtImageUploader.jsx";
 import { HeatExamNumberDialog, ReopenRoundDialog, TempLinkManagerDialog } from "./RoundPostCloseDialogs.jsx";
-import { computeRoundLifecycle, getExpectedYearlyRoundTypes } from "../../../shared/roundLifecycle.js";
+import { ACADEMIC_YEAR_PATTERN, computeRoundLifecycle, getExpectedYearlyRoundTypes } from "../../../shared/roundLifecycle.js";
 import { formatFinalPrice, getAvailableFinalPackageOptions, isConfiguredFinalPrice, normalizeFinalPackagePricing } from "../../../shared/finalPackages.js";
 import { COMPETITION_PAST_PAPER_GROUP_TITLES, getInitialSelectedPastPaperIds, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from "../../../shared/pastPapers.js";
 import { CompetitionPastPaperSection } from "./CompetitionPastPaperSection.jsx";
 
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
+const YEARLY_YEAR_ERROR = "กรอกปีการศึกษาเป็นตัวเลข 4 หลัก โดยหลักแรกต้องไม่เป็น 0 เช่น 2027 หรือ 2570";
 
 const LIFECYCLE_BADGE = {
   draft: "border-slate-300 bg-slate-100 text-slate-700",
@@ -101,7 +102,7 @@ export function AdminRoundPage({
   const [excludeCenterIssues, setExcludeCenterIssues] = useState(false);
   const [newCenterCode, setNewCenterCode] = useState("");
   const [newCenterName, setNewCenterName] = useState("");
-  const [newCompetition, setNewCompetition] = useState({ short: "", name: "", subject: "Mathematics" });
+  const [newCompetition, setNewCompetition] = useState({ short: "", name: "" });
   const [newPaperGroup, setNewPaperGroup] = useState("Big Bay Bei Past Papers");
   const [newPaperName, setNewPaperName] = useState("");
   const [newPaperPrice, setNewPaperPrice] = useState("250");
@@ -111,6 +112,7 @@ export function AdminRoundPage({
   const [yearlyModalOpen, setYearlyModalOpen] = useState(false);
   const [yearlyCompetitionId, setYearlyCompetitionId] = useState(selectedCompetitionId || competitionCatalog[0]?.id || "bbb");
   const [yearlyYear, setYearlyYear] = useState(String(new Date().getFullYear()));
+  const [yearlyYearChecked, setYearlyYearChecked] = useState(false);
   const [yearlyError, setYearlyError] = useState("");
   const [yearlySubmitting, setYearlySubmitting] = useState(false);
 
@@ -361,12 +363,11 @@ export function AdminRoundPage({
   function addCompetitionChoice() {
     const short = newCompetition.short.trim();
     const name = newCompetition.name.trim() || short;
-    const subject = newCompetition.subject.trim() || "Mathematics";
     if (!short) { notify("โปรดกรอกชื่อย่อรายการสอบ"); return; }
     const id = short.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `comp-${Date.now()}`;
     if (competitionCatalog.some((item) => item.id === id || item.short?.toLowerCase() === short.toLowerCase())) { notify("มีรายการสอบนี้อยู่แล้ว"); return; }
-    setCompetitionCatalog((current) => [...current, { id, short, name, subject, active: true }]);
-    setNewCompetition({ short: "", name: "", subject: "Mathematics" });
+    setCompetitionCatalog((current) => [...current, { id, short, name, active: true }]);
+    setNewCompetition({ short: "", name: "" });
   }
   function updateCompetitionChoice(id, key, value) {
     setCompetitionCatalog((current) => current.map((item) => item.id === id ? { ...item, [key]: value } : item));
@@ -460,11 +461,14 @@ export function AdminRoundPage({
   }
 
   // --- Yearly creation handler ---
+  const cleanYear = yearlyYear.trim();
+  const yearlyYearValid = ACADEMIC_YEAR_PATTERN.test(cleanYear);
+
   const yearlyPreviewRounds = useMemo(() => {
     const types = getExpectedYearlyRoundTypes(yearlyCompetitionId);
     const existingTypes = new Set(
       examCatalog
-        .filter((exam) => exam.competitionId === yearlyCompetitionId && String(exam.year) === String(yearlyYear).trim())
+        .filter((exam) => exam.competitionId === yearlyCompetitionId && String(exam.year) === cleanYear)
         .map((exam) => getExamRoundType(exam)),
     );
     return types.map((type) => ({
@@ -472,14 +476,20 @@ export function AdminRoundPage({
       label: roundDisplayTitle(type),
       exists: existingTypes.has(type),
     }));
-  }, [yearlyCompetitionId, yearlyYear, examCatalog]);
+  }, [yearlyCompetitionId, cleanYear, examCatalog]);
+
+  function openYearlyModal() {
+    setYearlyYearChecked(false);
+    setYearlyError("");
+    setYearlyModalOpen(true);
+  }
 
   async function submitYearlyCreate(event) {
     event.preventDefault();
     setYearlyError("");
-    const cleanYear = String(yearlyYear || "").trim();
+    setYearlyYearChecked(true);
     if (!yearlyCompetitionId) { setYearlyError("กรุณาเลือกรายการสอบ"); return; }
-    if (!/^\d{4}$/.test(cleanYear)) { setYearlyError("กรุณาระบุปีการศึกษาเป็นตัวเลข 4 หลัก เช่น 2026 หรือ 2569"); return; }
+    if (!yearlyYearValid) return;
     setYearlySubmitting(true);
     try {
       const outcome = await onCreateYearlyRounds({ competitionId: yearlyCompetitionId, year: cleanYear });
@@ -520,6 +530,14 @@ export function AdminRoundPage({
   async function saveRoundWithAction(action) {
     if (!roundDraft) return;
     setActionError("");
+    const dateFields = ["openDate", "closeDate", "editCloseDate", "examDate"];
+    const dateErrors = Object.fromEntries(dateFields.filter((field) => roundDraft[field] && !isCivilDate(roundDraft[field]))
+      .map((field) => [field, "กรุณากรอกวันที่ในรูปแบบ DD/MM/YYYY (ค.ศ.)"]));
+    if (Object.keys(dateErrors).length) {
+      setFieldErrors(dateErrors);
+      setActionError("กรุณาตรวจสอบวันที่ก่อนบันทึก");
+      return;
+    }
     const roundType = getExamRoundType(roundDraft);
     let normalizedFinalPricing = null;
     if (action === "confirm_schedule") {
@@ -703,7 +721,7 @@ export function AdminRoundPage({
             {catalogSaveState?.status === "conflict" ? (
               <Button variant="outline" icon="sync" onClick={onReloadCatalog}>โหลดข้อมูลล่าสุด</Button>
             ) : null}
-            <Button icon="plus" onClick={() => { setYearlyError(""); setYearlyModalOpen(true); }}>
+            <Button icon="plus" onClick={openYearlyModal}>
               สร้างรายการสอบประจำปี
             </Button>
           </div>
@@ -746,7 +764,7 @@ export function AdminRoundPage({
           </span>
           <strong className="text-base font-bold text-[#0f1b44]">ยังไม่มีรายการสอบในหมวดนี้</strong>
           <p className="m-0 max-w-md text-sm text-[#5a6782]">กดปุ่ม “สร้างรายการสอบประจำปี” เพื่อเตรียมรอบ Heat และ Final (รวม Final X สำหรับ BBB) เป็นร่างพร้อมตั้งค่าในหน้าเดียว</p>
-          <Button icon="plus" onClick={() => { setYearlyError(""); setYearlyModalOpen(true); }}>
+          <Button icon="plus" onClick={openYearlyModal}>
             สร้างรายการสอบประจำปี
           </Button>
         </section>
@@ -771,9 +789,8 @@ export function AdminRoundPage({
                   icon="plus"
                   onClick={() => {
                     setYearlyCompetitionId(activeGroup.competitionId);
-                    setYearlyYear(activeGroup.year);
-                    setYearlyError("");
-                    setYearlyModalOpen(true);
+                    setYearlyYear(String(activeGroup.year));
+                    openYearlyModal();
                   }}
                 >
                   เตรียมรอบที่ขาดของปีนี้
@@ -992,33 +1009,30 @@ export function AdminRoundPage({
                 <strong className="text-sm font-bold text-[#1d39a8]">1. กำหนดการรับสมัครและวันสอบ (เวลาไทย)</strong>
                 <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <Field label="วันเปิดรับสมัคร" required>
-                    <input
-                      type="date"
+                    <CivilDateInput
                       value={roundDraft.openDate || ""}
-                      onChange={(event) => { setRoundDraft((c) => ({ ...c, openDate: event.target.value })); setFieldErrors((e) => ({ ...e, openDate: "" })); }}
+                      onChange={(date) => { setRoundDraft((c) => ({ ...c, openDate: date })); setFieldErrors((e) => ({ ...e, openDate: "" })); }}
                     />
                     {fieldErrors.openDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.openDate}</small> : null}
                   </Field>
                   <Field label="วันปิดรับสมัคร" required>
-                    <input
-                      type="date"
+                    <CivilDateInput
                       value={roundDraft.closeDate || ""}
-                      onChange={(event) => { setRoundDraft((c) => ({ ...c, closeDate: event.target.value })); setFieldErrors((e) => ({ ...e, closeDate: "" })); }}
+                      onChange={(date) => { setRoundDraft((c) => ({ ...c, closeDate: date })); setFieldErrors((e) => ({ ...e, closeDate: "" })); }}
                     />
                     {fieldErrors.closeDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.closeDate}</small> : null}
                   </Field>
                   <Field label="วันปิดแก้ไขข้อมูลใบสมัคร">
-                    <input
-                      type="date"
+                    <CivilDateInput
                       value={roundDraft.editCloseDate || ""}
-                      onChange={(event) => setRoundDraft((c) => ({ ...c, editCloseDate: event.target.value }))}
+                      onChange={(date) => { setRoundDraft((c) => ({ ...c, editCloseDate: date })); setFieldErrors((e) => ({ ...e, editCloseDate: "" })); }}
                     />
+                    {fieldErrors.editCloseDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.editCloseDate}</small> : null}
                   </Field>
                   <Field label="วันสอบ" required>
-                    <input
-                      type="date"
+                    <CivilDateInput
                       value={roundDraft.examDate || ""}
-                      onChange={(event) => { setRoundDraft((c) => ({ ...c, examDate: event.target.value })); setFieldErrors((e) => ({ ...e, examDate: "" })); }}
+                      onChange={(date) => { setRoundDraft((c) => ({ ...c, examDate: date })); setFieldErrors((e) => ({ ...e, examDate: "" })); }}
                     />
                     {fieldErrors.examDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.examDate}</small> : null}
                   </Field>
@@ -1183,7 +1197,7 @@ export function AdminRoundPage({
       {/* Yearly Competition Creation Modal */}
       {yearlyModalOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-label="สร้างรายการสอบประจำปี">
-          <form className="grid w-full max-w-lg gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl" onSubmit={submitYearlyCreate}>
+          <form className="grid w-full max-w-lg gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl" onSubmit={submitYearlyCreate} noValidate>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="eyebrow m-0">เตรียมรอบสอบประจำปี</p>
@@ -1200,19 +1214,24 @@ export function AdminRoundPage({
                   ))}
                 </select>
               </Field>
-              <Field label="ปีการศึกษา" required>
+              <Field
+                label="ปีการศึกษา"
+                hint="กรอกปี 4 หลัก เช่น 2027 (ค.ศ.) หรือ 2570 (พ.ศ.)"
+                error={yearlyYearChecked && !yearlyYearValid ? YEARLY_YEAR_ERROR : undefined}
+                required
+              >
                 <input
                   value={yearlyYear}
-                  maxLength={4}
                   inputMode="numeric"
-                  placeholder="เช่น 2026 หรือ 2569"
-                  onChange={(event) => { setYearlyYear(event.target.value.replace(/\D/g, "").slice(0, 4)); setYearlyError(""); }}
+                  onChange={(event) => { setYearlyYear(event.target.value); setYearlyError(""); }}
+                  onBlur={() => setYearlyYearChecked(true)}
+                  readOnly={yearlySubmitting}
                   required
                 />
               </Field>
             </div>
 
-            <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">
+            {yearlyYearValid ? <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">
               <strong className="text-xs font-semibold text-[#1e3570]">รอบสอบที่จะเตรียมให้ (เริ่มต้นเป็น “ร่าง” ยังไม่เปิดรับสมัคร)</strong>
               <ul className="m-0 grid gap-1.5 pl-4 text-xs text-[#0f1b44]">
                 {yearlyPreviewRounds.map((round) => (
@@ -1224,7 +1243,7 @@ export function AdminRoundPage({
                   </li>
                 ))}
               </ul>
-            </div>
+            </div> : null}
 
             {yearlyError ? <p className="m-0 text-xs font-semibold text-red-700" role="alert">{yearlyError}</p> : null}
 

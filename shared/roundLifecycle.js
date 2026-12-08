@@ -1,5 +1,7 @@
 import { hasConfiguredGuestPrice, hasConfiguredStudentFinalPackage } from './finalPackages.js';
 
+export const ACADEMIC_YEAR_PATTERN = /^[1-9][0-9]{3}$/;
+
 export const ROUND_STATUS_LABELS = Object.freeze({
   draft: 'ร่าง',
   waiting_source_results: 'รอประกาศผลรอบต้นทาง',

@@ -227,8 +227,8 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   await filters.locator('select').nth(1).selectOption('2569');
   await filters.locator('select').nth(2).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  await filters.locator('input[type="date"]').nth(0).fill(today);
-  await filters.locator('input[type="date"]').nth(1).fill(today);
+  await filters.getByLabel('วันที่เริ่มต้น').fill(today);
+  await filters.getByLabel('วันที่สิ้นสุด').fill(today);
   let sent;
   await page.route('**/api/admin/mock-sheets/add', async (route) => {
     sent = route.request().postDataJSON();

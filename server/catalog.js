@@ -2,7 +2,7 @@ import { getPool, transaction } from './db.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
-import { computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
+import { ACADEMIC_YEAR_PATTERN, computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
 import { COMPETITION_PAST_PAPER_GROUP_TITLES, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from '../shared/pastPapers.js';
 
 const date = (value) => value ? (typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10)) : '';
@@ -511,7 +511,7 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
 export async function createYearlyCompetitionRounds({ competitionId, year }, actorId, revisionOptions = {}) {
   const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
   const cleanYear = cleanText(year, 'Academic year', 8);
-  if (!/^\d{4}$/.test(cleanYear)) {
+  if (!ACADEMIC_YEAR_PATTERN.test(cleanYear)) {
     throw fail('ปีการศึกษาต้องเป็นตัวเลข 4 หลัก เช่น 2026 หรือ 2569');
   }
 

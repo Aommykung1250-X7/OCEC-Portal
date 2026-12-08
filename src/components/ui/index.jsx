@@ -1,5 +1,8 @@
 import React, { useId, useState } from "react";
 import { iconGlyphs } from "./icons.js";
+import { CivilDateInput } from "./CivilDateInput.jsx";
+
+export { CivilDateInput };
 
 const DEMO_AVATAR_SRC = "/demo-google-avatar.svg";
 
@@ -90,7 +93,7 @@ export function Field({ label, hint, error, required = false, children, classNam
   let assigned = false;
   function labelControl(element) {
     if (!React.isValidElement(element)) return element;
-    if (!assigned && typeof element.type === "string" && ["input", "select", "textarea"].includes(element.type)) {
+    if (!assigned && (["input", "select", "textarea"].includes(element.type) || element.type === CivilDateInput)) {
       assigned = true;
       return React.cloneElement(element, {
         id: element.props.id || id,

@@ -86,14 +86,9 @@
 }
 
 .home-design-preview .home-kicker .ocec-icon { color: inherit; }
-.home-design-preview .home-hero h1 {
-  font-size: clamp(48px, 5.8vw, 84px);
-  line-height: 1.03;
-  letter-spacing: -.045em;
-}
 .home-design-preview .home-hero h1 span { display: block; }
 .home-design-preview .home-hero .home-title-rule { display: none; }
-.home-design-preview .home-hero-lead { max-width: 38ch; margin-top: 16px; font-weight: 600; }
+.home-design-preview .home-hero-lead { max-width: 38ch; margin-top: 16px; }
 .home-design-preview .home-hero-actions { margin-top: 24px; }
 .home-design-preview .home-art { width: 100%; }
 .home-design-preview .home-art::before,
@@ -173,7 +168,7 @@
 .design-rounds-heading h2 {
   margin: 0;
   color: var(--home-ink);
-  font: 700 clamp(27px, 3vw, 36px)/1.13 var(--home-display);
+  font: 700 clamp(27px, 3vw, 36px)/1.13 var(--portal-font-family);
   letter-spacing: -.03em;
 }
 .design-app-list,
@@ -314,7 +309,7 @@
   background: currentColor;
 }
 .design-round-card[data-open="true"] .design-round-status { background: #dff3e6; color: #1c653b; }
-.design-round-info h3 { margin: 2px 0 5px; font: 700 24px/1.25 var(--home-display); }
+.design-round-info h3 { margin: 2px 0 5px; font: 700 24px/1.25 var(--portal-font-family); }
 .design-round-dates { margin-bottom: 5px; color: var(--home-muted); }
 .design-round-dates > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .design-round-timeline {
@@ -394,7 +389,6 @@
 }
 
 @media (max-width: 1024px) {
-  .home-design-preview .home-hero h1 { font-size: clamp(44px, 6.7vw, 70px); }
   .home-design-preview .landing-nav { padding-top: 2px; }
   .design-app-card { grid-template-columns: auto minmax(0, 1fr); }
   .design-app-actions { grid-column: 2; }
@@ -409,8 +403,7 @@
   .home-design-preview .home-hero { margin-top: 14px; padding: 28px 22px 25px; border-radius: 23px; }
   .home-design-preview .home-hero-grid { width: 100%; grid-template-columns: 1fr; gap: 14px; }
   .home-design-preview .home-kicker { margin-bottom: 12px; font-size: 10px; }
-  .home-design-preview .home-hero h1 { font-size: clamp(39px, 10vw, 56px); }
-  .home-design-preview .home-hero-lead { margin-top: 10px; font-size: 15px; }
+  .home-design-preview .home-hero-lead { margin-top: 10px; }
   .home-design-preview .home-hero-actions { gap: 7px; margin-top: 15px; }
   .home-design-preview .home-art { max-width: min(90%, 305px); }
   .home-design-preview .home-section-wave { height: 24px; }

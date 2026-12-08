@@ -133,7 +133,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const submittedDate = selected?.submitted ? new Date(selected.submitted) : null;
   const submittedAtISO = submittedDate && Number.isFinite(submittedDate.getTime()) ? submittedDate.toISOString() : "";
   const submittedAtLabel = submittedAtISO
-    ? new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(submittedDate)
+    ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(submittedDate)
     : String(selected?.submitted || "ไม่ระบุ");
 
   useEffect(() => {

@@ -15,7 +15,7 @@
   --pc-open-text: #157a44;
   --pc-closed-bg: #dce3f0;
   --pc-closed-text: #596782;
-  --pc-font: "Kanit", "Sarabun", sans-serif;
+  --pc-font: var(--portal-font-family);
 }
 
 /* ============================================================

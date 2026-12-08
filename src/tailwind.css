@@ -1,5 +1,4 @@
 /* Migrate feature styles incrementally without resetting legacy element styles. */
-@import url("https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@400;500;600;700&family=Kanit:wght@300;400;500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap");
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "./styles.css" layer(components);
@@ -33,6 +32,121 @@
   --color-ocec-border: #D9DEE5;
   --color-ocec-surface: #FFFFFF;
   --color-ocec-background: #F7F8FA;
-  --font-portal: "Kanit", sans-serif;
+  --font-portal: var(--portal-font-family);
   --shadow-portal-card: 0 12px 32px rgba(58, 15, 52, .07);
+}
+
+:root {
+  --portal-font-family: "Open Sans", "Sarabun", sans-serif;
+  --portal-title-size: 1.5rem;
+  --portal-subtitle-size: .875rem;
+  --portal-helper-size: .75rem;
+  --portal-primary-size: .9375rem;
+  --portal-footer-size: .8125rem;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --portal-title-size: 1.75rem;
+    --portal-subtitle-size: 1rem;
+    --portal-helper-size: .8125rem;
+    --portal-primary-size: 1rem;
+    --portal-footer-size: .875rem;
+  }
+}
+
+body {
+  font-size: 1rem;
+  line-height: 1.7;
+}
+
+h1,
+[role="dialog"] form :is(h2, h3):first-of-type,
+.auth-dialog h2,
+.shared-confirm-dialog h2,
+.pc-edit-form .pc-service-section-head h2,
+.registration-form > fieldset > legend,
+.form-progress strong {
+  font-size: var(--portal-title-size);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.form-progress strong span {
+  font: inherit;
+}
+
+.page-description,
+.pc-results-lead,
+.home-hero-lead,
+.admin-login-description,
+.auth-dialog-description,
+#shared-confirm-message,
+.pc-edit-form .pc-service-section-head p,
+.registration-login-gate > p:not(.eyebrow),
+.form-progress small {
+  font-size: var(--portal-subtitle-size);
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.field > label,
+.field-title,
+.pc-results-field > span:first-child,
+.gender-fieldset > legend,
+label:has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea)) {
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="range"], [type="color"]),
+select,
+textarea,
+.civil-date-field > button {
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+input::placeholder,
+textarea::placeholder {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.field-hint,
+.pc-results-field-hint,
+.pc-results-multi-hint,
+.pc-results-error,
+.inline-error,
+.auth-dialog-note,
+.admin-login-hint,
+form :is(p, small)[role="alert"] {
+  font-size: var(--portal-helper-size);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.button-primary,
+.public-landing-home .home-button-primary,
+.pc-results-submit-btn,
+.auth-dialog .demo-account-choice,
+.admin-login-button,
+.shared-confirm-accept,
+button[type="submit"],
+input[type="submit"] {
+  font-size: var(--portal-primary-size);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+footer a,
+.home-footer-copy,
+.pc-edit-footer-note,
+.admin-login-back {
+  font-size: var(--portal-footer-size);
+  font-weight: 500;
+  line-height: 1.5;
 }

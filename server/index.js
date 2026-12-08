@@ -16,6 +16,7 @@ import { bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCook
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
 import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
+import { ACADEMIC_YEAR_PATTERN } from '../shared/roundLifecycle.js';
 import { getExamRoundShirtImage, getFinalShirtImage, removeExamRoundShirtImage, removeFinalShirtImage, saveExamRoundShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
 import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
 import { checkDatabaseReadiness } from './migrate.js';
@@ -271,7 +272,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       required: ['competitionId', 'year'],
       properties: {
         competitionId: { type: 'string', minLength: 1, maxLength: 80 },
-        year: { type: 'string', pattern: '^\\d{4}$' },
+        year: { type: 'string', minLength: 4, maxLength: 4, pattern: ACADEMIC_YEAR_PATTERN.source },
         expectedRevision: { type: 'integer', minimum: 1 },
       },
     },

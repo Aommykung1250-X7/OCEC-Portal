@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
-import { fillApplicationContactDetails, nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { fillApplicationContactDetails, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
 import { closeFixtures, createSchoolFinalFixture, finalClaimState, makeHeatSelfOwned } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -19,7 +19,7 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ทดสอบ');
   await page.locator('input[name="gender"][value="Female"]').check();
-  await page.getByLabel('Date of Birth / วันเกิด').fill('2014-05-20');
+  await selectBirthDate(page, '2014-05-20');
   await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('heat-applicant@example.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');

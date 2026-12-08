@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
+import { useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
-import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { getFormCompetitions } from "../../applicationCatalog.js";
-import { Button, Icon, PageHeading } from "../../components/ui/index.jsx";
+import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
+import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType, readFileAsDataUrl } from "./formUtils.js";
@@ -115,6 +117,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const [fileName, setFileName] = useState("");
   const [slipFile, setSlipFile] = useState(null);
   const [fileError, setFileError] = useState("");
+  const birthDateControl = useRef(null);
+  const [birthDateError, setBirthDateError] = useState("");
   const [selectionError, setSelectionError] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -241,6 +245,12 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   async function submit(event) {
     event.preventDefault();
     if (isSubmitting || !canRegister) return;
+    if (step === APPLICATION_STEPS.student && (!isCivilDate(form.dateOfBirth) || form.dateOfBirth > getBangkokTodayISO())) {
+      setBirthDateError("กรุณาเลือกวันเกิดจากปฏิทิน");
+      birthDateControl.current?.focus();
+      return;
+    }
+
     if (step === APPLICATION_STEPS.competition || step === APPLICATION_STEPS.payment) {
       const issue = competitionIssue();
       if (issue) {
@@ -353,7 +363,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       <div className="mx-auto w-full min-w-0 max-w-4xl">
         <form className="surface form-surface registration-form grid gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={submit}>
           {step === APPLICATION_STEPS.student ? (
-          <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-student">
+          <section className="form-zone student-information mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-student">
           <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">โปรดกรอกชื่อให้ตรงกับเอกสารที่ใช้ในการสอบและการออกใบประกาศนียบัตร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
           <div className="form-grid grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
             <ApplicationField label="English First Name" required><input autoComplete="given-name" value={form.firstName} onChange={(event) => update("firstName", event.target.value)} placeholder="First name" required /></ApplicationField>
@@ -361,7 +371,12 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             <ApplicationField label="ชื่อ (ภาษาไทย)" required><input value={form.thaiFirstName} onChange={(event) => update("thaiFirstName", event.target.value)} placeholder="ชื่อจริงภาษาไทย" required /></ApplicationField>
             <ApplicationField label="นามสกุล (ภาษาไทย)" required><input value={form.thaiLastName} onChange={(event) => update("thaiLastName", event.target.value)} placeholder="นามสกุลภาษาไทย" required /></ApplicationField>
             <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" name="gender" value={value} checked={form.gender === value} onChange={() => update("gender", value)} required /><span>{label}</span></label>)}</div></fieldset>
-            <ApplicationField label="Date of Birth / วันเกิด" required><input type="date" autoComplete="bday" value={form.dateOfBirth} onChange={(event) => update("dateOfBirth", event.target.value)} required /></ApplicationField>
+            <ApplicationField label="Date of Birth / วันเกิด" required error={birthDateError}>
+              <CivilDateInput calendarOnly triggerRef={birthDateControl} value={form.dateOfBirth} max={getBangkokTodayISO()} onChange={(date) => {
+                update("dateOfBirth", date);
+                setBirthDateError("");
+              }} />
+            </ApplicationField>
             <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={form.schoolName} onChange={(event) => { const schoolName = event.target.value; setForm((current) => ({ ...current, schoolName, certificateSchoolName: schoolName === "Other" ? "" : current.certificateSchoolName })); }} required><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
             <ApplicationField label={form.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "School Name in English for Certificate"} required={form.schoolName === "Other"} hint={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other หากต้องการระบุชื่อโรงเรียนบนเกียรติบัตรด้วยตนเอง"}><input value={form.certificateSchoolName} onChange={(event) => update("certificateSchoolName", event.target.value)} placeholder={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} required={form.schoolName === "Other"} disabled={form.schoolName !== "Other"} /></ApplicationField>
             <ApplicationField label="Email / อีเมล" required hint="ระบบจะส่งข้อมูลสำหรับเข้าใช้งานข้อสอบเก่าภายใน 3–5 วันหลังยื่นใบสมัคร"><input type="email" autoComplete="email" value={form.email} onChange={(event) => update("email", event.target.value)} placeholder="student@example.com" required /></ApplicationField>
@@ -448,8 +463,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             <h2 id="zone-payment" className="mb-3 text-lg font-bold text-ocec-ink">สรุปใบสมัคร</h2>
             <div className="grid gap-2">
               <ApplicationReviewBlock title="ข้อมูลผู้สมัคร" onEdit={() => editReviewStep(APPLICATION_STEPS.student)} disabled={isSubmitting}>
-                <strong className="block text-ocec-ink">{form.firstName} {form.lastName}</strong>
-                <span>{form.email} · {form.schoolName === "Other" ? form.certificateSchoolName : form.schoolName}</span>
+                <ApplicantReviewDetails applicant={form} />
               </ApplicationReviewBlock>
               <ApplicationReviewBlock title="รายการสอบ" onEdit={() => editReviewStep(APPLICATION_STEPS.competition)} disabled={isSubmitting}>
                 <ul className="m-0 list-none divide-y divide-ocec-border p-0">

@@ -110,6 +110,16 @@ if (!testUrl) {
     const db = getPool();
     const cat0 = (await app.inject({ method: 'GET', url: '/api/catalog' })).json();
 
+    for (const year of ['', '202', '20260', '20a26', '0000']) {
+      const invalid = await app.inject({
+        method: 'POST',
+        url: '/api/admin/exams/yearly',
+        headers: { cookie: adminCookie, 'if-match': `"catalog-rev-${cat0.revision}"` },
+        payload: { competitionId: 'bbb', year },
+      });
+      assert.equal(invalid.statusCode, 400, invalid.body);
+    }
+
     // Create BBB 2026 -> Heat, Final, Final X
     const resBbb = await app.inject({
       method: 'POST',

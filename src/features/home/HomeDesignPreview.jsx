@@ -16,7 +16,6 @@ import "./home-design-preview.css";
 
 const competitionOrder = ["hkiso", "hkico", "bbb", "timo", "hkimo"];
 const competitionLogos = { bbb: bbbLogo, hkico: hkicoLogo, hkimo: hkimoLogo, hkiso: hkisoLogo, timo: timoLogo };
-const subjects = { Science: "วิทยาศาสตร์", Computer: "คอมพิวเตอร์", Mathematics: "คณิตศาสตร์" };
 const roundLabels = { HEAT: "Heat", FINAL: "Final", FINAL_X: "Final X" };
 
 function CompetitionMark({ competition, title = competition?.name }) {
@@ -99,7 +98,6 @@ function RoundCard({ exam, competition, year, today, onStartApplication, navigat
       <div className="design-round-info">
         <div className="design-round-meta">
           <span className="design-round-status"><span aria-hidden="true" />{label}</span>
-          {competition.subject ? <span>{subjects[competition.subject] || competition.subject}</span> : null}
           <span>ปีการศึกษา {year}</span>
           {exam ? <span>{roundType === "HEAT" ? "HEAT ROUND · รอบคัดเลือก" : roundLabels[roundType]}</span> : null}
         </div>

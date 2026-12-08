@@ -11,5 +11,13 @@ test('exam round type recognizes explicit and legacy Final X labels', () => {
 
 test('Thai exam date formatting keeps the unspecified and academic-year values', () => {
   assert.equal(examUtils.formatThaiDate(null), 'ยังไม่กำหนด');
-  assert.equal(examUtils.formatThaiDate('2026-12-13'), '13 ธันวาคม 2569');
+  assert.equal(examUtils.formatThaiDate('2026-12-13'), '13 ธันวาคม 2026');
+});
+
+test('civil dates round-trip in Gregorian day/month/year format and reject impossible dates', () => {
+  assert.equal(examUtils.parseCivilDateInput('29/02/2024'), '2024-02-29');
+  assert.equal(examUtils.formatCivilDateInput('2024-02-29'), '29/02/2024');
+  assert.equal(examUtils.parseCivilDateInput('2015-06-15'), '2015-06-15');
+  assert.equal(examUtils.parseCivilDateInput('29/02/2023'), '');
+  assert.equal(examUtils.parseCivilDateInput('31/04/2026'), '');
 });

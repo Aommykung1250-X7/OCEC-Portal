@@ -9,8 +9,8 @@ import { getApplicationExamRound, getFormCompetitions } from "./applicationCatal
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
-import { BrandMark, Button, Field, Icon, PageHeading, StatusBadge } from "./components/ui/index.jsx";
-import { getExamRoundType } from "./examUtils.js";
+import { BrandMark, Button, CivilDateInput, Field, Icon, PageHeading, StatusBadge } from "./components/ui/index.jsx";
+import { getExamRoundType, isCivilDate } from "./examUtils.js";
 import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications } from "./features/home/homeDesignFixtures.js";
@@ -261,8 +261,8 @@ function AdminMockPapersPage({ applications, notify }) {
       && (examFilter === "all" || (competition.short || competition.name) === examFilter)
       && (yearFilter === "all" || application.year === yearFilter)
       && (gradeFilter === "all" || competition.grade === gradeFilter)
-      && (!startDate || day >= startDate)
-      && (!endDate || day <= endDate);
+      && (!isCivilDate(startDate) || day >= startDate)
+      && (!isCivilDate(endDate) || day <= endDate);
   });
   const paperRows = applications.flatMap((application) => (application.pastPapers || []).map((paper) => ({ application, paper, quantity: 1 }))).filter(({ application, paper }) => {
     const query = search.trim().toLowerCase();
@@ -283,7 +283,7 @@ function AdminMockPapersPage({ applications, notify }) {
     return groups;
   }, {}));
   const filterReset = () => { setSearch(""); setExamFilter("all"); setYearFilter("all"); setGradeFilter("all"); setPaperFilter("all"); setStartDate(""); setEndDate(""); setMockMessage(""); setMockSheetUrl(""); };
-  const mockFiltersReady = examFilter !== "all" && yearFilter !== "all" && gradeFilter !== "all" && startDate && endDate && startDate <= endDate;
+  const mockFiltersReady = examFilter !== "all" && yearFilter !== "all" && gradeFilter !== "all" && isCivilDate(startDate) && isCivilDate(endDate) && startDate <= endDate;
   async function addToMockSheet() {
     if (!mockFiltersReady) { setMockMessage("โปรดระบุรายการสอบ ปีการศึกษา ระดับชั้น และช่วงวันที่ให้ครบถ้วน ก่อนเพิ่มข้อมูลลงใน Google Sheets"); return; }
     setMockBusy(true); setMockMessage(""); setMockSheetUrl("");
@@ -330,7 +330,7 @@ function AdminMockPapersPage({ applications, notify }) {
           <label><span>รายการสอบ</span><select value={examFilter} onChange={(event) => { setExamFilter(event.target.value); setGradeFilter("all"); }}><option value="all">ทุกรายการสอบ</option>{examOptions.map((exam) => <option key={exam}>{exam}</option>)}</select></label>
           <label><span>ปีการศึกษา</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}><option value="all">ทุกปี</option>{years.map((year) => <option key={year}>{year}</option>)}</select></label>
           {tab === "mock" ? <label><span>ระดับชั้น</span><select value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option value="all">ทุกระดับชั้น</option>{grades.map((grade) => <option key={grade}>{grade}</option>)}</select></label> : <label><span>ชื่อข้อสอบเก่า</span><select value={paperFilter} onChange={(event) => setPaperFilter(event.target.value)}><option value="all">ทุกรายการ</option>{paperNames.map((paper) => <option key={paper}>{paper}</option>)}</select></label>}
-          {tab === "mock" ? <><label><span>วันที่เริ่มต้น</span><input type="date" value={startDate} max={endDate || undefined} onChange={(event) => setStartDate(event.target.value)} /></label><label><span>วันที่สิ้นสุด</span><input type="date" value={endDate} min={startDate || undefined} onChange={(event) => setEndDate(event.target.value)} /></label></> : null}
+          {tab === "mock" ? <><Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field><Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field></> : null}
           <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
         </div>
         {tab === "mock" && mockMessage ? <div className="admin-mock-sheet-result" role="status"><span>{mockMessage}</span>{mockSheetUrl ? <a href={mockSheetUrl} target="_blank" rel="noreferrer">เปิด Google Sheets</a> : null}</div> : null}
@@ -549,7 +549,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
               const availableCenters = centersFor(competition.id);
               const centerLocked = lockedSelection && !dependentFormatChange;
               return <article className={`${active ? "admin-edit-competition active" : "admin-edit-competition"}${lockedSelection ? " admin-edit-competition-locked" : ""}`} key={competition.id}>
-                <label><input type="checkbox" checked={active} disabled={lockedSelection || saving} onChange={() => toggleCompetition(competition.id)} /><span className="admin-edit-checkbox"><Icon name="check" size={13} /></span><span><strong>{competition.name}</strong><small>{competition.subject}{lockedSelection ? ` · ปิดการแก้ไขรายการ ${examDateFor(competition)}` : ""}</small></span><span className="admin-edit-fee">฿{feeForCompetition(competition).toLocaleString()}<small> / รายการ</small></span></label>
+                <label><input type="checkbox" checked={active} disabled={lockedSelection || saving} onChange={() => toggleCompetition(competition.id)} /><span className="admin-edit-checkbox"><Icon name="check" size={13} /></span><span><strong>{competition.name}</strong>{lockedSelection ? <small>ปิดการแก้ไขรายการ {examDateFor(competition)}</small> : null}</span><span className="admin-edit-fee">฿{feeForCompetition(competition).toLocaleString()}<small> / รายการ</small></span></label>
                 {active ? <div className="admin-edit-competition-options">
                   {isFinalRound ? <FinalPackageFields includeApplicantShirtSize competitionId={competition.id} competitionLabel={competition.short} roundType={roundType} {...packageRoundFor(competition)} value={finalValue(competition.id)} required={Boolean(finalValue(competition.id).packageCode) || !previous} disabled={lockedFormat || saving} onChange={value=>updateAdminFinalSelection(competition.id,value)}/> : <CompetitionFormatPicker competitionId={competition.id} prefix={`admin-${application.id}`} format={format}
                     disabled={lockedFormat || saving}
@@ -875,7 +875,7 @@ function AdminSheetsPage() {
     } catch (error) { setMessage(error.message || "ไม่สามารถเริ่มงานอีกครั้งได้"); }
     finally { setBusy(false); }
   }
-  const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
+  const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
   return (
     <div className="page-stack">
       <PageHeading eyebrow="การเชื่อมต่อข้อมูล" title="สถานะการเชื่อมต่อ Google Sheets" description="ระบบจะส่งข้อมูลเฉพาะใบสมัครที่ได้รับอนุมัติแล้ว · จัดเก็บไฟล์แยกตามปีและแผ่นงานตามรายการสอบและรอบ · การแก้ไขข้อมูลใน Google Sheets จะไม่เปลี่ยนแปลงข้อมูลบนเว็บไซต์" action={<Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>} />
@@ -1355,7 +1355,7 @@ function App() {
     const changes = fields.filter(([, oldValue, newValue]) => oldValue !== newValue).map(([label, oldValue, newValue]) => ({ label, oldValue: oldValue || "—", newValue: newValue || "—" }));
     if (updates.additionalSlipFileName && updates.additionalSlipFileName !== current.additionalSlipFileName) changes.push({ label: "หลักฐานการชำระเงินเพิ่มเติม", oldValue: current.additionalSlipFileName || "ไม่มีไฟล์", newValue: updates.additionalSlipFileName });
     if (!changes.length) { notify("ไม่มีข้อมูลที่เปลี่ยนแปลง"); return; }
-    const at = new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date());
+    const at = new Intl.DateTimeFormat("th-TH", { calendar: "gregory", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date());
     const entry = { id: `audit-${Date.now()}`, editor: "ผู้ดูแลระบบ · Aommy", at, changes };
     updateApplication(id, { ...updates, phoneLast4: (updates.phone || "").replace(/\D/g, "").slice(-4), changeHistory: [entry, ...(current.changeHistory || [])] });
     notify("บันทึกตัวอย่างการแก้ไขแล้ว · ระบบบันทึกผู้แก้ไข เวลา และค่าก่อนและหลังแก้ไข");

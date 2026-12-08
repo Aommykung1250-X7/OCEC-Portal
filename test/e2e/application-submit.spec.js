@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
 import { closeFixtures } from './fixtures.js';
 
 test.afterAll(closeFixtures);
@@ -15,14 +15,30 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ทดสอบ');
   await page.getByRole('radio', { name: 'ชาย' }).check();
-  await page.getByLabel('Date of Birth / วันเกิด').fill('2012-01-15');
+  const birthDate = page.getByRole('button', { name: /Date of Birth \/ วันเกิด/ });
+  await expect(birthDate).toBeVisible();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const birthdayBounds = await birthDate.boundingBox();
+    expect(birthdayBounds.x + birthdayBounds.width).toBeLessThan(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await expect(birthDate).toHaveText('DD/MM/YYYY');
+  await expect(page.getByRole('textbox', { name: /Date of Birth \/ วันเกิด/ })).toHaveCount(0);
   await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('tailwind-applicant@example.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('99 ถนนสุขุมวิท');
+  await page.getByLabel('Address Line 2 / ที่อยู่เพิ่มเติม').fill('อาคารทดสอบ');
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('วัฒนา');
   await page.getByLabel('Province / จังหวัด').fill('กรุงเทพมหานคร');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
+
+  await nextApplicationStep(page);
+  await expect(page.getByRole('alert')).toContainText('กรุณาเลือกวันเกิดจากปฏิทิน');
+  await expect(birthDate).toBeFocused();
+  await selectBirthDate(page, '2012-01-15');
+  await expect(birthDate).toHaveText('15/01/2012');
 
   await nextApplicationStep(page);
   await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
@@ -47,6 +63,13 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('ยอดรวม');
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
+  const review = page.locator('.applicant-review-details');
+  await expect(review.locator('dd')).toHaveText([
+    'Tailwind Applicant', 'ผู้สมัคร ทดสอบ', 'ชาย', '15/01/2012', 'Bangkok Patana School',
+    'tailwind-applicant@example.test', '0812345678', '99 ถนนสุขุมวิท', 'อาคารทดสอบ',
+    'วัฒนา', 'กรุงเทพมหานคร', '10110',
+  ]);
+
   await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({
     name: 'receipt.png',
     mimeType: 'image/png',
@@ -67,7 +90,9 @@ test('applicant can complete and submit a Heat application from the migrated for
   await confirmation.check();
   await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
+  await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0891234567');
   await page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true }).click();
+  await expect(review).toContainText('0891234567');
   await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว')).toBeVisible();
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();

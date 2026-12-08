@@ -38,19 +38,18 @@ test('header and footer help open the configured LINE OA safely', async ({ page 
 test('exam schedule reflects catalog date and year after reload', async ({ page }) => {
   await withExamDates({ all: '2027-01-23' }, async () => {
     await page.goto('/');
-    await expect(page.locator('#open-exams .landing-gallery-card').first()).toContainText('23 มกราคม 2570');
+    await expect(page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row').first()).toContainText('23 ม.ค. 2027');
     await page.reload();
-    await expect(page.locator('#open-exams .landing-gallery-card').first()).toContainText('23 มกราคม 2570');
+    await expect(page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row').first()).toContainText('23 ม.ค. 2027');
   });
 });
 
 test('schedule with no exam date shows an honest unscheduled state', async ({ page }) => {
   await withExamDates({ all: null }, async () => {
     await page.goto('/');
-    const cards = page.locator('#open-exams .landing-gallery-card');
-    await expect(cards.first()).toContainText('ยังไม่กำหนด');
-    await expect(cards.first()).not.toContainText('13 ธันวาคม 2569');
-    await expect(page.getByRole('link', { name: 'รายการสอบ' })).toHaveAttribute('href', '#open-exams');
+    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row');
+    await expect(cards.first()).toContainText('รอประกาศกำหนดการ');
+    await expect(cards.first()).not.toContainText('13 ธันวาคม 2026');
   });
 });
 
@@ -66,7 +65,7 @@ test('homepage actions open the application and status routes', async ({ page })
   await expect(page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible();
 
   await page.goto('/');
-  await page.getByRole('button', { name: 'ตรวจสอบสถานะใบสมัคร', exact: true }).click();
+  await page.locator('.home-hero').getByRole('button', { name: 'ตรวจสอบสถานะใบสมัคร', exact: true }).click();
   await expect(page).toHaveURL(/\/status$/);
   await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
 });

@@ -323,21 +323,19 @@ export function CatalogOptions({
           </p>
           <div className="catalog-competition-list grid gap-2.5">
             {competitionCatalog.map((competition) => (
-              <div className={`catalog-competition-row grid grid-cols-1 gap-2 rounded-[11px] border border-[#e2e8f4] bg-white p-3 sm:grid-cols-[110px_minmax(0,1.4fr)_minmax(0,1fr)_auto] sm:items-center${competition.active === false ? " opacity-60" : ""}`} key={competition.id}>
+              <div className={`catalog-competition-row grid grid-cols-1 gap-2 rounded-[11px] border border-[#e2e8f4] bg-white p-3 sm:grid-cols-[110px_minmax(0,1fr)_auto] sm:items-center${competition.active === false ? " opacity-60" : ""}`} key={competition.id}>
                 <input className={CONTROL_CLASS} value={competition.short || ""} onChange={(event) => updateCompetitionChoice(competition.id, "short", event.target.value)} aria-label={`ชื่อย่อ ${competition.short || competition.name}`} placeholder="ชื่อย่อ" />
                 <input className={CONTROL_CLASS} value={competition.name || ""} onChange={(event) => updateCompetitionChoice(competition.id, "name", event.target.value)} aria-label={`ชื่อรายการสอบ ${competition.short || competition.name}`} placeholder="ชื่อรายการสอบ" />
-                <input className={CONTROL_CLASS} value={competition.subject || ""} onChange={(event) => updateCompetitionChoice(competition.id, "subject", event.target.value)} aria-label={`วิชา ${competition.short || competition.name}`} placeholder="วิชา" />
                 <Button variant="text" icon="close" ariaLabel={`ลบรายการสอบ ${competition.short || competition.name}`} onClick={() => removeCompetitionChoice(competition.id)}>ลบ</Button>
               </div>
             ))}
           </div>
           <form
-            className="catalog-competition-add grid grid-cols-1 gap-2 rounded-[11px] border border-dashed border-[#c9d8f5] bg-[#f8fafe] p-3 sm:grid-cols-2 lg:grid-cols-[120px_minmax(0,1.3fr)_minmax(0,1fr)_auto] lg:items-center"
+            className="catalog-competition-add grid grid-cols-1 gap-2 rounded-[11px] border border-dashed border-[#c9d8f5] bg-[#f8fafe] p-3 sm:grid-cols-2 lg:grid-cols-[120px_minmax(0,1fr)_auto] lg:items-center"
             onSubmit={(event) => { event.preventDefault(); addCompetitionChoice(); }}
           >
             <input className={CONTROL_CLASS} value={newCompetition.short} onChange={(event) => setNewCompetition((current) => ({ ...current, short: event.target.value }))} placeholder="ชื่อย่อ เช่น SMO" aria-label="ชื่อย่อรายการสอบใหม่" />
             <input className={CONTROL_CLASS} value={newCompetition.name} onChange={(event) => setNewCompetition((current) => ({ ...current, name: event.target.value }))} placeholder="ชื่อรายการสอบ เช่น SMO" aria-label="ชื่อรายการสอบใหม่" />
-            <input className={CONTROL_CLASS} value={newCompetition.subject} onChange={(event) => setNewCompetition((current) => ({ ...current, subject: event.target.value }))} placeholder="วิชา เช่น Mathematics" aria-label="วิชารายการสอบใหม่" />
             <Button type="submit" variant="outline" icon="plus" className="min-h-10 whitespace-nowrap sm:min-h-9 sm:text-xs">เพิ่มรายการสอบ</Button>
           </form>
         </div>

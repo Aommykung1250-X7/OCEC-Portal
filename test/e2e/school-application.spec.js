@@ -18,9 +18,13 @@ test('school application remains usable with long Thai validation text at mobile
       width: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth,
       inputFontSize: getComputedStyle(document.querySelector('.school-batch-form input[type="email"]')).fontSize,
+      headingFontSize: getComputedStyle(document.querySelector('#school-zone-student')).fontSize,
+      labelFontSize: getComputedStyle(document.querySelector('.student-information .application-field > label')).fontSize,
     }));
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.width);
-    expect(metrics.inputFontSize).toBe(width < 768 ? '16px' : '12px');
+    expect(metrics.inputFontSize).toBe('16px');
+    expect(metrics.headingFontSize).toBe(width >= 640 ? '28px' : '24px');
+    expect(metrics.labelFontSize).toBe('14px');
     await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
   }
 });
@@ -41,6 +45,7 @@ test('school application keeps applicant changes across steps and submits the re
   await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
   await expect(applicantTabs).toHaveCount(2);
   await fillApplicationStudent(page, 'Grace');
+  await page.getByLabel('Email / อีเมล').fill('grace@example.test');
   await nextApplicationStep(page);
   await nextApplicationStep(page);
   await expect(page.getByRole('alert')).toContainText('Ada Applicant: กรุณาเลือกรายการสอบ');
@@ -57,6 +62,13 @@ test('school application keeps applicant changes across steps and submits the re
   await page.locator('.past-paper-option input').check();
   await nextApplicationStep(page);
   await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
+  const profiles = page.locator('.applicant-review-details');
+  await expect(profiles).toHaveCount(2);
+  await expect(profiles.nth(0)).toContainText('Ada Applicant');
+  await expect(profiles.nth(0)).toContainText('15/06/2015');
+  await expect(profiles.nth(1)).toContainText('Grace Applicant');
+  await expect(profiles.nth(1)).toContainText('grace@example.test');
+
   await page.getByRole('button', { name: 'แก้ไขข้อสอบเก่า', exact: true }).click();
   await expect(page.getByText('ผู้เข้าสอบ 2 จาก 2 คน')).toBeVisible();
   await expect(page.locator('.past-paper-option input')).toBeChecked();
