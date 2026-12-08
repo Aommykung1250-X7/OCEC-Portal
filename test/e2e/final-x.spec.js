@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
+import { fillApplicationContactDetails, nextApplicationStep } from './application-steps.js';
 import { closeFixtures, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
 
 test.afterAll(closeFixtures);
@@ -38,8 +39,10 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await expect(page.locator('.final-source-banner')).toContainText('เลขประจำตัวสอบรอบ Final');
   await expect(page.locator('.final-source-banner')).toContainText('00881');
   await expect(page.getByText(/ข้อมูลจากใบสมัครรอบ Final/)).toBeVisible();
+  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
+  await fillApplicationContactDetails(page);
+  await nextApplicationStep(page);
   await expect(page.locator('.competition-card-selected')).toHaveCount(1);
   await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
-  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
 });

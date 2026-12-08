@@ -159,7 +159,8 @@ if (!testUrl) {
     const preserved = resBbbAgain.json().exams.find((e) => e.id === bbbHeat.id);
     assert.equal(preserved.description, 'Preserved Custom Desc');
 
-    // Create HKISO 2026 and HKICO 2026 -> 2 rounds each (no Final X), exact competition grade sets
+    // Use a separate year so rounds created by other suites cannot satisfy this setup.
+    const gradeRoundYear = '2087';
     let rev = resBbbAgain.json().revision;
     for (const [compId, expectedFirst, expectedLast, expectedCount] of [
       ['hkiso', 'PRIMARY 2', 'SENIOR SECONDARY', 9],
@@ -171,20 +172,20 @@ if (!testUrl) {
         method: 'POST',
         url: '/api/admin/exams/yearly',
         headers: { cookie: adminCookie, 'if-match': `"catalog-rev-${rev}"` },
-        payload: { competitionId: compId, year: '2026' },
+        payload: { competitionId: compId, year: gradeRoundYear },
       });
       assert.equal(r.statusCode, 201, r.body);
       const body = r.json();
       rev = body.revision;
       assert.equal(body.createdRoundIds.length, 2, `${compId} should create Heat + Final only`);
-      const heat = body.exams.find((e) => e.competitionId === compId && e.year === '2026' && e.roundType === 'HEAT');
+      const heat = body.exams.find((e) => e.competitionId === compId && e.year === gradeRoundYear && e.roundType === 'HEAT');
       assert.equal(heat.gradeOptions.length, expectedCount);
       assert.equal(heat.gradeOptions[0], expectedFirst);
       assert.equal(heat.gradeOptions[expectedCount - 1], expectedLast);
     }
 
     // Verify HKISO rejects PRIMARY 1 on submission even if round is open
-    const hkisoHeat = (await loadCatalog()).exams.find((e) => e.competitionId === 'hkiso' && e.year === '2026' && e.roundType === 'HEAT');
+    const hkisoHeat = (await loadCatalog()).exams.find((e) => e.competitionId === 'hkiso' && e.year === gradeRoundYear && e.roundType === 'HEAT');
     const today = bangkokOffsetDate(0);
     const openHkiso = await app.inject({
       method: 'PATCH',
