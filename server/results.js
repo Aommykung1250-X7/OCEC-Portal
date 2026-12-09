@@ -482,6 +482,7 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
 }
 
 export async function listPublishedResults(filters = {}) {
+  const targetIdExpr = 'coalesce(res.snapshot_exam_round_id, r.id)';
   const competitionIdExpr = 'coalesce(res.snapshot_competition_id, r.competition_id)';
   const yearExpr = 'coalesce(res.snapshot_year, r.year)';
   const roundTypeExpr = 'coalesce(res.snapshot_round_type, r.round_type)';
@@ -494,6 +495,11 @@ export async function listPublishedResults(filters = {}) {
 
   const conditions = [activePublishedResultGuard];
   const params = [];
+
+  if (filters.examRoundId) {
+    params.push(filters.examRoundId);
+    conditions.push(`${targetIdExpr}=$${params.length}`);
+  }
 
   const competitionId = clean(filters.competitionId, 80).toLowerCase();
   if (competitionId && competitionId !== 'all') {
@@ -556,7 +562,7 @@ export async function listPublishedResults(filters = {}) {
       ${candidateNameExpr} AS candidate_name,
       ${candidateNameThExpr} AS candidate_name_th,
       res.award,res.eligible_for_final,res.published_at,
-      coalesce(res.snapshot_exam_round_id, r.id) AS target_id,
+      ${targetIdExpr} AS target_id,
       ${yearExpr} AS year,${roundTypeExpr} AS round_type,
       r.competition_id AS live_competition_id,
       r.year AS live_year,

@@ -139,16 +139,23 @@ if (!databaseUrl) {
       { candidateNo: unpublishedNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
     ], adminId);
 
-    // Exact match WITH leading zeros succeeds and returns all 3 published cards
-    const exactRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(examNo)}` });
-    assert.equal(exactRes.statusCode, 200, exactRes.body);
-    const cards = exactRes.json().results;
-    assert.equal(cards.length, 3);
-    assert.ok(cards.every((c) => c.candidateNo === examNo));
+    const noRound = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(examNo)}` });
+    assert.equal(noRound.statusCode, 400);
 
-    const bbbCard = cards.find((c) => c.competitionId === 'bbb');
-    const timoCard = cards.find((c) => c.competitionId === 'timo');
-    const hkisoCard = cards.find((c) => c.competitionId === 'hkiso');
+    // Each search must return only the published result for the selected round.
+    const cards = [];
+    for (const examRoundId of [bbbHeatId, timoHeatId, hkisoHeatId]) {
+      const params = new URLSearchParams({ candidateNo: examNo, examRoundId });
+      const response = await app.inject({ method: 'GET', url: `/api/results?${params}` });
+      assert.equal(response.statusCode, 200, response.body);
+      const results = response.json().results;
+      assert.equal(results.length, 1);
+      assert.equal(results[0].targetId, examRoundId);
+      assert.equal(results[0].candidateNo, examNo);
+      cards.push(results[0]);
+    }
+
+    const [bbbCard, timoCard, hkisoCard] = cards;
 
     assert.equal(bbbCard.nextRound.status, 'open');
     assert.equal(bbbCard.nextRound.canApply, true);
@@ -165,17 +172,17 @@ if (!databaseUrl) {
 
     // Stripped leading zeros MUST NOT match!
     const strippedNo = examNo.replace(/^0+/, '');
-    const strippedRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(strippedNo)}` });
+    const strippedRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(strippedNo)}&examRoundId=${bbbHeatId}` });
     assert.equal(strippedRes.statusCode, 200);
     assert.equal(strippedRes.json().results.length, 0);
 
     // Unpublished draft result MUST NOT be returned!
-    const draftRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(unpublishedNo)}` });
+    const draftRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(unpublishedNo)}&examRoundId=${draftHeatId}` });
     assert.equal(draftRes.statusCode, 200);
     assert.equal(draftRes.json().results.length, 0);
 
     // Ineligible result returns card with NO apply permission
-    const meritRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(ineligibleNo)}` });
+    const meritRes = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(ineligibleNo)}&examRoundId=${bbbHeatId}` });
     assert.equal(meritRes.statusCode, 200);
     assert.equal(meritRes.json().results.length, 1);
     assert.equal(meritRes.json().results[0].nextRound.eligible, false);
@@ -313,7 +320,7 @@ if (!databaseUrl) {
       assert.equal(sourceResult.snapshot_grade, 'PRIMARY 1');
 
       // Verify /api/results now reports nextRound.status === 'claimed' and duplicate submit is rejected!
-      const claimedLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(selfExamNo)}` });
+      const claimedLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(selfExamNo)}&examRoundId=${heatRoundId}` });
       assert.equal(claimedLookup.json().results[0].nextRound.status, 'claimed');
       assert.equal(claimedLookup.json().results[0].nextRound.canApply, false);
 
@@ -342,7 +349,7 @@ if (!databaseUrl) {
       ], adminId);
       await publishResultBatch(finalRoundId, adminId);
 
-      const finalXLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(finalExamNo)}` });
+      const finalXLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(finalExamNo)}&examRoundId=${finalRoundId}` });
       assert.equal(finalXLookup.statusCode, 200);
       assert.equal(finalXLookup.json().results[0].nextRound.status, 'open');
       assert.equal(finalXLookup.json().results[0].nextRound.actionLabel, 'สมัครสอบ Final X');

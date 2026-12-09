@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Field, GoogleMark, Icon } from "../../components/ui/index.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { toThaiYear } from "../home/homeUtils.js";
-import { getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { formatCompetitionRoundTitle, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import {
   getBangkokTodayISO,
   isFinalConfirmationWindowOpen,
@@ -128,9 +128,10 @@ function resolveNextRound(row, examCatalog, backendEnabled) {
   return row?.nextRound || getDemoNextRound(row, examCatalog);
 }
 
-function buildContinueReturnTo(candidateNo, applicationItemId, targetRoundId) {
+function buildContinueReturnTo(candidateNo, examRoundId, applicationItemId, targetRoundId) {
   const params = new URLSearchParams();
   if (candidateNo) params.set("candidateNo", String(candidateNo));
+  if (examRoundId) params.set("examRoundId", String(examRoundId));
   if (applicationItemId) params.set("continueItem", String(applicationItemId));
   if (targetRoundId) params.set("targetRound", String(targetRoundId));
   const query = params.toString();
@@ -160,16 +161,28 @@ export function PublicResultsPage({
   demoProfile,
 }) {
   const initialParams = useMemo(() => {
-    if (typeof window === "undefined") return { candidateNo: "", continueItem: "", targetRound: "" };
+    if (typeof window === "undefined") return { candidateNo: "", examRoundId: "", continueItem: "", targetRound: "" };
     const params = new URLSearchParams(window.location.search);
     return {
       candidateNo: String(params.get("candidateNo") || "").trim(),
+      examRoundId: String(params.get("examRoundId") || "").trim(),
       continueItem: String(params.get("continueItem") || "").trim(),
       targetRound: String(params.get("targetRound") || "").trim(),
     };
   }, []);
 
   const [examNumberInput, setExamNumberInput] = useState(initialParams.candidateNo);
+  const [selectedExamRoundId, setSelectedExamRoundId] = useState(initialParams.examRoundId);
+  const publishedRounds = useMemo(() => {
+    const rounds = new Map();
+    for (const row of resultRows) {
+      if (!row.targetId || rounds.has(row.targetId)) continue;
+      const competition = competitionCatalog.find((entry) => entry.id === row.competitionId);
+      const short = row.shortName || getCompetitionDisplayMeta({ competitionId: row.competitionId, title: row.competitionTitle }, competition).short;
+      rounds.set(row.targetId, formatCompetitionRoundTitle(short, row));
+    }
+    return [...rounds];
+  }, [resultRows, competitionCatalog]);
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
   const [matchedCards, setMatchedCards] = useState([]);
@@ -217,7 +230,11 @@ export function PublicResultsPage({
     return payload.choices || [];
   }, [backendEnabled, authProfile]);
 
-  const runExactSearch = useCallback(async (rawCandidateNo, { updateUrl = true } = {}) => {
+  const runExactSearch = useCallback(async (rawCandidateNo, examRoundId, { updateUrl = true } = {}) => {
+    if (!examRoundId) {
+      setInputError("กรุณาเลือกรายการสอบ");
+      return [];
+    }
     const trimmed = String(rawCandidateNo ?? "").trim();
     if (!trimmed) {
       setInputError("กรุณากรอกเลขประจำตัวสอบ");
@@ -242,6 +259,7 @@ export function PublicResultsPage({
     if (updateUrl && typeof window !== "undefined") {
       const nextParams = new URLSearchParams(window.location.search);
       nextParams.set("candidateNo", trimmed);
+      nextParams.set("examRoundId", examRoundId);
       nextParams.delete("continueItem");
       nextParams.delete("targetRound");
       window.history.replaceState(null, "", `/results?${nextParams.toString()}`);
@@ -250,7 +268,7 @@ export function PublicResultsPage({
     if (!backendEnabled) {
       const targetUpper = trimmed.toUpperCase();
       const rows = (resultRowsRef.current || []).filter(
-        (row) => String(row.candidateNo || row.examNumber || "").trim().toUpperCase() === targetUpper,
+        (row) => row.targetId === examRoundId && String(row.candidateNo || row.examNumber || "").trim().toUpperCase() === targetUpper,
       );
       setMatchedCards(rows);
       setSearchLoading(false);
@@ -259,12 +277,12 @@ export function PublicResultsPage({
 
     setSearchLoading(true);
     try {
-      const params = new URLSearchParams({ candidateNo: trimmed });
+      const params = new URLSearchParams({ candidateNo: trimmed, examRoundId });
       const response = await fetch(`/api/results?${params.toString()}`, { signal: controller.signal });
       const payload = await response.json().catch(() => ({}));
       if (seq !== requestSeqRef.current || controller.signal.aborted) return [];
       if (!response.ok) throw new Error(payload.error || "ไม่สามารถค้นหาผลสอบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง");
-      const rows = payload.results || [];
+      const rows = (payload.results || []).filter((row) => row.targetId === examRoundId);
       setMatchedCards(rows);
       return rows;
     } catch (error) {
@@ -279,12 +297,12 @@ export function PublicResultsPage({
 
   // Run initial exact search if ?candidateNo=... is present in the URL (e.g., return from Google Login or link from My Applications).
   useEffect(() => {
-    if (!initialParams.candidateNo) return undefined;
-    runExactSearch(initialParams.candidateNo, { updateUrl: false });
+    if (!initialParams.candidateNo || !initialParams.examRoundId) return undefined;
+    runExactSearch(initialParams.candidateNo, initialParams.examRoundId, { updateUrl: false });
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, [initialParams.candidateNo, runExactSearch]);
+  }, [initialParams.candidateNo, initialParams.examRoundId, runExactSearch]);
 
   // Cleanup any in-flight search request on unmount.
   useEffect(() => () => {
@@ -386,7 +404,23 @@ export function PublicResultsPage({
 
   async function handleSearchSubmit(event) {
     event.preventDefault();
-    await runExactSearch(examNumberInput, { updateUrl: true });
+    if (verifyBusy || bindingGrant || checkingCardKey) return;
+    await runExactSearch(examNumberInput, selectedExamRoundId);
+  }
+
+  function changeExamRound(event) {
+    setSelectedExamRoundId(event.target.value);
+    abortControllerRef.current?.abort();
+    requestSeqRef.current += 1;
+    setSearchLoading(false);
+    setHasSearched(false);
+    setMatchedCards([]);
+    setSubmittedQuery("");
+    setSearchError("");
+    setInputError("");
+    setVerifyCard(null);
+    setPendingContinue(null);
+    window.history.replaceState(null, "", "/results");
   }
 
   async function handleCardApplyClick(item) {
@@ -492,7 +526,7 @@ export function PublicResultsPage({
       setAuthorizedChoices(choices);
       const matched = choices.find((choice) => choice.sourceApplicationItemId === item.applicationItemId
         && (!targetRoundId || choice.item.roundId === targetRoundId))
-        || choices.find((choice) => choice.schoolGrant && choice.item.roundId === targetRoundId);
+        || (!item.applicationItemId ? choices.find((choice) => choice.schoolGrant && choice.item.roundId === targetRoundId) : null);
       if (!matched) throw new Error("ไม่พบสิทธิ์ที่ยืนยันสำหรับรายการนี้ โปรดลองยืนยันตัวตนอีกครั้ง");
       onContinueFinal?.(matched);
     } catch (error) {
@@ -507,7 +541,7 @@ export function PublicResultsPage({
       onSignIn?.(demoProfile);
       return;
     }
-    const returnTo = buildContinueReturnTo(item.candidateNo || item.examNumber || submittedQuery, item.applicationItemId, targetRoundId);
+    const returnTo = buildContinueReturnTo(item.candidateNo || item.examNumber || submittedQuery, item.targetId, item.applicationItemId, targetRoundId);
     const params = new URLSearchParams({ returnTo });
     if (schoolFlow) params.set("flow", "final");
     window.location.assign(`/api/auth/google/start?${params.toString()}`);
@@ -524,11 +558,21 @@ export function PublicResultsPage({
       <div className="pc-results-container">
         <header className="pc-results-header">
           <p className="pc-results-eyebrow">ผลสอบและยืนยันสิทธิ์</p>
-          <h1>ตรวจสอบผลสอบ <span className="pc-results-nowrap">และสมัครรอบถัดไป</span></h1>
-          <p className="pc-results-lead">กรอกเลขประจำตัวสอบเพื่อดูผลสอบที่ประกาศอย่างเป็นทางการ และเริ่มสมัครรอบ Final / Final X จากการ์ดผลสอบของคุณ</p>
+          <h1>ตรวจสอบผลสอบ <span className="pc-results-nowrap">และสมัครรอบ FINAL</span></h1>
+          <p className="pc-results-lead">เลือกรายการสอบและกรอกเลขประจำตัวสอบเพื่อดูผลสอบ และเริ่มสมัครรอบ Final / Final X จากผลสอบ</p>
         </header>
 
         <form className="pc-results-card pc-results-search-form" onSubmit={handleSearchSubmit} noValidate>
+          <div className="pc-results-field">
+            <label htmlFor="results-exam-round">รายการสอบ</label>
+            <div className="pc-results-select-wrap">
+              <select id="results-exam-round" value={selectedExamRoundId} onChange={changeExamRound} disabled={Boolean(verifyBusy || bindingGrant || checkingCardKey)} required>
+                <option value="">{catalogLoaded && !publishedRounds.length ? "ยังไม่มีรายการที่ประกาศผล" : "เลือกรายการสอบ รอบ และปี"}</option>
+                {publishedRounds.map(([roundId, label]) => <option key={roundId} value={roundId}>{label}</option>)}
+              </select>
+              <span className="pc-results-caret" aria-hidden="true">▾</span>
+            </div>
+          </div>
           <label className="pc-results-field pc-results-field-full">
             <span>เลขประจำตัวสอบ</span>
             <div className="pc-results-search-row">
@@ -542,18 +586,19 @@ export function PublicResultsPage({
                   setExamNumberInput(event.target.value);
                   if (inputError) setInputError("");
                 }}
-                placeholder="กรอกเลขประจำตัวสอบให้ครบทุกหลัก เช่น 00123 หรือ 5540001"
+                placeholder="กรอกเลขประจำตัวสอบให้ครบทุกหลัก"
               />
               <button
                 type="submit"
                 className="pc-results-submit-btn pc-results-search-btn"
                 aria-busy={searchLoading}
+                disabled={Boolean(verifyBusy || bindingGrant || checkingCardKey)}
               >
                 {searchLoading ? "กำลังค้นหา..." : "ค้นหา"}
               </button>
             </div>
             <small className="pc-results-field-hint">
-              ระบบค้นหาแบบตรงเลขประจำตัวสอบและรักษาเลขศูนย์นำหน้า สามารถกด Enter เพื่อค้นหาได้
+              ระบบค้นหาแบบตรงเลขประจำตัวสอบ สามารถกด Enter เพื่อค้นหาได้
             </small>
           </label>
           {inputError ? <p className="pc-results-error" role="alert">{inputError}</p> : null}
@@ -604,7 +649,7 @@ export function PublicResultsPage({
             <button
               type="button"
               className="pc-results-reset-btn"
-              onClick={() => runExactSearch(submittedQuery || examNumberInput, { updateUrl: false })}
+              onClick={() => runExactSearch(submittedQuery || examNumberInput, selectedExamRoundId, { updateUrl: false })}
             >
               ลองค้นหาอีกครั้ง
             </button>
@@ -952,8 +997,8 @@ export function PublicResultsPage({
               <li>
                 <span>01</span>
                 <div>
-                  <strong>ค้นหาด้วยเลขประจำตัวสอบ</strong>
-                  <small>กรอกเลขประจำตัวสอบให้ตรงทุกหลักรวมถึงเลขศูนย์นำหน้า เพื่อดูการ์ดผลสอบของคุณ</small>
+                  <strong>เลือกรายการสอบและกรอกเลขประจำตัวสอบ</strong>
+                  <small>เลือกรอบและปีให้ตรงกับที่สอบ แล้วกรอกเลขให้ครบทุกหลักรวมถึงเลขศูนย์นำหน้า</small>
                 </div>
               </li>
               <li>

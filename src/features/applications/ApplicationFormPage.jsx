@@ -1,8 +1,10 @@
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
+import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_PHONE_PATTERN, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
 import { useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { getFormCompetitions } from "../../applicationCatalog.js";
+import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
@@ -17,8 +19,10 @@ import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { FinalPackageFields } from './FinalPackageFields.jsx';
 import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
 import { formatFinalPrice, getAvailableFinalPackageOptions, getFinalPackageOptions, isConfiguredFinalPrice, resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
+import { useRegistrationDraft } from "./useRegistrationDraft.js";
+import { RegistrationDraftNotice } from "./RegistrationDraftNotice.jsx";
 
-export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
+export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
   const isFinal = kind === "Final";
   const hasTempLink = Boolean(tempLinkContext?.token && tempLinkContext?.roundId);
   const selectedRound = (examCatalog || []).find((exam) => allowedRoundIds?.includes(exam.id) || (hasTempLink && exam.id === tempLinkContext.roundId));
@@ -92,7 +96,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     city: prefill?.studentInformation?.city || "",
     province: prefill?.studentInformation?.province || "",
     postalCode: prefill?.studentInformation?.postalCode || "",
-    phone: prefill?.studentInformation?.phone || "",
+    phone: registrationPhoneDigits(prefill?.studentInformation?.phone),
     competitionIds: isFinal
       ? (prefill?.competitions || []).map((competition) => competition.id)
       : hasTempLink && tempLinkContext?.competitionId
@@ -119,11 +123,42 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const [fileError, setFileError] = useState("");
   const birthDateControl = useRef(null);
   const [birthDateError, setBirthDateError] = useState("");
+  const [phoneError, setPhoneError] = useState("");
   const [selectionError, setSelectionError] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [finalSelections,setFinalSelections]=useState({});
   const [certificatePhoto,setCertificatePhoto]=useState(null);
+  const draftKey = hasTempLink
+    ? `invite:${tempLinkContext.draftScopeId || tempLinkContext.roundId}`
+    : isFinal
+      ? selectedRound && prefill?.sourceApplicationItemId ? `final:${selectedRound.id}:${prefill.sourceApplicationItemId}` : ""
+      : examYear ? `heat:${examYear}` : "";
+  const draft = useRegistrationDraft(backendEnabled ? draftOwnerId : "", draftKey, {
+    step, applicationSource, certificatePhoto, finalSelections, form: { ...form, confirmDetails: undefined },
+    schoolBatch: {
+      applicants: schoolBatch.applicants, activeId: schoolBatch.activeId,
+      source: schoolBatch.source, marketingConsent: schoolBatch.marketingConsent,
+    },
+  }, (saved) => {
+    setStep(Math.max(firstStep, saved.step));
+    setApplicationSource(saved.applicationSource);
+    setForm((current) => ({ ...current, ...saved.form, phone: registrationPhoneDigits(saved.form.phone ?? current.phone), confirmDetails: false }));
+    setFinalSelections(saved.finalSelections);
+    setCertificatePhoto(saved.certificatePhoto);
+    setSchoolBatch((current) => ({
+      ...current, ...saved.schoolBatch, confirmDetails: false,
+      applicants: saved.schoolBatch.applicants?.map((applicant) => ({
+        ...createSchoolApplicant(applicant.id, prefill), ...applicant, phone: registrationPhoneDigits(applicant.phone),
+      })) || current.applicants,
+      paymentSlipFileName: "", paymentSlipFile: null, paymentSlipError: "",
+    }));
+    setFileName("");
+    setSlipFile(null);
+    setFileError("");
+  }, () => notify?.("บันทึกฉบับร่างแล้ว"));
+  const submitRegistration = (values) => draft.submit(onSubmit, values);
+  const draftNotice = <RegistrationDraftNotice draft={draft} />;
   const selectedCompetitions = competitions.filter((competition) => form.competitionIds.includes(competition.id));
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
   const formatForCompetition = (competitionId, state = form) => normalizeExamFormat(state.formats?.[competitionId], normalizeExamFormat(state.format));
@@ -250,6 +285,11 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       birthDateControl.current?.focus();
       return;
     }
+    if ((step === APPLICATION_STEPS.student || step === APPLICATION_STEPS.payment) && !REGISTRATION_PHONE_PATTERN.test(form.phone)) {
+      setPhoneError(REGISTRATION_PHONE_ERROR);
+      setStep(APPLICATION_STEPS.student);
+      return;
+    }
 
     if (step === APPLICATION_STEPS.competition || step === APPLICATION_STEPS.payment) {
       const issue = competitionIssue();
@@ -307,7 +347,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     const legacyFormat = formats.size > 1 ? "Mixed" : formats.has("Online") ? "Online Exam" : "On-site";
     setIsSubmitting(true);
     try {
-      await onSubmit({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
+      await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
     } finally {
       setIsSubmitting(false);
     }
@@ -320,8 +360,15 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
 
   const showSourceStep = step === APPLICATION_STEPS.source;
   const needsSignIn = !showSourceStep && !canRegister;
+  if (draft.loading || draft.loadFailed) {
+    return <section className="surface empty-state">
+      {draft.loading
+        ? <strong role="status">กำลังตรวจสอบฉบับร่าง…</strong>
+        : <><strong role="alert">โหลดฉบับร่างไม่สำเร็จ</strong><Button onClick={draft.retryLoad}>ลองอีกครั้ง</Button></>}
+    </section>;
+  }
   if (!showSourceStep && !needsSignIn && applicationSource === "school") {
-    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={onSubmit} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
+    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
   }
   return (
     <div className="page-stack">
@@ -348,6 +395,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
         </div>
       ) : null}
       <ApplicationProgress step={step} firstStep={firstStep} focusOnMount={showSourceStep && Boolean(applicationSource)} />
+      {draftNotice}
       {showSourceStep ? (
         <ApplicationSourceStep value={applicationSource} onChange={setApplicationSource} onNext={() => setStep(APPLICATION_STEPS.student)} />
       ) : needsSignIn ? (
@@ -364,7 +412,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
         <form className="surface form-surface registration-form grid gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={submit}>
           {step === APPLICATION_STEPS.student ? (
           <section className="form-zone student-information mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-student">
-          <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">โปรดกรอกชื่อให้ตรงกับเอกสารที่ใช้ในการสอบและการออกใบประกาศนียบัตร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
+          <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">ชื่อ - นามสกุลใช้ในการออกเกียรติบัตรโปรดตรวจสอบก่อนส่งใบสมัคร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
           <div className="form-grid grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
             <ApplicationField label="English First Name" required><input autoComplete="given-name" value={form.firstName} onChange={(event) => update("firstName", event.target.value)} placeholder="First name" required /></ApplicationField>
             <ApplicationField label="English Last Name" required><input autoComplete="family-name" value={form.lastName} onChange={(event) => update("lastName", event.target.value)} placeholder="Last name" required /></ApplicationField>
@@ -378,9 +426,14 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               }} />
             </ApplicationField>
             <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={form.schoolName} onChange={(event) => { const schoolName = event.target.value; setForm((current) => ({ ...current, schoolName, certificateSchoolName: schoolName === "Other" ? "" : current.certificateSchoolName })); }} required><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
-            <ApplicationField label={form.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "School Name in English for Certificate"} required={form.schoolName === "Other"} hint={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other หากต้องการระบุชื่อโรงเรียนบนเกียรติบัตรด้วยตนเอง"}><input value={form.certificateSchoolName} onChange={(event) => update("certificateSchoolName", event.target.value)} placeholder={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} required={form.schoolName === "Other"} disabled={form.schoolName !== "Other"} /></ApplicationField>
-            <ApplicationField label="Email / อีเมล" required hint="ระบบจะส่งข้อมูลสำหรับเข้าใช้งานข้อสอบเก่าภายใน 3–5 วันหลังยื่นใบสมัคร"><input type="email" autoComplete="email" value={form.email} onChange={(event) => update("email", event.target.value)} placeholder="student@example.com" required /></ApplicationField>
-            <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" required><input type="tel" inputMode="tel" autoComplete="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="0812345678" required /></ApplicationField>
+            <ApplicationField label={form.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={form.schoolName === "Other"} hint={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนต้วยตนเอง"}><input value={form.certificateSchoolName} onChange={(event) => update("certificateSchoolName", event.target.value)} placeholder={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} required={form.schoolName === "Other"} disabled={form.schoolName !== "Other"} /></ApplicationField>
+            <ApplicationField label="Email / อีเมล" required hint=""><input type="email" autoComplete="email" value={form.email} onChange={(event) => update("email", event.target.value)} placeholder="student@example.com" required /></ApplicationField>
+            <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" error={phoneError} required>
+              <input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={REGISTRATION_PHONE_MAX_LENGTH} value={form.phone} onChange={(event) => {
+                update("phone", registrationPhoneDigits(event.target.value).slice(0, REGISTRATION_PHONE_MAX_LENGTH));
+                setPhoneError("");
+              }} placeholder="0812345678" required />
+            </ApplicationField>
             <section className="address-subzone col-span-full min-w-0 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby="address-subzone-title">
               <div className="address-subzone-heading mb-3 flex items-center gap-2"><span className="address-subzone-icon grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="building" size={15} /></span><div className="flex min-w-0 flex-col gap-0.5"><h3 className="m-0 text-sm font-semibold leading-snug text-ocec-brand" id="address-subzone-title">Address <span className="text-ocec-muted">/ ที่อยู่</span></h3><p className="m-0 text-xs text-ocec-muted">โปรดระบุที่อยู่สำหรับติดต่อ</p></div></div>
               <div className="address-subzone-grid grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -473,7 +526,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                     const location = online ? examEmailForCompetition(competition.id) : isFinal ? round?.venueName || "Onsite" : centerForCompetition(competition.id);
                     const packageLabel = isFinal ? getFinalPackageOptions(competition.id, examRoundType).find((option) => option.code === finalValue(competition.id).packageCode)?.label : null;
                     return <li key={competition.id} className="py-2 first:pt-0 last:pb-0">
-                      <strong className="block text-ocec-ink">{competition.short} · {form.grades[competition.id]}</strong>
+                      <strong className="block text-ocec-ink">{formatCompetitionRoundTitle(competition.short, round)} · {form.grades[competition.id]}</strong>
                       <span className="block">{formatExamSession(round)}</span>
                       <span className="block">{online ? "Online" : "Paper-Based"} · {location}</span>
                       {packageLabel ? <span className="block">{packageLabel}</span> : null}
@@ -486,7 +539,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               </ApplicationReviewBlock>
             </div>
             <ApplicationPaymentTotals papers={pastPapersTotal} registration={registrationFee - guestFeesTotal} guest={isFinal ? guestFeesTotal : undefined} total={totalPayment} />
-            <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} />
+            <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} notify={notify} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
               <input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />

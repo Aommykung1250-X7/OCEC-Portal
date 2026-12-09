@@ -135,7 +135,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ชั่วคราว');
   await page.getByRole('radio', { name: 'หญิง' }).check();
   await selectBirthDate(page, '2015-06-15');
-  await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
+  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('candidate@ocec.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 ถนนสุขุมวิท');

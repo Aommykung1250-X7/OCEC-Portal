@@ -1,10 +1,13 @@
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
+import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_PHONE_PATTERN, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
 import { useState } from "react";
+import { useConfirm } from "../../ConfirmDialog.jsx";
 import { filterSelectablePastPapers } from "../../../shared/pastPapers.js";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { readWorkbook } from "../../excel.js";
 import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWorkbook.js";
 import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
+import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
@@ -15,7 +18,8 @@ import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary,
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
 
-export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+  const confirmAction = useConfirm();
   const review = useApplicationReview(step, setStep);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -100,7 +104,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
     if (!applicant.schoolName) return "กรุณาเลือกโรงเรียน";
     if (applicant.schoolName === "Other" && !applicant.certificateSchoolName.trim()) return "กรุณากรอกชื่อโรงเรียนภาษาอังกฤษ";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(applicant.email)) return "กรุณากรอกอีเมลให้ถูกต้อง";
-    if (applicant.phone.replace(/\D/g, "").length < 7) return "กรุณากรอกหมายเลขโทรศัพท์ให้ถูกต้อง";
+    if (!REGISTRATION_PHONE_PATTERN.test(applicant.phone)) return REGISTRATION_PHONE_ERROR;
     if (!applicant.address1.trim()) return "กรุณากรอกที่อยู่";
     if (!applicant.city.trim()) return "กรุณากรอกเขตหรืออำเภอ";
     if (!applicant.province.trim()) return "กรุณากรอกจังหวัด";
@@ -184,15 +188,31 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
     });
     setFormError("");
     setErrorSection("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function removeApplicant(id) {
+  async function removeApplicant(applicant, position) {
+    const blank = createSchoolApplicant(applicant.id, prefill);
+    const hasData = Object.entries(blank).some(([field, initial]) => {
+      const value = applicant[field];
+      if (typeof value === "string") return Boolean(value.trim()) && value !== initial;
+      return value && typeof value === "object" && Object.values(value).some(Boolean);
+    });
+    if (hasData) {
+      const name = `${applicant.firstName} ${applicant.lastName}`.trim() || `ผู้เข้าสอบคนที่ ${position}`;
+      const confirmed = await confirmAction({
+        title: "ลบผู้เข้าสอบคนนี้?",
+        message: `ข้อมูลที่กรอกไว้ของ ${name} จะถูกนำออกจากชุดใบสมัคร`,
+        confirmLabel: "ลบผู้เข้าสอบ",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     setBatch((current) => {
       if (current.applicants.length <= 1) return current;
-      const index = current.applicants.findIndex((applicant) => applicant.id === id);
-      const applicants = current.applicants.filter((applicant) => applicant.id !== id);
-      return { ...current, applicants, activeId: current.activeId === id ? applicants[Math.max(0, index - 1)].id : current.activeId };
+      const index = current.applicants.findIndex((entry) => entry.id === applicant.id);
+      if (index < 0) return current;
+      const applicants = current.applicants.filter((entry) => entry.id !== applicant.id);
+      return { ...current, applicants, activeId: current.activeId === applicant.id ? applicants[Math.max(0, index - 1)].id : current.activeId };
     });
     setFormError("");
     setErrorSection("");
@@ -363,6 +383,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
       />
       <ApplicationProgress step={step} />
+      {draftNotice}
       <div className="school-batch-layout mx-auto w-full min-w-0 max-w-4xl">
         <form className="surface form-surface registration-form school-batch-form grid min-w-0 gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={handleSubmit} noValidate>
           {step === APPLICATION_STEPS.student ? (
@@ -391,7 +412,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
                     <span className="school-applicant-copy flex min-w-0 flex-1 flex-col gap-0.5"><strong className="truncate text-xs font-semibold text-ocec-ink">{applicantName || `ผู้เข้าสอบคนที่ ${index + 1}`}</strong><small className="truncate text-xs leading-snug text-ocec-muted">{applicant.schoolName === "Other" ? applicant.certificateSchoolName || "รอระบุโรงเรียน" : applicant.schoolName || "ยังไม่ได้ระบุโรงเรียน"} · {applicant.competitionIds.length} รายการสอบ</small></span>
                     <span className={`applicant-status shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800${complete ? " applicant-status-ready bg-emerald-50 text-emerald-800" : ""}`}>{complete ? "ข้อมูลครบ" : "อยู่ระหว่างกรอกข้อมูล"}</span>
                   </button>
-                  {batch.applicants.length > 1 ? <button type="button" className="remove-applicant-button grid size-11 place-items-center self-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-500" aria-label={`ลบใบสมัครของผู้เข้าสอบคนที่ ${index + 1}`} onClick={() => removeApplicant(applicant.id)}><Icon name="close" size={16} /></button> : null}
+                  {batch.applicants.length > 1 ? <button type="button" className="remove-applicant-button grid size-11 place-items-center self-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-500" aria-label={`ลบใบสมัครของผู้เข้าสอบคนที่ ${index + 1}`} onClick={() => removeApplicant(applicant, index + 1)}><Icon name="close" size={16} /></button> : null}
                 </div>;
               })}
             </div>
@@ -407,9 +428,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
                 <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" name={`gender-${activeApplicant.id}`} value={value} checked={activeApplicant.gender === value} onChange={() => updateApplicant(activeApplicant.id, "gender", value)} required /><span>{label}</span></label>)}</div></fieldset>
                 <ApplicationField label="Date of Birth / วันเกิด" required><CivilDateInput calendarOnly value={activeApplicant.dateOfBirth} max={getBangkokTodayISO()} onChange={(date) => updateApplicant(activeApplicant.id, "dateOfBirth", date)} /></ApplicationField>
                 <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={activeApplicant.schoolName} onChange={(event) => { const schoolName = event.target.value; setBatch((current) => ({ ...current, applicants: current.applicants.map((applicant) => applicant.id === activeApplicant.id ? { ...applicant, schoolName, certificateSchoolName: schoolName === "Other" ? "" : applicant.certificateSchoolName } : applicant) })); setFormError(""); setErrorSection(""); }}><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
-                <ApplicationField label={activeApplicant.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "School Name in English for Certificate"} required={activeApplicant.schoolName === "Other"} hint={activeApplicant.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other หากต้องการระบุชื่อโรงเรียนบนเกียรติบัตรด้วยตนเอง"}><input value={activeApplicant.certificateSchoolName} onChange={(event) => updateApplicant(activeApplicant.id, "certificateSchoolName", event.target.value)} placeholder={activeApplicant.schoolName === "Other" ? "พิมพ์ชื่อโรงเรียนที่นี่" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} disabled={activeApplicant.schoolName !== "Other"} /></ApplicationField>
-                <ApplicationField label="Email / อีเมล" required hint="ระบบจะส่งข้อมูลสำหรับเข้าใช้งานข้อสอบเก่าไปยังอีเมลของผู้เข้าสอบ"><input type="email" autoComplete="email" value={activeApplicant.email} onChange={(event) => updateApplicant(activeApplicant.id, "email", event.target.value)} placeholder="student@example.com" /></ApplicationField>
-                <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" required><input type="tel" inputMode="tel" autoComplete="tel" value={activeApplicant.phone} onChange={(event) => updateApplicant(activeApplicant.id, "phone", event.target.value)} placeholder="0812345678" /></ApplicationField>
+                <ApplicationField label={activeApplicant.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={activeApplicant.schoolName === "Other"} hint={activeApplicant.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนต้วยตนเอง"}><input value={activeApplicant.certificateSchoolName} onChange={(event) => updateApplicant(activeApplicant.id, "certificateSchoolName", event.target.value)} placeholder={activeApplicant.schoolName === "Other" ? "พิมพ์ชื่อโรงเรียนที่นี่" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} disabled={activeApplicant.schoolName !== "Other"} /></ApplicationField>
+                <ApplicationField label="Email / อีเมล" required hint=""><input type="email" autoComplete="email" value={activeApplicant.email} onChange={(event) => updateApplicant(activeApplicant.id, "email", event.target.value)} placeholder="student@example.com" /></ApplicationField>
+                <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" required><input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={REGISTRATION_PHONE_MAX_LENGTH} value={activeApplicant.phone} onChange={(event) => updateApplicant(activeApplicant.id, "phone", registrationPhoneDigits(event.target.value).slice(0, REGISTRATION_PHONE_MAX_LENGTH))} placeholder="0812345678" /></ApplicationField>
                 <section className="address-subzone col-span-full min-w-0 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby={`address-${activeApplicant.id}`}>
                   <div className="address-subzone-heading mb-3 flex items-center gap-2"><span className="address-subzone-icon grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="building" size={15} /></span><div className="flex min-w-0 flex-col gap-0.5"><h3 className="m-0 text-sm font-semibold leading-snug text-ocec-brand" id={`address-${activeApplicant.id}`}>Address <span className="text-ocec-muted">/ ที่อยู่</span></h3><p className="m-0 text-xs text-ocec-muted">กรอกที่อยู่สำหรับติดต่อ</p></div></div>
                   <div className="address-subzone-grid grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -488,7 +509,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
                             const round = examCatalog.find((exam) => exam.id === competition.roundId);
                             const online = formatForApplicantCompetition(applicant, competition.id) === "Online";
                             return <li key={competition.id}>
-                              <span className="block">{competition.short} · {applicant.grades[competition.id]}</span>
+                              <span className="block">{formatCompetitionRoundTitle(competition.short, round)} · {applicant.grades[competition.id]}</span>
                               <span className="block">{formatExamSession(round)}</span>
                               <span className="block">{online ? `Online · ${examEmailForApplicantCompetition(applicant, competition.id)}` : centerForApplicantCompetition(applicant, competition.id)}</span>
                             </li>;
@@ -510,7 +531,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, step
               </ApplicationReviewBlock>
             </div>
             <ApplicationPaymentTotals papers={batchTotals.papersTotal} registration={batchTotals.registrationFee} total={batchTotals.totalPayment} />
-            <PaymentAccountCards accounts={paymentAccounts} formGroup="heat" />
+            <PaymentAccountCards accounts={paymentAccounts} formGroup="heat" notify={notify} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline school-batch-slip registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${batch.paymentSlipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}><input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" aria-label="แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร" onChange={async (event) => {
               const input = event.currentTarget;

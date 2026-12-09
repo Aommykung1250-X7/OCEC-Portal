@@ -63,24 +63,26 @@ const DEMO_COMPETITION_ROUNDS = [
   { competitionId: "bbb", title: "Big Bay Bei (BBB)", roundType: "HEAT", accent: "coral", examStartTime: "11:15", examEndTime: "12:30" },
   { competitionId: "hkiso", title: "HKISO", roundType: "HEAT", accent: "violet", examStartTime: "09:45", examEndTime: "10:45" },
   { competitionId: "hkico", title: "HKICO", roundType: "HEAT", accent: "pink", examStartTime: "08:30", examEndTime: "09:30" },
+  { competitionId: "timo", title: "TIMO", roundType: "HEAT", isOpen: false },
+  { competitionId: "hkimo", title: "HKIMO", roundType: "FINAL", isOpen: false },
 ];
 const ROUND_SCHEDULES = {
   HEAT: { openDate: "2026-10-01", closeDate: "2026-11-30", examDate: "2026-12-13", editCloseDate: "2026-11-30" },
 };
-const demoExamCatalog = DEMO_COMPETITION_ROUNDS.map((competition) => ({
-  id: `${competition.competitionId}-heat-2569`,
+const demoExamCatalog = DEMO_COMPETITION_ROUNDS.map(({ isOpen = true, ...competition }) => ({
+  id: `${competition.competitionId}-${competition.roundType.toLowerCase().replaceAll("_", "-")}-2569`,
   competitionId: competition.competitionId,
   title: competition.title,
   year: "2569",
   roundType: competition.roundType,
   round: EXAM_ROUND_LABELS[competition.roundType],
-  ...ROUND_SCHEDULES[competition.roundType],
+  ...(isOpen ? ROUND_SCHEDULES[competition.roundType] : {}),
   examStartTime: competition.examStartTime,
   examEndTime: competition.examEndTime,
-  isOpen: true,
+  isOpen,
   accent: competition.accent,
-  prices: { paperBased: 755, onlineExam: 655 },
-  description: `${competition.title} · HEAT ROUND · ปีการศึกษา 2569`,
+  ...(isOpen ? { prices: { paperBased: 755, onlineExam: 655 } } : {}),
+  description: `${competition.title} · ${EXAM_ROUND_LABELS[competition.roundType]} · ปีการศึกษา 2569`,
 }));
 
 function millisecondsUntilBangkokMidnight() {
@@ -964,6 +966,7 @@ function App() {
   const latestPaymentAccountsSignatureRef = useRef("");
   const [activeApplicationId, setActiveApplicationId] = useState(() => routeFromLocation().applicationId);
   const [toast, setToast] = useState("");
+  const [toastSequence, setToastSequence] = useState(0);
   const [authProfile, setAuthProfile] = useState(null);
   const [authChecked, setAuthChecked] = useState(!BACKEND_ENABLED);
   const [finalAccess, setFinalAccess] = useState(null);
@@ -1179,7 +1182,7 @@ function App() {
     if (!toast) return undefined;
     const timer = window.setTimeout(() => setToast(""), 3800);
     return () => window.clearTimeout(timer);
-  }, [toast]);
+  }, [toast, toastSequence]);
 
   async function navigate(nextPage, applicationId, competitionId = "", reviewSource, options = {}) {
     const resolvedPage = nextPage === "final-confirm"
@@ -1239,6 +1242,7 @@ function App() {
 
   function notify(message) {
     setToast(message);
+    setToastSequence((sequence) => sequence + 1);
   }
 
   function signInWithGoogleDemo() {
@@ -1864,7 +1868,7 @@ function App() {
           ? { schoolName: applicants[0]?.school || applicants[0]?.studentInformation?.schoolName || "", source: values.schoolBatch.source || "manual", applicants: applicants.map(toCandidatePayload), slip }
           : { ...toCandidatePayload(applicants[0]), source: applicants[0].kind === "Final" ? "final" : applicants[0].source || "self", slip };
         const response = await fetch(values.schoolBatch ? '/api/school-batches/submit' : '/api/applications/submit', {
-          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, registrationDraftKey: values.registrationDraftKey }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -2175,15 +2179,16 @@ function App() {
     } catch (error) { notify(error?.message || 'ประกาศผลสอบไม่สำเร็จ'); }
   }
 
-  function confirmFinalFromApplicationCard(application) {
+  function confirmFinalFromApplicationCard(application, finalRounds = []) {
     if (BACKEND_ENABLED) {
-      const examNumber = String(
-        application?.heatId
-        || application?.finalId
-        || (application?.competitions || []).find((competition) => competition.examNumber)?.examNumber
-        || "",
-      ).trim();
-      navigate("results", "", "", undefined, examNumber ? { search: `candidateNo=${encodeURIComponent(examNumber)}` } : {});
+      const eligibleCompetitions = new Set(finalRounds.map((round) => round.competitionId));
+      const candidates = publishedResultRows.filter((result) => result.applicationId === application?.id
+        && result.targetId && result.candidateNo && String(result.year) === String(application.year)
+        && result.roundType === getApplicationRoundType(application) && result.eligibleForFinal !== false
+        && eligibleCompetitions.has(result.competitionId));
+      const result = candidates.length === 1 ? candidates[0] : null;
+      const search = result ? new URLSearchParams({ candidateNo: result.candidateNo, examRoundId: result.targetId }).toString() : "";
+      navigate("results", "", "", undefined, { search });
       return;
     }
     if (!authProfile?.email || authProfile.isAdmin || application?.source !== "self"
@@ -2198,7 +2203,7 @@ function App() {
     navigate("apply-final", application.id);
   }
 
-  function continueVerifiedFinal(choice) {
+  function prepareVerifiedFinalAccess(choice) {
     const { applicant, item } = choice;
     const exam = examCatalog.find((round) => round.id === item.roundId);
     const grade = gradeCatalogEntries.find((entry) => entry.id === item.gradeId);
@@ -2206,7 +2211,7 @@ function App() {
     const center = item.centerId === FINAL_ONSITE_CENTER.id
       ? FINAL_ONSITE_CENTER
       : centerCatalog.find((entry) => entry.id === item.centerId) || FINAL_ONSITE_CENTER;
-    if (!exam) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
+    if (!exam) return null;
     const sourceExamNumber = item.sourceExamNumber || "";
     const prefill = {
       id: choice.sourceHeatApplicationId,
@@ -2238,10 +2243,40 @@ function App() {
         city: applicant.address?.city || "", province: applicant.address?.province || "", postalCode: applicant.address?.postalCode || "",
       },
     };
-    setFinalAccess({ heatId: choice.sourceHeatApplicationId, mode: "account", allowedRoundIds: [item.roundId], prefill });
-    setPersona("candidate");
-    navigate("apply-final", choice.sourceHeatApplicationId);
+    return { heatId: choice.sourceHeatApplicationId, mode: "account", allowedRoundIds: [item.roundId], prefill, ownerId: authProfile?.id };
   }
+
+  function continueVerifiedFinal(choice) {
+    const access = prepareVerifiedFinalAccess(choice);
+    if (!access) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
+    setFinalAccess(access);
+    setPersona("candidate");
+    navigate("apply-final", access.heatId, "", undefined, {
+      search: new URLSearchParams({ item: choice.sourceApplicationItemId, round: choice.item.roundId }).toString(),
+    });
+  }
+
+  const finalRouteParams = page === "apply-final" ? new URLSearchParams(window.location.search) : null;
+  const finalRouteItem = finalRouteParams?.get("item");
+  const finalRouteRound = finalRouteParams?.get("round");
+  const hasFinalRoute = Boolean(finalRouteItem && finalRouteRound);
+  const finalRouteVerified = hasFinalRoute && finalAccess?.ownerId === authProfile?.id
+    && finalAccess?.prefill?.sourceApplicationItemId === finalRouteItem && finalAccess.allowedRoundIds.includes(finalRouteRound);
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !hasFinalRoute || !authProfile?.id || !examCatalog.length || finalRouteVerified) return;
+    const controller = new AbortController();
+    fetch("/api/applications/final-eligibility", { credentials: "same-origin", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const { choices } = await response.json();
+        const choice = choices.find((entry) => entry.sourceApplicationItemId === finalRouteItem && entry.item.roundId === finalRouteRound);
+        if (choice && !controller.signal.aborted) {
+          setFinalAccess(prepareVerifiedFinalAccess(choice));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hasFinalRoute, authProfile?.id, finalRouteItem, finalRouteRound, finalRouteVerified, examCatalog, gradeCatalogEntries, centerCatalog]);
 
   const content = (() => {
     switch (page) {
@@ -2250,6 +2285,9 @@ function App() {
       case "admin-login":
         return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
       case "apply-heat": {
+        if (BACKEND_ENABLED && !authChecked) {
+          return <section className="surface empty-state"><strong role="status">กำลังตรวจสอบบัญชี…</strong></section>;
+        }
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
             return <section className="surface empty-state"><strong>กำลังตรวจสอบลิงก์สมัครสอบ…</strong></section>;
@@ -2262,12 +2300,12 @@ function App() {
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
             const isFinalInvite = ["FINAL", "FINAL_X"].includes(tempInviteState.data.roundType);
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         const source = new URLSearchParams(window.location.search).get("registration");
         const registrationSource = source === "self" || source === "school" ? source : "";
-        return <ApplicationFormPage key={page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}-${getActiveExamYear(examCatalog, "HEAT")}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
         if (BACKEND_ENABLED && tempInviteToken) {
@@ -2281,11 +2319,11 @@ function App() {
             return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
-        return authProfile && finalAccess && finalAccess.heatId === activeApplicationId
-          ? <ApplicationFormPage key={`${page}-${activeApplicationId}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} />
+        return authProfile && (BACKEND_ENABLED ? finalRouteVerified : finalAccess?.heatId === activeApplicationId)
+          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
         if (BACKEND_ENABLED && !authProfile) {

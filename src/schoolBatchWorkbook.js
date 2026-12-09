@@ -1,4 +1,5 @@
 import { normalizeGradeKey } from "../shared/competitionGrades.js";
+import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_PATTERN } from "../shared/registrationPhone.js";
 import { getCommonCenters, ONLINE_CENTER_CODE } from "./centers.js";
 import { worksheetRows } from "./excel.js";
 
@@ -346,7 +347,8 @@ function parseSingleSheetWorkbook(rows, catalogs) {
       if (!get(key)) issues.push({ sheet: "Registration", row: rowNumber, field: fields[key], message: "จำเป็นต้องกรอกข้อมูล" });
     });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(get("email"))) issues.push({ sheet: "Registration", row: rowNumber, field: fields.email, message: "รูปแบบอีเมลไม่ถูกต้อง" });
-    if (get("phone").replace(/\D/g, "").length < 7) issues.push({ sheet: "Registration", row: rowNumber, field: fields.phone, message: "หมายเลขโทรศัพท์ไม่ถูกต้อง" });
+    const phone = get("phone").replace(/[\s()-]/g, "");
+    if (!REGISTRATION_PHONE_PATTERN.test(phone)) issues.push({ sheet: "Registration", row: rowNumber, field: fields.phone, message: REGISTRATION_PHONE_ERROR });
     if (get("dateOfBirth") && !/^\d{4}-\d{2}-\d{2}$/.test(get("dateOfBirth"))) issues.push({ sheet: "Registration", row: rowNumber, field: fields.dateOfBirth, message: "ใช้รูปแบบ YYYY-MM-DD" });
     if (!selected.length) issues.push({ sheet: "Registration", row: rowNumber, field: "รายการสอบ", message: "เลือกรายการสอบอย่างน้อย 1 รายการ" });
 
@@ -366,7 +368,7 @@ function parseSingleSheetWorkbook(rows, catalogs) {
       rowId: `row-${rowNumber}`,
       firstName: get("firstName"), lastName: get("lastName"), thaiFirstName: get("thaiFirstName"), thaiLastName: get("thaiLastName"),
       gender: get("gender"), dateOfBirth: get("dateOfBirth"), schoolName, certificateSchoolName,
-      email: get("email"), examEmail: get("examEmail"), examEmailsByCompetition: Object.fromEntries(selected.filter((item) => item.format === "Online").map((item) => [item.competition.id, item.examEmail])), phone: get("phone"),
+      email: get("email"), examEmail: get("examEmail"), examEmailsByCompetition: Object.fromEntries(selected.filter((item) => item.format === "Online").map((item) => [item.competition.id, item.examEmail])), phone,
       address1: get("address1"), address2: get("address2"), city: get("city"), province: get("province"), postalCode: get("postalCode"),
       formats: Object.fromEntries(selected.map((item) => [item.competition.id, item.format])),
       centersByCompetition: Object.fromEntries(selected.map((item) => [item.competition.id, item.format === "Online" ? "" : item.center])),
@@ -449,11 +451,13 @@ function parseLegacyWorkbook(workbook, catalogs) {
     const school = listedSchools.includes(schoolValue) ? schoolValue : "Other";
     const selectedFormats = new Set(selected.map((item) => item.format));
     const format = selectedFormats.size > 1 ? "Mixed" : selectedFormats.has("Online") ? "Online" : "Paper-Based";
+    const phone = text(row.PHONE).replace(/[\s()-]/g, "");
+    if (!REGISTRATION_PHONE_PATTERN.test(phone)) issues.push({ sheet: "Applicants", row: index + 2, field: "PHONE", message: REGISTRATION_PHONE_ERROR });
     return {
       id: `excel-applicant-${applicantId.replace(/[^a-z0-9_-]/gi, "-")}`, rowId: applicantId,
       firstName: text(row["ENGLISH FIRST NAME"]), lastName: text(row["ENGLISH LAST NAME"]), thaiFirstName: text(row["THAI FIRST NAME"]), thaiLastName: text(row["THAI LAST NAME"]),
       gender: text(row.GENDER), dateOfBirth: text(row["DATE OF BIRTH (YYYY-MM-DD)"]), schoolName: school, certificateSchoolName: text(row["CERTIFICATE SCHOOL NAME"] || (school === "Other" ? schoolValue : "")),
-      email: text(row.EMAIL), examEmail: text(row["EXAM EMAIL"]), phone: text(row.PHONE), address1: text(row["ADDRESS LINE 1"]), address2: text(row["ADDRESS LINE 2"]), city: text(row["DISTRICT / CITY"]), province: text(row.PROVINCE), postalCode: text(row["POSTAL CODE"]),
+      email: text(row.EMAIL), examEmail: text(row["EXAM EMAIL"]), phone, address1: text(row["ADDRESS LINE 1"]), address2: text(row["ADDRESS LINE 2"]), city: text(row["DISTRICT / CITY"]), province: text(row.PROVINCE), postalCode: text(row["POSTAL CODE"]),
       format, center: [...new Set(selected.map((item) => item.center?.name).filter(Boolean))].join(" · "),
       competitionIds: selected.map((item) => item.competition.id), formats: Object.fromEntries(selected.map((item) => [item.competition.id, item.format])), centersByCompetition: Object.fromEntries(selected.map((item) => [item.competition.id, item.center?.name || ""])), grades: Object.fromEntries(selected.map((item) => [item.competition.id, item.grade])), pastPaperIds: (papersByApplicant.get(applicantId) || []).map((item) => item.id),
     };

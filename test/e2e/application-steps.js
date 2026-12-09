@@ -20,7 +20,7 @@ export async function fillApplicationStudent(page, firstName = 'Test', lastName 
   await page.getByLabel('English First Name').fill(firstName);
   await page.getByLabel('English Last Name').fill(lastName);
   await selectBirthDate(page, '2015-06-15');
-  await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
+  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('candidate@example.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await fillApplicationContactDetails(page);

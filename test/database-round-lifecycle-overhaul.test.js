@@ -13,6 +13,7 @@ import { loadCatalog } from '../server/catalog.js';
 import { importResultRows, publishResultBatch, importFinalIds, applyFinalIds } from '../server/results.js';
 import { processIntegrationJob } from '../server/integrationWorker.js';
 import { retryIntegrationJob, integrationQueueStatus } from '../server/integrationQueue.js';
+import { deleteExpiredRegistrationDrafts } from '../server/registrationDrafts.js';
 import { installMockGoogleWorkspace } from './e2e/google-workspace-mock.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -208,6 +209,57 @@ if (!testUrl) {
       },
     });
     assert.equal(badGradeRes.statusCode, 400);
+  });
+
+  test('registration autosave keeps private photos, ignores slips, expires, and rejects stale saves', async () => {
+    const url = '/api/registration-drafts/heat:2088';
+    const snapshot = {
+      step: 4, applicationSource: 'school', form: { firstName: 'Draft', slipFile: slipPayload },
+      finalSelections: {}, certificatePhoto: null,
+      schoolBatch: { activeId: 'first', applicants: [{ id: 'first', certificatePhoto: photoPng }], paymentSlipFile: slipPayload },
+    };
+    const request = (method, cookie, payload) => app.inject({ method, url, headers: cookie ? { cookie } : {}, payload });
+    assert.equal((await request('GET')).statusCode, 401);
+    const initial = await request('PUT', userACookie, { snapshot, revision: null });
+    assert.equal(initial.statusCode, 200, initial.body);
+    const { revision, expiresAt } = initial.json().draft;
+    assert.ok(Math.abs(Date.parse(expiresAt) - Date.now() - 7 * 86400000) < 60_000);
+    assert.equal((await request('PUT', userACookie, { snapshot, revision: null })).statusCode, 409);
+    const mine = await request('GET', userACookie);
+    assert.match(mine.headers['cache-control'], /no-store/);
+    assert.equal(mine.json().draft.snapshot.step, 4);
+    assert.deepEqual(mine.json().draft.snapshot.schoolBatch.applicants[0].certificatePhoto, photoPng);
+    assert.equal(mine.json().draft.snapshot.form.slipFile, undefined);
+    assert.equal(mine.json().draft.snapshot.schoolBatch.paymentSlipFile, undefined);
+    assert.deepEqual((await request('GET', userBCookie)).json(), { draft: null });
+    assert.equal((await request('PUT', userBCookie, { snapshot, revision })).statusCode, 409);
+    const updated = await request('PUT', userACookie, { snapshot: { ...snapshot, step: 3 }, revision });
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.notEqual(updated.json().draft.revision, revision);
+    assert.equal((await request('PUT', userACookie, { snapshot, revision })).statusCode, 409);
+    await getPool().query("UPDATE registration_drafts SET expires_at=now()-interval '1 hour' WHERE owner_id=$1 AND draft_key='heat:2088'", [userAId]);
+    assert.deepEqual((await request('GET', userACookie)).json(), { draft: null });
+    await deleteExpiredRegistrationDrafts();
+    const { rowCount } = await getPool().query("SELECT 1 FROM registration_drafts WHERE owner_id=$1 AND draft_key='heat:2088'", [userAId]);
+    assert.equal(rowCount, 0);
+  });
+
+  test('individual and school submissions reject phone numbers longer than ten digits', async () => {
+    const candidate = {
+      applicant: {
+        firstNameEn: 'Example', lastNameEn: 'Student', dateOfBirth: '2017-01-01',
+        schoolName: 'Test School', contactEmail: 'student-a@ocec.test', contactPhone: '08123456789',
+      },
+      items: [{ roundId: 'bbb-heat-2569', gradeId: 'unneeded-for-validation', format: 'paper' }],
+    };
+    for (const [url, payload] of [
+      ['/api/applications/submit', { ...candidate, source: 'self', slip: slipPayload }],
+      ['/api/school-batches/submit', { schoolName: 'Test School', source: 'manual', applicants: [candidate], slip: slipPayload }],
+    ]) {
+      const response = await app.inject({ method: 'POST', url, headers: { cookie: userACookie }, payload });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.match(response.json().error, /contactPhone/);
+    }
   });
 
   test('separate payment accounts for Heat vs Final, per-round shirt charts, optional Heat photos (individual & school batch), manual Heat numbering preview + soft-delete exclusion + Drive auto-rename with retry, and temporary registration links', async () => {

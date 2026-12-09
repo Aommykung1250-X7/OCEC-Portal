@@ -1,8 +1,20 @@
 import { expect, test } from '@playwright/test';
-import { nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
-import { closeFixtures } from './fixtures.js';
+import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
+import { closeFixtures, withHeatYear } from './fixtures.js';
 
 test.afterAll(closeFixtures);
+
+test('Heat selection cards use the configured academic year', async ({ page }) => {
+  await withHeatYear('2028', async () => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+    await selectApplicationSource(page);
+    await fillApplicationStudent(page, 'Year', 'Applicant');
+    await nextApplicationStep(page);
+    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT 2028');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+});
 
 test('applicant can complete and submit a Heat application from the migrated form', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -25,9 +37,11 @@ test('applicant can complete and submit a Heat application from the migrated for
   }
   await expect(birthDate).toHaveText('DD/MM/YYYY');
   await expect(page.getByRole('textbox', { name: /Date of Birth \/ วันเกิด/ })).toHaveCount(0);
-  await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
+  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('tailwind-applicant@example.test');
-  await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
+  const phone = page.getByLabel('Phone Number / หมายเลขโทรศัพท์');
+  await phone.fill('08123456789');
+  await expect(phone).toHaveValue('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('99 ถนนสุขุมวิท');
   await page.getByLabel('Address Line 2 / ที่อยู่เพิ่มเติม').fill('อาคารทดสอบ');
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('วัฒนา');
@@ -44,6 +58,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
   await nextApplicationStep(page);
+  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT 2026');
   await page.locator('.competition-select input').first().check();
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
@@ -63,6 +78,13 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('ยอดรวม');
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
+  await expect(page.getByText(/^[A-Z]+ HEAT 2026 · PRIMARY/)).toBeVisible();
+  const bank = page.locator('.bank-payment-card').first();
+  await expect(bank.locator('.bank-payment-heading strong')).toHaveText('Kasikorn Bank');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await bank.getByRole('button', { name: 'คัดลอกเลขบัญชี' }).click();
+  await expect(page.locator('.toast')).toHaveText('คัดลอกเลขบัญชีแล้ว');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('2193788052');
   const review = page.locator('.applicant-review-details');
   await expect(review.locator('dd')).toHaveText([
     'Tailwind Applicant', 'ผู้สมัคร ทดสอบ', 'ชาย', '15/01/2012', 'Bangkok Patana School',
@@ -84,6 +106,17 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByText('เปลี่ยนรูป', { exact: true })).toBeVisible();
   await photo.setInputFiles({ name: 'portrait-new.png', mimeType: 'image/png', buffer: photoBuffer });
   await expect(page.getByText('portrait-new.png', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    return draft?.snapshot?.certificatePhoto?.fileName;
+  }).toBe('portrait-new.png');
+  await page.reload();
+  await expect(review).toContainText('Tailwind Applicant');
+  await expect(page.getByText('portrait-new.png', { exact: true })).toBeVisible();
+  await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว')).toHaveCount(0);
+  await page.getByLabel('แนบหลักฐานการชำระเงิน', { exact: true }).setInputFiles({
+    name: 'receipt.png', mimeType: 'image/png', buffer: photoBuffer,
+  });
   await page.getByRole('button', { name: 'ลบรูป', exact: true }).click();
   await expect(page.getByRole('img', { name: 'รูปนักเรียนที่เลือก' })).toHaveCount(0);
   const confirmation = page.locator('.confirm-check input[type="checkbox"]').first();
@@ -101,6 +134,8 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tailwind Applicant' })).toBeVisible();
+  const draft = await page.request.get('/api/registration-drafts/heat%3A2569');
+  expect(await draft.json()).toEqual({ draft: null });
 });
 
 test('Heat resumes the chosen school form after Google sign-in', async ({ page }) => {

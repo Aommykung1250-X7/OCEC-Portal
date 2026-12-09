@@ -29,6 +29,7 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await card.getByRole('button', { name: 'ยืนยัน', exact: true }).click();
 
   await expect(page).toHaveURL(/\/results\?candidateNo=00881/);
+  await expect(page.getByLabel('รายการสอบ', { exact: true })).toHaveValue(`${fixture.roundId}-source`);
   const resultCard = page.locator('.pc-result-individual-card');
   await expect(resultCard).toHaveCount(1);
   await expect(resultCard).toContainText('00881');
@@ -41,8 +42,23 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await expect(page.getByText(/ข้อมูลจากใบสมัครรอบ Final/)).toBeVisible();
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
   await fillApplicationContactDetails(page);
+  const draftKey = encodeURIComponent(`final:${fixture.roundId}:${fixture.heatApplicationItemId}`);
+  const draftToast = page.locator('.toast').filter({ hasText: 'บันทึกฉบับร่างแล้ว' });
+  await expect.poll(async () => {
+    const { draft } = await (await page.request.get(`/api/registration-drafts/${draftKey}`)).json();
+    return draft?.snapshot?.form?.postalCode;
+  }).toBe('10110');
+  await expect(draftToast).toHaveCount(0);
   await nextApplicationStep(page);
   await expect(page.locator('.competition-card-selected')).toHaveCount(1);
+  await expect(page.locator('.competition-card-selected .competition-card-title > strong')).toHaveText('BBB');
   await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
+  await expect(draftToast).toBeVisible();
+  await expect(draftToast).toBeHidden({ timeout: 6500 });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'สมัครสอบ Final X', exact: true })).toBeVisible();
+  await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
+  await expect(draftToast).toHaveCount(0);
+  await expect(page.getByText(/เปิดฉบับร่างที่บันทึกไว้แล้ว|หมดอายุ \d/)).toHaveCount(0);
 });

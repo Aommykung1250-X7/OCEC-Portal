@@ -4,6 +4,39 @@ import { closeFixtures, withExamDates, withHeatYear } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
+test('homepage card titles show the configured round and Gregorian year', async ({ page }) => {
+  await page.route('**/api/catalog', async (route) => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    const exam = catalog.exams.find((item) => item.roundType === 'HEAT');
+    const notOpen = { isOpen: false, lifecycle: { ...exam.lifecycle, isOpen: false }, openDate: '', closeDate: '' };
+    await route.fulfill({ response, json: { ...catalog, exams: [
+      { ...exam, id: 'timo-heat-title-test', competitionId: 'timo', roundType: 'HEAT', year: '2570', isOpen: true, openDate: '2027-01-23', closeDate: '2027-01-30', examDate: '2027-02-07' },
+      { ...exam, ...notOpen, id: 'hkimo-final-title-test', competitionId: 'hkimo', roundType: 'FINAL', year: '2570' },
+      { ...exam, ...notOpen, id: 'bbb-final-x-title-test', competitionId: 'bbb', roundType: 'FINAL_X', year: '2570' },
+    ] } });
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/');
+  const yearSelect = page.locator('#open-exams .home-year-select');
+  await expect(yearSelect).toHaveValue('2570');
+  await expect(yearSelect.locator('option:checked')).toHaveText('ปีการศึกษา 2027');
+  const titles = page.locator('#open-exams .home-round-code');
+  for (const title of ['TIMO HEAT 2027', 'HKIMO FINAL 2027', 'BBB FINAL X 2027', 'HKISO']) {
+    await expect(titles.filter({ hasText: new RegExp(`^${title}$`) })).toHaveCount(1);
+  }
+  await expect(page.locator('.home-featured-title')).toHaveText('TIMO HEAT 2027');
+  const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT 2027' });
+  const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL 2027' });
+  await expect(heatCard.locator('.home-round-badge')).toHaveText('เปิดรับสมัคร');
+  await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิด');
+  await expect(heatCard.locator('.home-round-registration-dates')).toHaveText('23 ม.ค. 2027 - 30 ม.ค. 2027');
+  await expect(heatCard.locator('.home-round-date-row')).toContainText('วันสอบ 7 ก.พ. 2027');
+  await expect(finalCard.locator('.home-round-registration')).toHaveCount(0);
+  await expect(page.locator('#open-exams .home-round-card').getByText(/ปี \d{4} \/ รอบ/)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test('homepage exam cards show full English competition names', async ({ page }) => {
   const names = [
     'Thailand International Mathematical Olympiad',
@@ -18,7 +51,7 @@ test('homepage exam cards show full English competition names', async ({ page })
     await page.setViewportSize({ width, height: 900 });
     const headings = page.locator('#open-exams').getByRole('heading', { level: 3 });
     for (const name of names) {
-      await expect(headings.filter({ hasText: name })).toHaveCount(1);
+      await expect(headings.filter({ hasText: name }).first()).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
@@ -38,16 +71,17 @@ test('header and footer help open the configured LINE OA safely', async ({ page 
 test('exam schedule reflects catalog date and year after reload', async ({ page }) => {
   await withExamDates({ all: '2027-01-23' }, async () => {
     await page.goto('/');
-    await expect(page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row').first()).toContainText('23 ม.ค. 2027');
+    const heatDate = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row').first();
+    await expect(heatDate).toContainText('23 ม.ค. 2027');
     await page.reload();
-    await expect(page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row').first()).toContainText('23 ม.ค. 2027');
+    await expect(heatDate).toContainText('23 ม.ค. 2027');
   });
 });
 
 test('schedule with no exam date shows an honest unscheduled state', async ({ page }) => {
   await withExamDates({ all: null }, async () => {
     await page.goto('/');
-    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-meta').filter({ hasText: 'รอบ Heat' }) }).locator('.home-round-date-row');
+    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row');
     await expect(cards.first()).toContainText('รอประกาศกำหนดการ');
     await expect(cards.first()).not.toContainText('13 ธันวาคม 2026');
   });

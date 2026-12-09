@@ -92,7 +92,7 @@ h1,
 
 .field > label,
 .field-title,
-.pc-results-field > span:first-child,
+.pc-results-field > :is(span, label):first-child,
 .gender-fieldset > legend,
 label:has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea)) {
   font-size: .875rem;

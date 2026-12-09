@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getPool, transaction } from './db.js';
+import { deleteRegistrationDraft } from './registrationDrafts.js';
 import { assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
 import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
 import { deleteGoogleDriveFile, downloadGoogleDriveFile, uploadGoogleDriveFile } from './googleWorkspace.js';
@@ -684,6 +685,7 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
         subject: `OCEC | สรุปใบสมัครสอบ ${application.id}`,
         ...email,
       }, `application-submitted:${application.id}`, { sensitive: true });
+      await deleteRegistrationDraft(client, ownerId, candidate.registrationDraftKey);
       return { id: application.id, paymentId: payment.paymentId, total: application.total };
     });
   } catch (error) {
@@ -732,6 +734,7 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
       });
       uploadedFileId = payment.driveFileId;
       await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'school_batch', schoolBatch.rows[0].id, 'submit', { applicationIds, total: money(totalSatang), paymentId: payment.paymentId }]);
+      await deleteRegistrationDraft(client, ownerId, batch.registrationDraftKey);
       return { id: schoolBatch.rows[0].id, applicationIds, paymentId: payment.paymentId, total: money(totalSatang) };
     });
   } catch (error) {
@@ -1616,7 +1619,7 @@ export async function updatePublicApplicationProfile(applicationId, input, ident
   return updateApplicationProfile(applicationId, input, { publicIdentity: identity });
 }
 
-function parseCertificatePhoto(photo) {
+export function parseCertificatePhoto(photo) {
   if (!photo || typeof photo.dataBase64 !== 'string') throw invalid('โปรดเลือกไฟล์ภาพก่อนอัปโหลด');
   const mimeType = String(photo.mimeType || '').toLowerCase();
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw invalid('ไฟล์ภาพเกียรติบัตรต้องเป็น JPG, PNG หรือ WebP');

@@ -20,7 +20,7 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ทดสอบ');
   await page.locator('input[name="gender"][value="Female"]').check();
   await selectBirthDate(page, '2014-05-20');
-  await page.getByLabel('School Name / โรงเรียน').selectOption('Bangkok Patana School');
+  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
   await page.getByLabel('Email / อีเมล').fill('heat-applicant@example.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 Main Road');
@@ -39,6 +39,7 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   await page.goto('/final/confirm');
   await expect(page).toHaveURL(/\/results$/);
 
+  await page.getByLabel('รายการสอบ', { exact: true }).selectOption('bbb-heat-2569');
   await page.getByLabel('เลขประจำตัวสอบ').fill(fixture.examNumber);
   await page.getByRole('button', { name: 'ค้นหา', exact: true }).click();
   const card = page.locator('.pc-result-individual-card');
@@ -99,7 +100,7 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   expect([403, 409]).toContain(replay.status());
 
   // Searching the same exam number again now shows claimed status with NO apply button
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   const claimedCard = page.locator('.pc-result-individual-card');
   await expect(claimedCard).toContainText('ใช้สิทธิ์สมัครรอบ Final แล้ว');
   await expect(claimedCard.getByRole('button', { name: 'สมัครสอบ Final' })).toHaveCount(0);
@@ -112,6 +113,7 @@ test('ineligible, not-open-yet, and closed result cards hide apply button and sh
 
   await page.goto('/results');
   const input = page.getByLabel('เลขประจำตัวสอบ');
+  await page.getByLabel('รายการสอบ', { exact: true }).selectOption('bbb-heat-2569');
 
   // Ineligible -> no apply button
   await input.fill(merit.examNumber);
@@ -145,7 +147,7 @@ test('self applicant continues only with the Heat owner Google account and unaut
   await makeHeatSelfOwned(fixture.heatApplicationId);
 
   // Owner logs in and searches on /results -> clicking "สมัครสอบ Final" opens prefilled form directly
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   const ownerCard = page.locator('.pc-result-individual-card');
   await ownerCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
@@ -155,7 +157,7 @@ test('self applicant continues only with the Heat owner Google account and unaut
   // Log out and sign in as a different user (coordinator) -> CANNOT open prefilled form or submit
   await page.request.post('/api/auth/logout');
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=coordinator');
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   const strangerCard = page.locator('.pc-result-individual-card');
   await strangerCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/results/);
@@ -183,7 +185,7 @@ test('Final form allows choosing a new destination grade when original grade is 
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   await makeHeatSelfOwned(fixture.heatApplicationId);
 
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
 
@@ -250,7 +252,7 @@ test('concurrent school claims create one Final application', async ({ page }) =
 
 test('OAuth cancellation allows verification retry', async ({ page }) => {
   const fixture = await createSchoolFinalFixture();
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   const card = page.locator('.pc-result-individual-card');
   await card.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   const panel = card.locator('.pc-card-verify-panel');

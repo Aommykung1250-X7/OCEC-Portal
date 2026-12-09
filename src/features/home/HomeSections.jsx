@@ -3,7 +3,7 @@ import { Icon } from "../../components/ui/index.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../applications/applicationUtils.js";
 import { formatShortThaiDate, splitThaiDate, toThaiYear } from "./homeUtils.js";
-import { getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 
 const HERO_DIVIDER_WAVES = 12;
 const HERO_WAVE_PATH = "M0 24 " + Array.from({ length: HERO_DIVIDER_WAVES }, (_, index) => {
@@ -27,7 +27,6 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
   const roundText = ROUND_SHORT_LABELS[roundType] || "รอบ Heat";
   const dateParts = splitThaiDate(featuredExam?.examDate);
   const closeDateText = featuredExam?.closeDate ? `ปิดรับสมัคร ${formatThaiDate(featuredExam.closeDate)}` : "ติดตามกำหนดการเปิดรับสมัคร";
-  const displayYear = featuredExam?.year || String(new Date().getFullYear());
 
   const handleCardAction = () => {
     if (isOpen) {
@@ -48,7 +47,7 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
       <span className={`home-featured-pill${isOpen ? " is-open" : ""}`}>
         {isOpen ? "กำลังเปิดรับสมัคร" : "รอบสอบล่าสุด"}
       </span>
-      <h2 className="home-featured-title">{meta.short} {displayYear}</h2>
+      <h2 className="home-featured-title">{formatCompetitionRoundTitle(meta.short, featuredExam)}</h2>
       <p className="home-featured-subtitle">{meta.featuredName}</p>
       <div className="home-featured-date">
         {dateParts ? (
@@ -77,12 +76,12 @@ export function HomeHero({ featuredExam, featuredCompetition, onStartApplication
     <section className="home-hero" aria-labelledby="homepage-title">
       <div className="home-container home-hero-grid">
         <div className="home-hero-copy">
-          <p className="home-kicker">เปิดโลกการเรียนรู้ • ปีการศึกษา {displayThaiYear}</p>
+          <p className="home-kicker">OCEC TH • ปีการศึกษา {displayThaiYear}</p>
           <h1 id="homepage-title">ก้าวแรกของคุณ<br />สู่เวทีนานาชาติ</h1>
           <p className="home-hero-lead">
-            สมัครสอบ ติดตามสถานะ และต่อยอดความสำเร็จ{" "}
+            สมัครสอบ ติดตามสถานะ และประกาศผล{" "}
             <br className="home-lead-break" />
-            ทุกโอกาสของน้อง ๆ เริ่มต้นได้ที่นี่
+            ครบจบในที่เดียว
           </p>
           <div className="home-hero-actions">
             <button className="home-button home-button-primary" type="button" onClick={onStartApplication}>
@@ -114,7 +113,7 @@ export function HomeHero({ featuredExam, featuredCompetition, onStartApplication
 export function HomeQuickActions({ navigate, applicationsSummary }) {
   const items = [
     { icon: "file", title: "ใบสมัครของฉัน", desc: "ดูใบสมัครและความคืบหน้า", to: "applications" },
-    { icon: "search", title: "ตรวจสอบสถานะ", desc: "ค้นหาได้โดยไม่ต้องเข้าสู่ระบบ", to: "check-status" },
+    { icon: "search", title: "ตรวจสอบสถานะ", desc: "ตรวจสอบได้โดยไม่ต้องเข้าสู่ระบบ", to: "check-status" },
     { icon: "award", title: "ผลสอบ", desc: "ดูผลและสิทธิ์สมัครรอบถัดไป", to: "results" },
   ];
   return (
@@ -142,49 +141,51 @@ export function HomeQuickActions({ navigate, applicationsSummary }) {
   );
 }
 
-function RoundCard({ exam, competition, year, today, onStartApplication, navigate }) {
+function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
   const isOpen = Boolean(exam?.isOpen);
   const isClosed = !isOpen && Boolean(exam?.closeDate && today > exam.closeDate);
   const roundType = exam ? getExamRoundType(exam) : "HEAT";
-  const roundLabel = ROUND_SHORT_LABELS[roundType] || "รอบ Heat";
   const meta = getCompetitionDisplayMeta(exam, competition);
-  const thaiYear = toThaiYear(exam?.year || year);
   const shortExamDate = formatShortThaiDate(exam?.examDate);
+  const shortOpenDate = formatShortThaiDate(exam?.openDate);
   const shortCloseDate = formatShortThaiDate(exam?.closeDate);
+  const registrationDates = shortOpenDate && shortCloseDate
+    ? `${shortOpenDate} - ${shortCloseDate}`
+    : shortOpenDate || shortCloseDate;
+  const registrationLabel = shortOpenDate && shortCloseDate ? "ช่วงรับสมัคร" : shortOpenDate ? "วันเปิดรับสมัคร" : "วันปิดรับสมัคร";
   const badgeText = isOpen ? "เปิดรับสมัคร" : isClosed ? "ปิดรับสมัคร" : "ยังไม่เปิด";
   const isFinal = roundType === "FINAL" || roundType === "FINAL_X";
 
   return (
     <article className={`home-round-card${isOpen ? " is-open" : " is-closed"}`}>
       <div className="home-round-top">
-        <strong className="home-round-code">{meta.short}</strong>
+        <strong className="home-round-code">{formatCompetitionRoundTitle(meta.short, exam)}</strong>
         <span className={`home-round-badge${isOpen ? " is-open" : ""}`}>{badgeText}</span>
       </div>
       <h3 className="home-round-title">{meta.name}</h3>
-      <p className="home-round-meta">ปี {thaiYear} / {roundLabel}</p>
       <div className="home-round-date-row">
         <Icon name="calendar" size={16} />
-        <strong>{shortExamDate || "รอประกาศกำหนดการ"}</strong>
+        <strong>{shortExamDate ? `วันสอบ ${shortExamDate}` : "รอประกาศกำหนดการ"}</strong>
       </div>
+      {registrationDates ? (
+        <p className="home-round-registration">
+          <span>{registrationLabel}</span>
+          <strong className="home-round-registration-dates">{registrationDates}</strong>
+        </p>
+      ) : null}
       {isOpen ? (
-        <>
-          <p className="home-round-close">
-            {shortCloseDate ? `ปิดรับ ${shortCloseDate}` : "เปิดรับสมัครแล้ว"}
-          </p>
-          <div className="home-round-foot">
-            <button
-              className="home-button home-button-primary home-round-cta"
-              type="button"
-              onClick={isFinal ? () => navigate("results") : onStartApplication}
-            >
-              <span>{isFinal ? "ยืนยันสิทธิ์และสมัคร" : "สมัครสอบทันที"}</span>
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        </>
+        <div className="home-round-foot">
+          <button
+            className="home-button home-button-primary home-round-cta"
+            type="button"
+            onClick={isFinal ? () => navigate("results") : onStartApplication}
+          >
+            <span>{isFinal ? "ยืนยันสิทธิ์และสมัคร" : "สมัครสอบทันที"}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
       ) : (
         <div className="home-round-closed-copy">
-          <p>{isClosed ? (shortCloseDate ? `ปิดรับเมื่อ ${shortCloseDate}` : "ปิดรับสมัครแล้ว") : "ยังไม่เปิดรับสมัคร"}</p>
           <p>ติดตามประกาศจาก OCEC</p>
         </div>
       )}
@@ -274,7 +275,7 @@ export function ExamRounds({
     <section className="home-rounds" id="open-exams" aria-labelledby="open-exams-title">
       <div className="home-container">
         <div className="home-rounds-header">
-          <h2 id="open-exams-title">ค้นหาเวทีที่ใช่สำหรับคุณ</h2>
+          <h2 id="open-exams-title">รายการสอบทั้งหมดของ OCEC TH</h2>
           <p>เลือกรายการสอบและรอบที่ต้องการสมัคร</p>
         </div>
 
@@ -288,7 +289,7 @@ export function ExamRounds({
                 onChange={(event) => setSelectedYear(event.target.value)}
               >
                 {years.map((item) => (
-                  <option key={item} value={item}>ปีการศึกษา {toThaiYear(item)}</option>
+                  <option key={item} value={item}>ปีการศึกษา {formatGregorianCompetitionYear(item)}</option>
                 ))}
               </select>
               <span className="home-year-caret" aria-hidden="true">▾</span>
@@ -333,7 +334,6 @@ export function ExamRounds({
                 key={key}
                 exam={exam}
                 competition={competition}
-                year={activeYear}
                 today={today}
                 onStartApplication={onStartApplication}
                 navigate={navigate}
@@ -379,9 +379,9 @@ export function ExamRounds({
 
 export function Journey() {
   const steps = [
-    ["01", "เลือกเวทีของคุณ", "เข้าสู่ระบบ เลือกรายการสอบ สมัครเองหรือสมัครผ่านโรงเรียน"],
-    ["02", "กรอกข้อมูลและชำระเงิน", "ตรวจข้อมูล แนบหลักฐานการโอน และยืนยันการส่งใบสมัคร"],
-    ["03", "ติดตามและไปต่อ", "ตรวจสอบสถานะ ดูผลสอบ และยืนยันสิทธิ์รอบถัดไป"],
+    ["01", "เลือกรายการสอบ", "เข้าสู่ระบบ เลือกรายการสอบ สมัครเองหรือสมัครผ่านโรงเรียน"],
+    ["02", "กรอกข้อมูลและชำระเงิน", "กรอกข้อมูล แนบหลักฐานการโอน และยืนยันการส่งใบสมัคร"],
+    ["03", "ติดตามและไปต่อรอบ FINAL", "ตรวจสอบสถานะ ดูผลสอบ และยืนยันสิทธิ์รอบถัดไป"],
   ];
   return (
     <section className="home-journey-section" id="how-to-apply" aria-labelledby="how-to-apply-title">
@@ -408,13 +408,13 @@ export function HomeHelpCard() {
     <section className="home-help-section" aria-labelledby="home-help-title">
       <div className="home-container">
         <div className="home-help-card">
-          <h2 id="home-help-title">ให้เราช่วยดูแลการสมัครของคุณ</h2>
+          <h2 id="home-help-title">แจ้งปัญหา</h2>
           <p>
             มีคำถามเรื่องการสมัคร ข้อมูล หรือการชำระเงิน<br />
             ติดต่อทีม OCEC ได้ผ่าน LINE Official
           </p>
           <a className="home-help-link" href={HELP_URL} target="_blank" rel="noopener noreferrer">
-            <span>ติดต่อศูนย์ช่วยเหลือ</span>
+            <span>ติดต่อทีมงาน LINE Official</span>
             <span aria-hidden="true">↗</span>
           </a>
         </div>
@@ -428,7 +428,7 @@ export function HomeFooter() {
     <footer className="home-footer">
       <div className="home-container home-footer-inner">
         <a className="home-footer-brand" href="/">OCEC Portal</a>
-        <p className="home-footer-tagline">พื้นที่แห่งโอกาส สู่เวทีระดับนานาชาติ</p>
+        <p className="home-footer-tagline">ยกระดับตัวคุณ ด้วย OCEC TH</p>
         <ul className="home-footer-socials" aria-label="ติดตามข่าวสารทาง Facebook">
           {FACEBOOK_PAGES.map(([name, href]) => (
             <li key={name}>

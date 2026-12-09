@@ -4,6 +4,12 @@ import { decryptQueuedEmailText } from '../../server/integrationQueue.js';
 
 let pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
+export async function clearMockHeatRegistrationDrafts() {
+  await pool.query(`DELETE FROM registration_drafts d USING users u
+    WHERE d.owner_id = u.id AND u.google_sub IN ('ocec-test-candidate', 'ocec-test-coordinator')
+      AND d.draft_key LIKE 'heat:%'`);
+}
+
 export async function withExamDates(changes, run) {
   const rows = await pool.query('SELECT id, exam_date FROM exam_rounds WHERE round_type=$1', ['HEAT']);
   try {

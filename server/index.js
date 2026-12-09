@@ -17,9 +17,12 @@ import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
 import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
 import { ACADEMIC_YEAR_PATTERN } from '../shared/roundLifecycle.js';
+import { REGISTRATION_PHONE_PATTERN } from '../shared/registrationPhone.js';
 import { getExamRoundShirtImage, getFinalShirtImage, removeExamRoundShirtImage, removeFinalShirtImage, saveExamRoundShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
 import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
 import { checkDatabaseReadiness } from './migrate.js';
+import { loadRegistrationDraft, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
+import { parseCertificatePhoto } from './applications.js';
 
 export function sanitizeRequestPath(rawUrl) {
   const text = String(rawUrl || '/');
@@ -342,12 +345,16 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       roundType: { type: 'string', maxLength: 32 },
       grade: { type: 'string', maxLength: 120 },
       candidateNo: { type: 'string', maxLength: 80 },
+      examRoundId: { type: 'string', maxLength: 220, pattern: '\\S' },
       q: { type: 'string', maxLength: 255 },
       limit: { type: 'integer', minimum: 1, maximum: 5000 },
       offset: { type: 'integer', minimum: 0, maximum: 100000 },
     },
   };
-  app.get('/api/results', { schema: { querystring: publicResultsQuerySchema } }, async (request) => {
+  app.get('/api/results', { schema: { querystring: publicResultsQuerySchema } }, async (request, reply) => {
+    if (request.query.candidateNo !== undefined && (!request.query.candidateNo.trim() || !request.query.examRoundId)) {
+      return reply.code(400).send({ error: 'กรุณาเลือกรายการสอบและกรอกเลขประจำตัวสอบ' });
+    }
     const [results, filters] = await Promise.all([
       listPublishedResults(request.query || {}),
       listPublishedResultFilters(),
@@ -456,7 +463,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       applicant: { type: 'object', additionalProperties: false, required: ['firstNameEn', 'lastNameEn', 'dateOfBirth', 'schoolName', 'contactEmail', 'contactPhone'], properties: {
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
         firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 }, gender: { type: 'string', maxLength: 40 }, certificateSchoolName: { type: 'string', maxLength: 255 }, dateOfBirth: { type: 'string', format: 'date' },
-        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
+        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', pattern: REGISTRATION_PHONE_PATTERN.source },
         address: { type: 'object', additionalProperties: { type: 'string' }, maxProperties: 20 },
       } },
       items: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', additionalProperties: false, required: ['roundId', 'gradeId', 'format'], properties: {
@@ -476,13 +483,31 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   } };
   const individualSubmissionSchema = { ...candidateSchema, required: [...candidateSchema.required, 'slip'], properties: {
     ...candidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: slipSchema, certificatePhoto: certificatePhotoSchema,
+    registrationDraftKey,
   } };
   const schoolSubmissionSchema = { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants', 'slip'], properties: {
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema }, slip: slipSchema,
+    registrationDraftKey,
   } };
 
   app.get('/api/applications/mine', { onRequest: sensitiveNoStore, preHandler: requireUser }, async (request) => ({ applications: await listMyApplications(request.user.id) }));
+  const draftParams = { type: 'object', required: ['key'], properties: { key: registrationDraftKey } };
+  app.get('/api/registration-drafts/:key', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: draftParams } },
+    async (request) => ({ draft: await loadRegistrationDraft(request.user.id, request.params.key) }));
+  app.put('/api/registration-drafts/:key', {
+    onRequest: sensitiveNoStore, preHandler: requireUser, bodyLimit: 64 * 1024 * 1024,
+    schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema) },
+  }, async (request, reply) => {
+    const { snapshot } = request.body;
+    if (snapshot.certificatePhoto) parseCertificatePhoto(snapshot.certificatePhoto);
+    for (const applicant of snapshot.schoolBatch.applicants || []) {
+      if (applicant.certificatePhoto) parseCertificatePhoto(applicant.certificatePhoto);
+    }
+    const draft = await saveRegistrationDraft(request.user.id, request.params.key, request.body);
+    if (!draft) return reply.code(409).send({ error: 'ฉบับร่างหมดอายุหรือมีการแก้ไขจากแท็บอื่น กรุณาเปิดฟอร์มใหม่' });
+    return { draft };
+  });
   app.post('/api/application-drafts', { preHandler: requireUser, schema: { body: candidateSchema } }, async (request, reply) => reply.code(201).send({ application: await createIndividualDraft(request.body, request.user.id) }));
   app.post('/api/school-batch-drafts', { preHandler: requireUser, schema: { body: { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants'], properties: {
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },

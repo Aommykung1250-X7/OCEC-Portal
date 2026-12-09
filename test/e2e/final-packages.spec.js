@@ -7,19 +7,19 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 test.afterAll(closeFixtures);
 async function openForm(page,competition='bbb'){
   const fixture=await createSchoolFinalFixture();
+  const sourceRoundId=competition==='timo'?`${fixture.roundId}-heat`:'bbb-heat-2569';
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   await makeHeatSelfOwned(fixture.heatApplicationId);
   if(competition==='timo'){
     const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
     try{
-      const source=`${fixture.roundId}-heat`;
-      await db.query("INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date) VALUES($1,'timo','TIMO','2569','HEAT',current_date-20,current_date-10)",[source]);
-      await db.query('UPDATE application_items SET exam_round_id=$1 WHERE application_id=$2',[source,fixture.heatApplicationId]);
+      await db.query("INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date) VALUES($1,'timo','TIMO','2569','HEAT',current_date-20,current_date-10)",[sourceRoundId]);
+      await db.query('UPDATE application_items SET exam_round_id=$1 WHERE application_id=$2',[sourceRoundId,fixture.heatApplicationId]);
       await db.query("UPDATE exam_rounds SET competition_id='timo',title='TIMO' WHERE id=$1",[fixture.roundId]);
       await db.query("UPDATE results SET award='GOLD AWARD' WHERE application_item_id=$1",[fixture.heatApplicationItemId]);
     }finally{await db.end();}
   }
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=${sourceRoundId}`);
   const card=page.locator('.pc-result-individual-card').filter({hasText:fixture.name});
   await card.getByRole('button',{name:'สมัครสอบ Final',exact:true}).click();
   await expect(page.getByRole('heading',{name:'สมัครสอบ Final',exact:true})).toBeVisible();
@@ -168,7 +168,7 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   // Candidate opens Final form -> sees ONLY Competition Only showing "ฟรี", NO Full Student, NO Online, NO Guest
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
   await makeHeatSelfOwned(fixture.heatApplicationId);
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
   await fillApplicationContactDetails(page);
@@ -181,6 +181,11 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await appFields.getByRole('radio', { name: /Competition Only/ }).check();
   await expect(appFields.locator('.final-guest-section')).toHaveCount(0);
   await expect(page.locator('.competition-fee strong')).toHaveText('ฟรี');
+  const draftKey = encodeURIComponent(`final:${fixture.roundId}:${fixture.heatApplicationItemId}`);
+  await expect.poll(async () => {
+    const { draft } = await (await page.request.get(`/api/registration-drafts/${draftKey}`)).json();
+    return draft?.snapshot?.finalSelections?.bbb?.packageCode;
+  }).toBe('onsite');
 
   // Direct API submission with unconfigured online package -> 400 rejected!
   const rejectedOnline = await page.request.post('/api/applications/submit', {
@@ -209,11 +214,10 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await fullSaved;
 
   await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await page.goto(`/results?candidateNo=${fixture.examNumber}`);
+  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   await expect(page).toHaveURL(/\/apply\/final/);
-  await fillApplicationContactDetails(page);
-  await nextApplicationStep(page);
+  await expect(appFields).toBeVisible();
   await expect(appFields.getByRole('radio')).toHaveCount(1);
   await expect(appFields.getByRole('radio', { name: /Full Student.*฿7,900/ })).toBeVisible();
   await appFields.getByRole('radio', { name: /Full Student/ }).check();

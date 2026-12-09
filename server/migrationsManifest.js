@@ -36,6 +36,7 @@ export const RELEASE_MIGRATIONS = Object.freeze([
   '025_catalog_revision.sql',
   '026_round_lifecycle_grades_photos_links.sql',
   '027_competition_past_paper_settings.sql',
+  '028_registration_drafts.sql',
 ]);
 
 export const LATEST_RELEASE_MIGRATION = RELEASE_MIGRATIONS[RELEASE_MIGRATIONS.length - 1];

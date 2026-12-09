@@ -122,7 +122,7 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
                     setQuery(event.target.value);
                     if (inputError) setInputError("");
                   }}
-                  placeholder="ระบุชื่อและนามสกุลภาษาอังกฤษ"
+                  placeholder="Somchai Jaidee"
                   minLength={3}
                   aria-invalid={inputError ? true : undefined}
                   required
@@ -138,7 +138,7 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
                 </button>
               </div>
               <small className="pc-results-field-hint">
-                ตัวอย่าง: Nicha Srisawat · ระบุชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร แล้วกด Enter เพื่อค้นหา
+                ตัวอย่าง: Somchai Jaidee · แล้วกด Enter เพื่อค้นหา
               </small>
             </label>
             {inputError ? (

@@ -377,6 +377,7 @@ export async function validateTempRegistrationLink(rawToken, user = null) {
   return {
     valid: true,
     requiresSignIn: false,
+    draftScopeId: row.id,
     roundId: row.exam_round_id,
     competitionId: row.competition_id,
     competitionShort: row.competition_short,

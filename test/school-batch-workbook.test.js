@@ -46,7 +46,7 @@ test('school import previews applicant, selected exam, center, and past paper', 
 test('school import identifies invalid fields on the correct row without silently accepting them', async () => {
   const invalid = [...valid];
   invalid[7] = 'invalid-email';
-  invalid[8] = '123';
+  invalid[8] = '08123456789';
   invalid[14] = 'G9';
   invalid[18] = 'maybe';
   const result = await parse(invalid);
