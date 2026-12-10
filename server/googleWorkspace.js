@@ -18,6 +18,7 @@ const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ];
 const ROOT_FOLDER_NAME = 'OCEC Portal';
+export const EMAIL_BRAND = 'OCEC TH';
 const FOLDER_NAMES = {
   slips: 'Payment Slips',
   photos: 'Certificate Photos',
@@ -604,7 +605,7 @@ export async function sendGoogleWorkspaceEmail({ to, subject, text, html, messag
   const textPart = Buffer.from(String(text || ''), 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
   const boundary = `ocec_alt_${randomBytes(12).toString('hex')}`;
   const parts = [
-    `From: ${encodeHeader('OCEC Portal')} <${connection.account_email}>`,
+    `From: ${encodeHeader(EMAIL_BRAND)} <${connection.account_email}>`,
     `To: ${recipient}`,
     `Subject: ${encodeHeader(subject)}`,
     'MIME-Version: 1.0',

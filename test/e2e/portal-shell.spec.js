@@ -22,12 +22,12 @@ test('homepage card titles show the configured round and Gregorian year', async 
   await expect(yearSelect).toHaveValue('2570');
   await expect(yearSelect.locator('option:checked')).toHaveText('ปีการศึกษา 2027');
   const titles = page.locator('#open-exams .home-round-code');
-  for (const title of ['TIMO HEAT 2027', 'HKIMO FINAL 2027', 'BBB FINAL X 2027', 'HKISO']) {
+  for (const title of ['TIMO HEAT ROUND 2027', 'HKIMO FINAL ROUND 2027', 'BBB FINAL X 2027', 'HKISO']) {
     await expect(titles.filter({ hasText: new RegExp(`^${title}$`) })).toHaveCount(1);
   }
-  await expect(page.locator('.home-featured-title')).toHaveText('TIMO HEAT 2027');
-  const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT 2027' });
-  const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL 2027' });
+  await expect(page.locator('.home-featured-title')).toHaveText('TIMO HEAT ROUND 2027');
+  const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT ROUND 2027' });
+  const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL ROUND 2027' });
   await expect(heatCard.locator('.home-round-badge')).toHaveText('เปิดรับสมัคร');
   await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิด');
   await expect(heatCard.locator('.home-round-registration-dates')).toHaveText('23 ม.ค. 2027 - 30 ม.ค. 2027');
@@ -71,7 +71,7 @@ test('header and footer help open the configured LINE OA safely', async ({ page 
 test('exam schedule reflects catalog date and year after reload', async ({ page }) => {
   await withExamDates({ all: '2027-01-23' }, async () => {
     await page.goto('/');
-    const heatDate = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row').first();
+    const heatDate = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT ROUND \d{4}$/ }) }).locator('.home-round-date-row').first();
     await expect(heatDate).toContainText('23 ม.ค. 2027');
     await page.reload();
     await expect(heatDate).toContainText('23 ม.ค. 2027');
@@ -81,7 +81,7 @@ test('exam schedule reflects catalog date and year after reload', async ({ page 
 test('schedule with no exam date shows an honest unscheduled state', async ({ page }) => {
   await withExamDates({ all: null }, async () => {
     await page.goto('/');
-    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row');
+    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT ROUND \d{4}$/ }) }).locator('.home-round-date-row');
     await expect(cards.first()).toContainText('รอประกาศกำหนดการ');
     await expect(cards.first()).not.toContainText('13 ธันวาคม 2026');
   });

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as examUtils from '../src/examUtils.js';
+import { formatCompetitionRoundTitle } from '../src/competitionDisplay.js';
+
+test('competition titles use the named round and Gregorian academic year', () => {
+  assert.equal(formatCompetitionRoundTitle('BBB', { round: 'Heat Round', year: '2569' }), 'BBB HEAT ROUND 2026');
+  assert.equal(formatCompetitionRoundTitle('BBB', { roundType: 'FINAL', year: '2028' }), 'BBB FINAL ROUND 2028');
+  assert.equal(formatCompetitionRoundTitle('BBB', { roundType: 'FINAL_X', year: '2028' }), 'BBB FINAL X 2028');
+});
 
 test('exam round type recognizes explicit and legacy Final X labels', () => {
   assert.equal(examUtils.getExamRoundType({ roundType: 'FINAL_X' }), 'FINAL_X');

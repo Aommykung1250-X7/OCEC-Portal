@@ -82,8 +82,8 @@ test('admin sidebar 3-level review menu starts collapsed, expands independently 
   await expect(examRoundSelect).toBeVisible();
   const dropdownTexts = await examRoundSelect.locator('option').allTextContents();
   expect(dropdownTexts).toContain('ทั้งหมด');
-  expect(dropdownTexts).toContain('BBB HEAT 2569');
-  expect(dropdownTexts).toContain('HKISO HEAT 2569');
+  expect(dropdownTexts).toContain('BBB HEAT ROUND 2026');
+  expect(dropdownTexts).toContain('HKISO HEAT ROUND 2026');
 
   // Expand desktop sidebar -> "ตรวจใบสมัคร" must start COLLAPSED
   await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
@@ -181,17 +181,17 @@ test('admin sidebar 3-level review menu starts collapsed, expands independently 
   await expect(reviewList).toContainText(schoolConfirmed.name);
   await expect(reviewList).not.toContainText(schoolPending.name);
 
-  // Combine sidebar filter (สมัครแบบบุคคล > ทั้งหมด) + dropdown (BBB HEAT 2569) + search input
+  // Combine sidebar filter (สมัครแบบบุคคล > ทั้งหมด) + dropdown (BBB HEAT ROUND 2026) + search input
   await reviewToggle.click();
   await selfGroupToggle.click();
   await selfLeaf('ทั้งหมด').click();
   await page.getByRole('button', { name: 'ย่อแถบเมนู' }).click();
 
-  await examRoundSelect.selectOption({ label: 'BBB HEAT 2569' });
+  await examRoundSelect.selectOption({ label: 'BBB HEAT ROUND 2026' });
   await expect(reviewList).toContainText(selfPending.name);
   await expect(reviewList).not.toContainText(selfConfirmed.name);
 
-  await examRoundSelect.selectOption({ label: 'HKISO HEAT 2569' });
+  await examRoundSelect.selectOption({ label: 'HKISO HEAT ROUND 2026' });
   await expect(reviewList).toContainText(selfConfirmed.name);
   await expect(reviewList).not.toContainText(selfPending.name);
 

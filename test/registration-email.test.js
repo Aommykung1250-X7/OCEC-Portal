@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { registrationEmail, slipIssueEmail } from '../server/applications.js';
+import { registrationEmail, slipIssueEmail, slipReplacedEmail } from '../server/applications.js';
 import { registrationEmailSample } from '../scripts/registration-email-sample.js';
 
 const emailOrigin = process.env.APP_ORIGIN || 'http://localhost:3001';
@@ -17,16 +17,83 @@ test('registration email includes applicant, exam, past-paper, and separated pay
 
   assert.match(text, /Sample Candidate/);
   assert.match(text, /ผู้ทดสอบ ระบบ/);
-  assert.match(text, /Paper-Based · Bangkok/);
-  assert.match(text, /Online Exam · Home Base · phanuwataom1250@gmail\.com/);
+  assert.match(text, /รูปแบบ: Paper-Based\n\s+ศูนย์สอบ: Bangkok/);
+  assert.match(text, /รูปแบบ: Online Exam\n\s+ศูนย์สอบ: Home Base\n\s+อีเมลเข้าสอบ: candidate@example\.test/);
   assert.match(text, /Qualifier Round 2025/);
   assert.match(text, /ค่าสมัครรวม: ฿1,410/);
   assert.match(text, /ข้อสอบเก่ารวม: ฿500/);
   assert.match(text, /ยอดรวม: ฿1,910/);
-  assert.match(html, /OCEC <span style="color:#e9568c">Portal<\/span>/);
+  assert.match(html, /OCEC <span style="color:#e9568c">TH<\/span>/);
   assert.match(html, /REGISTRATION SUMMARY/);
   assert.ok(html.includes(`href="${emailOrigin}/applications`));
   assert.match(html, /background:#f2faff/);
+  for (const body of [text, html]) {
+    assert.doesNotMatch(body, /เลขที่ใบสมัคร/);
+    assert.ok(!body.includes(registrationEmailSample.id));
+  }
+});
+
+test('summary header lists every exam and cards display the short round title, grade and format', () => {
+  const sample = structuredClone(registrationEmailSample);
+  sample.items[0].competition = 'Big Bay Bei (BBB)';
+  sample.items[1].center = 'Online : Home Base';
+  const { text, html } = registrationEmail(sample);
+  const header = html.slice(0, html.indexOf('ข้อมูลผู้สมัคร'));
+  assert.match(header, /สรุปข้อมูลการสมัครสอบ[\s\S]*BBB HEAT ROUND 2026[\s\S]*HKICO HEAT ROUND 2026/);
+  assert.match(header, /background:#f3f1ff;text-align:center">/);
+  assert.equal([...header.matchAll(/color:#1d39a8">(?:BBB|HKICO) HEAT ROUND 2026<\/div>/g)].length, 2);
+  assert.match(text, /1\. BBB HEAT ROUND 2026\n\s+ระดับชั้น: Senior Secondary\n\s+รูปแบบ: Paper-Based\n\s+ศูนย์สอบ: Bangkok/);
+  assert.match(html, /2\. HKICO HEAT ROUND 2026<\/div>\s*<div[^>]*>ระดับชั้น:.*<br>รูปแบบ: Online Exam<br>ศูนย์สอบ: Home Base<br>อีเมลเข้าสอบ: candidate@example\.test/);
+  for (const body of [text, html]) assert.doesNotMatch(body, /Big Bay Bei|Mathematics|Computer|2569|Online : Home Base/);
+});
+
+test('all applicant email templates use OCEC TH branding and the portal font stack', () => {
+  const messages = [
+    registrationEmail(registrationEmailSample),
+    registrationEmail(registrationEmailSample, { approved: true }),
+    registrationEmail(registrationEmailSample, { rejectedApplication: true }),
+    registrationEmail(registrationEmailSample, { adminEditedAt: '09/12/2026 14:30 น.' }),
+    slipIssueEmail({ applications: [registrationEmailSample] }),
+    slipReplacedEmail({ affectedApplications: 1 }),
+  ];
+  for (const { html, text } of messages) {
+    assert.match(html, /OCEC <span style="color:#e9568c">TH<\/span>/);
+    assert.match(text, /^OCEC TH · /);
+    assert.doesNotMatch(`${html}${text}`, /OCEC Portal/);
+    assert.match(html, /<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2\?family=Open\+Sans:wght@400\.\.800&amp;family=Sarabun/);
+    assert.match(html, /<table[^>]+width="(?:440|640)"[^>]+style="[^"]*font-family:'Open Sans','Sarabun',Tahoma,Arial,sans-serif/);
+  }
+});
+
+test('admin edit and rejection emails show the updated header and competition cards', () => {
+  for (const options of [{ adminEditedAt: '10/12/2026 13:45 น.' }, { rejectedApplication: true }]) {
+    const { text, html } = registrationEmail(registrationEmailSample, options);
+    const header = html.slice(0, html.indexOf('ข้อมูลผู้สมัคร'));
+    assert.match(header, /BBB HEAT ROUND 2026[\s\S]*HKICO HEAT ROUND 2026/);
+    assert.match(header, /background:#f3f1ff;text-align:center">/);
+    assert.equal([...header.matchAll(/color:#1d39a8">(?:BBB|HKICO) HEAT ROUND 2026<\/div>/g)].length, 2);
+    assert.match(html, /รูปแบบ: Online Exam<br>ศูนย์สอบ: Home Base<br>อีเมลเข้าสอบ:/);
+    for (const body of [text, html]) assert.doesNotMatch(body, /เลขที่ใบสมัคร|TEST-OCEC-EMAIL|Big Bay Bei/);
+  }
+});
+
+test('slip correction uses the same round titles and competition cards without application numbers', () => {
+  const { text, html } = slipIssueEmail({ applications: [registrationEmailSample] });
+  const header = html.slice(0, html.indexOf('เหตุผลที่ต้องแก้ไข'));
+  assert.match(header, /กรุณาแก้ไขสลิปชำระเงิน[\s\S]*BBB HEAT ROUND 2026[\s\S]*HKICO HEAT ROUND 2026/);
+  assert.match(header, /background:#f3f1ff;text-align:center">/);
+  assert.equal([...header.matchAll(/color:#1d39a8">(?:BBB|HKICO) HEAT ROUND 2026<\/div>/g)].length, 2);
+  assert.match(text, /1\. BBB HEAT ROUND 2026\n\s+ระดับชั้น: Senior Secondary\n\s+รูปแบบ: Paper-Based\n\s+ศูนย์สอบ: Bangkok/);
+  assert.match(html, /รูปแบบ: Online Exam<br>ศูนย์สอบ: Home Base<br>อีเมลเข้าสอบ: candidate@example\.test/);
+  for (const body of [text, html]) assert.doesNotMatch(body, /TEST-OCEC-EMAIL|Big Bay Bei|Mathematics|2569/);
+});
+
+test('slip receipt keeps its short confirmation and omits the application number', () => {
+  const { text, html } = slipReplacedEmail({ applicationId: registrationEmailSample.id, affectedApplications: 1 });
+  for (const body of [text, html]) {
+    assert.match(body, /ได้รับสลิปใหม่/);
+    assert.doesNotMatch(body, /TEST-OCEC-EMAIL|รายการสอบ/);
+  }
 });
 
 test('registration test mode is clearly labeled and does not use a localhost tracking link', () => {
@@ -49,35 +116,30 @@ test('registration email escapes applicant values before putting them in HTML', 
   assert.doesNotMatch(html, /<img src=x onerror=alert\(1\)>/);
 });
 
-test('approved application email includes exam details and both edit paths without showing payment totals', () => {
+test('approved application email has only the approval message and edit and status actions', () => {
   const { text, html } = registrationEmail(registrationEmailSample, { approved: true });
 
-  assert.match(text, /อนุมัติการสมัครสอบแล้ว/);
-  assert.match(text, /BBB[\s\S]*Heat Round 2569[\s\S]*Paper-Based/);
-  assert.match(text, /HKICO[\s\S]*Heat Round 2569[\s\S]*Online Exam/);
-  assert.match(text, /\/applications\/TEST-OCEC-EMAIL-20261012\/edit/);
+  assert.match(text, /ใบสมัครได้รับการอนุมัติ/);
+  assert.match(text, /แก้ไขใบสมัคร: .*\/edit/);
   assert.match(text, /\/status/);
-  assert.doesNotMatch(text, /ยอดรวม:|ข้อสอบเก่ารวม:|ค่าสมัครรวม:/);
-  assert.match(html, /APPLICATION APPROVED/);
-  assert.ok(html.includes(`href="${emailOrigin}/applications/TEST-OCEC-EMAIL-20261012/edit"`));
+  assert.match(html, /ใบสมัครได้รับการอนุมัติ/);
+  assert.ok(html.includes(`href="${emailOrigin}/edit"`));
   assert.ok(html.includes(`href="${emailOrigin}/status"`));
-  assert.doesNotMatch(html, /฿755|฿655|฿1,910/);
+  assert.equal([...html.matchAll(/<a href=/g)].length, 2);
+  for (const body of [text, html]) assert.doesNotMatch(body, /Sample Candidate|BBB|HKICO|Paper-Based|Online Exam|TEST-OCEC-EMAIL|ข้อมูลผู้สมัคร|ยอดรวม|ข้อสอบเก่า/);
 });
 
 test('approved test email renders inert edit buttons and clearly says it is synthetic', () => {
   const { text, html } = registrationEmail(registrationEmailSample, { approved: true, testMode: true });
 
   assert.match(text, /อีเมลทดสอบ/);
-  assert.match(text, /ปุ่ม ไม่มีลิงก์ใช้งานจริง/);
-  assert.match(html, /ตัวอย่างปุ่ม: แก้ไขข้อมูลผ่านบัญชีผู้สมัคร/);
-  assert.match(html, /ตัวอย่างปุ่ม: ไม่มีบัญชี\? ค้นหาสถานะเพื่อแก้ไข/);
-  assert.match(html, /ปุ่มตัวอย่างไม่เชื่อมต่อไปยังใบสมัครจริง/);
-  assert.doesNotMatch(html, /href="http:\/\/localhost:3001/);
+  assert.match(html, /ตัวอย่างปุ่ม: แก้ไขใบสมัคร/);
+  assert.match(html, /ตัวอย่างปุ่ม: ตรวจสอบสถานะ/);
+  assert.doesNotMatch(html, /<a\b[^>]*href=/);
 });
 
 test('slip issue email shares the OCEC theme and uses an inert action in test mode', () => {
   const { text, html } = slipIssueEmail({
-    applicationId: registrationEmailSample.id,
     applications: [{ id: registrationEmailSample.id, applicant: registrationEmailSample.applicant, items: registrationEmailSample.items }],
     reason: 'ยอดเงินในสลิปไม่ตรง',
     testMode: true,
@@ -87,16 +149,15 @@ test('slip issue email shares the OCEC theme and uses an inert action in test mo
   assert.match(text, /Paper-Based/);
   assert.match(text, /Online Exam/);
   assert.match(text, /ปุ่มส่งสลิปใหม่เป็นตัวอย่าง/);
-  assert.match(html, /OCEC <span style="color:#e9568c">Portal<\/span>/);
+  assert.match(html, /OCEC <span style="color:#e9568c">TH<\/span>/);
   assert.match(html, /PAYMENT SLIP UPDATE · TEST/);
   assert.match(html, /ตัวอย่างปุ่มส่งสลิปใหม่/);
   assert.match(html, /ไม่มีลิงก์ใช้งานจริง/);
-  assert.doesNotMatch(html, /href=/);
+  assert.doesNotMatch(html, /<a\b[^>]*href=/);
 });
 
 test('production slip issue email links to the supplied one-time replacement URL and escapes its reason', () => {
   const { text, html } = slipIssueEmail({
-    applicationId: registrationEmailSample.id,
     reason: '<script>alert(1)</script>',
     replacementUrl: 'https://portal.example/slip-replacement?token=abc123',
   });
@@ -118,8 +179,9 @@ test('school batch slip email explains that one link replaces the shared slip an
     reason: 'เปิดสลิปไม่ได้', replacementUrl: 'https://portal.example/slip-replacement?token=batch',
   });
   assert.match(text, /จำนวนใบสมัครที่ได้รับผล: 2 ใบ/);
-  assert.match(text, /A1 · Ada One/);
-  assert.match(text, /A2 · Ben Two/);
+  assert.match(text, /Ada One\n1\. BBB HEAT ROUND/);
+  assert.match(text, /Ben Two\n1\. BBB HEAT ROUND/);
+  for (const body of [text, html]) assert.doesNotMatch(body, /\bA[12]\b/);
   assert.match(text, /ลิงก์นี้ใช้แทนสลิปของทั้งชุด/);
   assert.match(text, /ใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม/);
   assert.match(html, /href="https:\/\/portal\.example\/slip-replacement\?token=batch"/);

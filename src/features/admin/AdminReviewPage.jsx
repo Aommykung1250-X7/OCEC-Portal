@@ -1,6 +1,7 @@
 import { FinalBookingSummary } from '../applications/FinalBookingSummary.jsx';
 import { useEffect, useState } from "react";
 import { Button, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
+import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import {
   getApplicationCompetitionCenter,
   getApplicationCompetitionExamEmail,
@@ -40,7 +41,7 @@ function getApplicationExamRoundOptions(item) {
         const roundLabel = formatReviewRoundLabel(competition?.roundType, item?.kind);
         return {
           key: `${short.toLocaleUpperCase("en")}|${roundLabel}|${year}`,
-          label: [short, roundLabel, year].filter(Boolean).join(" "),
+          label: formatCompetitionRoundTitle(short, { round: roundLabel, year }),
           year,
         };
       })
@@ -51,7 +52,7 @@ function getApplicationExamRoundOptions(item) {
   const roundLabel = formatReviewRoundLabel("", item?.kind);
   return [{
     key: `${fallbackExam.toLocaleUpperCase("en")}|${roundLabel}|${year}`,
-    label: [fallbackExam, roundLabel, year].filter(Boolean).join(" "),
+    label: formatCompetitionRoundTitle(fallbackExam, { round: roundLabel, year }),
     year,
   }];
 }

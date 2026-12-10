@@ -1,11 +1,10 @@
 import { Button, Icon } from "../../components/ui/index.jsx";
 import { formatCompetitionRoundTitle, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
-import { getExamRoundType } from "../../examUtils.js";
 import { formatExamSession } from "./formUtils.js";
 
 export function CompetitionCardTitle({ competition, exam }) {
   const { short, name } = getCompetitionDisplayMeta(exam, competition);
-  const title = exam && getExamRoundType(exam) === "HEAT" ? formatCompetitionRoundTitle(short, exam) : short;
+  const title = formatCompetitionRoundTitle(short, exam);
   return (
     <span className="competition-card-title">
       <strong>{title}</strong>

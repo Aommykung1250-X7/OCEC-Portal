@@ -93,7 +93,7 @@ test('school application keeps applicant changes across steps and submits the re
   await expect(page.getByRole('alert')).toContainText('Ada Applicant: กรุณาเลือกรายการสอบ');
   const applicantPicker = page.getByLabel('เลือกผู้เข้าสอบ');
   await expect(applicantPicker.locator('option:checked')).toHaveText('1. Ada Applicant');
-  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT 2026');
+  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT ROUND 2026');
   for (const index of [0, 1]) {
     await applicantPicker.selectOption({ index });
     await page.locator('.competition-select input').first().check();
@@ -105,7 +105,7 @@ test('school application keeps applicant changes across steps and submits the re
   await page.locator('.past-paper-option input').check();
   await nextApplicationStep(page);
   await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
-  await expect(page.locator('.school-breakdown-row').first()).toContainText(/HEAT 2026 · PRIMARY/);
+  await expect(page.locator('.school-breakdown-row').first()).toContainText(/HEAT ROUND 2026 · PRIMARY/);
   await expect(page.getByRole('button', { name: 'คัดลอกเลขบัญชี' }).first()).toBeVisible();
   const profiles = page.locator('.applicant-review-details');
   await expect(profiles).toHaveCount(2);

@@ -191,9 +191,17 @@ if (!testUrl) {
     // 7) Slip is replaced with v2 mid-review -> stale v1 approval gets 409; v2 requires preview + explicit confirm
     await reviewApplication(submitted.id, { decision: 'slip_issue', reason: 'สลิปไม่ชัด', paymentId: submitted.paymentId }, adminAId);
     const emailRow = (await getPool().query("SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1 ORDER BY id DESC LIMIT 1", [`slip-replacement:${submitted.paymentId}:%`])).rows[0];
-    const token = new URL(decryptQueuedEmailText(emailRow.payload.encryptedText).match(/https?:\/\/\S*slip-replacement\?token=\S+/)[0]).searchParams.get('token');
+    const slipIssueText = decryptQueuedEmailText(emailRow.payload.encryptedText);
+    assert.match(slipIssueText, /BBB HEAT ROUND \d{4}/);
+    assert.match(slipIssueText, /รูปแบบ: Paper-Based\n\s+ศูนย์สอบ:/);
+    assert.ok(!slipIssueText.includes(submitted.id));
+    assert.ok(!emailRow.payload.subject.includes(submitted.id));
+    const token = new URL(slipIssueText.match(/https?:\/\/\S*slip-replacement\?token=\S+/)[0]).searchParams.get('token');
     const replaced = await replacePaymentSlip(token, slipPayload('v2.png'));
     assert.equal(replaced.slipVersion, 2);
+    const receipt = (await getPool().query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1', [`slip-replaced:${submitted.paymentId}:2`])).rows[0].payload;
+    assert.match(receipt.text, /ระบบได้รับสลิปใหม่สำหรับ ใบสมัครของคุณ/);
+    assert.ok(!receipt.html.includes(submitted.id));
     const v2 = (await getPool().query('SELECT id,version FROM payment_slips WHERE payment_id=$1 ORDER BY version DESC LIMIT 1', [submitted.paymentId])).rows[0];
     assert.equal(v2.version, 2);
 
@@ -227,6 +235,13 @@ if (!testUrl) {
     assert.equal(approved.statusCode, 200, approved.body);
     assert.equal(approved.json().slipId, v2.id);
     assert.equal(approved.json().slipVersion, 2);
+
+    const approvalEmail = (await getPool().query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1', [`application-approved:${submitted.id}`])).rows[0].payload;
+    assert.equal(approvalEmail.subject, 'OCEC | ใบสมัครได้รับการอนุมัติ');
+    const approvalHtml = decryptQueuedEmailText(approvalEmail.encryptedHtml);
+    assert.match(approvalHtml, /\/edit"/);
+    assert.match(approvalHtml, /\/status"/);
+    assert.doesNotMatch(approvalHtml, /ข้อมูลผู้สมัคร|รายการสอบ|ยอดรวม/);
 
     const audit = (await getPool().query("SELECT actor_user_id,after_data FROM audit_logs WHERE entity_type='application' AND entity_id=$1 AND action='approve' ORDER BY id DESC LIMIT 1", [submitted.id])).rows[0];
     assert.equal(audit.actor_user_id, adminAId);

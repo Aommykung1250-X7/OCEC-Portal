@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
 import { assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
 import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
-import { deleteGoogleDriveFile, downloadGoogleDriveFile, uploadGoogleDriveFile } from './googleWorkspace.js';
+import { deleteGoogleDriveFile, downloadGoogleDriveFile, EMAIL_BRAND, uploadGoogleDriveFile } from './googleWorkspace.js';
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipYear } from './paymentSlipFiles.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
@@ -12,6 +13,7 @@ import { isPastPaperSelectable } from '../shared/pastPapers.js';
 import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
+import { formatCompetitionRoundTitle } from '../shared/competitionDisplay.js';
 
 const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const duplicateKey = (applicant, roundId) => createHash('sha256').update([
@@ -20,6 +22,9 @@ const duplicateKey = (applicant, roundId) => createHash('sha256').update([
 ].join('\u001f')).digest('hex');
 const money = (satang) => satang / 100;
 const hashToken = (value) => createHash('sha256').update(value).digest('hex');
+const EMAIL_FONT_FAMILY = "'Open Sans','Sarabun',Tahoma,Arial,sans-serif";
+const EMAIL_FONT_STYLESHEET = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400..800&amp;family=Sarabun:wght@400;500;600;700;800&amp;display=swap">';
+const EMAIL_BRAND_HEADING = '<div style="font-size:22px;font-weight:800;letter-spacing:.2px;color:#302b70">OCEC <span style="color:#e9568c">TH</span></div>';
 
 function portalUrl(path) {
   const origin = process.env.APP_ORIGIN || 'http://localhost:3001';
@@ -53,17 +58,79 @@ function displayDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value);
 }
 
-export function registrationEmail(summary, { schoolBatchName = '', testMode = false, approved = false, rejectedApplication = false, rejectedReason = '' } = {}) {
+function shortEmailHtml(title, content) {
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_FONT_STYLESHEET}</head>
+<body style="margin:0;padding:24px 10px;background:#f3f4fb;font-family:${EMAIL_FONT_FAMILY};color:#29345f">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-family:${EMAIL_FONT_FAMILY}"><tr><td align="center">
+    <table role="presentation" width="440" cellspacing="0" cellpadding="0" style="width:100%;max-width:440px;font-family:${EMAIL_FONT_FAMILY};background:#ffffff;border:1px solid #e3e6f1;border-radius:16px">
+      <tr><td style="padding:24px">${EMAIL_BRAND_HEADING}<h1 style="margin:14px 0 16px;font-size:20px">${escapeHtml(title)}</h1>${content}</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+}
+
+function approvalEmail(testMode) {
+  const message = 'ใบสมัครได้รับการอนุมัติ';
+  const actions = [['แก้ไขใบสมัคร', '/edit'], ['ตรวจสอบสถานะ', '/status']];
+  const title = testMode ? `${message} · อีเมลทดสอบ` : message;
+  const text = [`${EMAIL_BRAND} · ${title}`, ...actions.map(([label, path]) => testMode ? `ตัวอย่างปุ่ม: ${label}` : `${label}: ${portalUrl(path)}`)].join('\n');
+  const buttons = actions.map(([label, path]) => {
+    const style = 'display:block;padding:13px 16px;margin:8px 0;border-radius:9px;background:#203983;color:#ffffff;text-align:center;text-decoration:none;font-size:14px;font-weight:700';
+    return testMode ? `<span style="${style}">ตัวอย่างปุ่ม: ${label}</span>` : `<a href="${escapeHtml(portalUrl(path))}" style="${style}">${label}</a>`;
+  }).join('');
+  return { text, html: shortEmailHtml(title, buttons) };
+}
+
+function formatEmailExam(item) {
+  const online = item.format === 'Online Exam';
+  const center = online ? item.center?.replace(/^Online\s*:\s*/i, '') : item.center;
+  const title = formatCompetitionRoundTitle(item.short || item.competition, item);
+  const details = [
+    `ระดับชั้น: ${item.grade || '—'}`,
+    `รูปแบบ: ${item.format || '—'}`,
+    `ศูนย์สอบ: ${center || '—'}`,
+  ];
+  if (online && item.examEmail) details.push(`อีเมลเข้าสอบ: ${item.examEmail}`);
+  if (item.packageName) {
+    details.push(`แพ็กเกจ: ${item.packageName} · ไซซ์เสื้อ ${item.shirtSize || '—'}`);
+    details.push(`Guest ${item.guests?.length || 0} คน · ${formatBaht(Math.round(Number(item.guestsTotal || 0) * 100))}`);
+  }
+  return { title, details };
+}
+
+function emailExamLines(exams) {
+  return exams.map(({ title, details }, index) => `${index + 1}. ${title}\n   ${details.join('\n   ')}`);
+}
+
+function emailExamHeader(title, exams, statusLines) {
+  const examHeadings = exams.map((exam) => `<div style="margin-top:6px;font-size:15px;font-weight:700;color:#1d39a8">${escapeHtml(exam.title)}</div>`).join('');
+  return `<div style="margin-top:22px;padding:15px 16px;border-radius:10px;background:#f3f1ff;text-align:center">
+    <div style="font-size:19px;font-weight:750;color:#29345f">${escapeHtml(title)}</div>
+    ${examHeadings}
+    ${statusLines.length ? `<div style="margin-top:10px;display:inline-block;padding:6px 10px;border-radius:20px;background:#fff2dc;color:#8c5913;font-size:12px;font-weight:700">${statusLines.map(escapeHtml).join('<br>')}</div>` : ''}
+  </div>`;
+}
+
+function emailExamCards(exams) {
+  return exams.map(({ title, details }, index) => `
+    <tr><td style="padding:0 0 10px">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e4e7f2;border-left:4px solid #6358bd;border-radius:10px;background:#fafaff">
+        <tr><td style="padding:14px 16px">
+          <div style="color:#29345f;font-size:16px;font-weight:700">${index + 1}. ${escapeHtml(title)}</div>
+          <div style="padding-top:9px;color:#424e73;font-size:13px;line-height:1.7;word-break:break-word">${details.map(escapeHtml).join('<br>')}</div>
+        </td></tr>
+      </table>
+    </td></tr>`).join('');
+}
+
+export function registrationEmail(summary, { schoolBatchName = '', testMode = false, approved = false, rejectedApplication = false, rejectedReason = '', adminEditedAt = '' } = {}) {
+  if (approved) return approvalEmail(testMode);
   const rejected = rejectedApplication || Boolean(rejectedReason);
   const nameEn = [summary.applicant.firstNameEn, summary.applicant.middleNameEn, summary.applicant.lastNameEn].filter(Boolean).join(' ');
   const nameTh = [summary.applicant.firstNameTh, summary.applicant.lastNameTh].filter(Boolean).join(' ') || '—';
   const address = Object.values(summary.applicant.address || {}).map((part) => String(part || '').trim()).filter(Boolean).join(', ') || '—';
   const genderLabels = { Male: 'ชาย / Male', Female: 'หญิง / Female', 'Prefer not to say': 'ไม่ประสงค์ระบุ / Prefer not to say' };
-  const applicantText = approved ? [
-    `ชื่อภาษาอังกฤษ: ${nameEn || '—'}`,
-    `ชื่อภาษาไทย: ${nameTh}`,
-    `โรงเรียน: ${summary.applicant.schoolName || '—'}`,
-  ] : [
+  const applicantText = [
     `ชื่อภาษาอังกฤษ: ${nameEn || '—'}`,
     `ชื่อภาษาไทย: ${nameTh}`,
     `เพศ: ${genderLabels[summary.applicant.gender] || summary.applicant.gender || '—'}`,
@@ -73,18 +140,25 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
     `เบอร์โทรศัพท์: ${summary.applicant.phone || '—'}`,
     `ที่อยู่: ${address}`,
   ];
-  const examLines = summary.items.map((item, index) => [
-    `${index + 1}. ${item.competition}${item.short ? ` (${item.short})` : ''}${item.subject ? ` · ${item.subject}` : ''}`,
-    `   ${item.round}${item.year ? ` ${item.year}` : ''} · ${item.grade}`,
-    `   ${item.format}${item.center ? ` · ${item.center}` : ''}${item.format === 'Online Exam' && item.examEmail ? ` · ${item.examEmail}` : ''}`,
-    ...(item.packageName ? [`   แพ็กเกจ: ${item.packageName} · ไซซ์เสื้อ ${item.shirtSize || '—'}`,`   Guest ${item.guests?.length || 0} คน${approved ? '' : ` · ${formatBaht(Math.round(Number(item.guestsTotal || 0)*100))}`}`] : []),
-    ...(approved ? [] : [`   ค่าสมัคร ${formatBaht(item.feeSatang)}`]),
-  ].join('\n'));
+  const exams = summary.items.map(formatEmailExam);
+  const examLines = emailExamLines(exams);
   const paperLines = summary.papers.map((paper) => `- ${paper.title}${paper.detail ? ` · ${paper.detail}` : ''} · ${formatBaht(paper.priceSatang)}`);
+  const statusLabel = rejected ? `ไม่อนุมัติใบสมัคร${rejectedReason ? ` · เหตุผล: ${rejectedReason}` : ''}`
+    : adminEditedAt ? `แก้ไขจากแอดมิน · ${adminEditedAt}`
+    : testMode ? 'อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่ใช่ใบสมัครจริง'
+    : schoolBatchName ? `สมัครผ่านโรงเรียน ${schoolBatchName} · รอตรวจสอบการชำระเงิน`
+    : 'ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป';
+  const emailTypeLabel = rejected ? 'APPLICATION REJECTED' : adminEditedAt ? 'APPLICATION UPDATED' : 'REGISTRATION SUMMARY';
+  const emailTitle = rejected ? 'ใบสมัครไม่ผ่านการอนุมัติ' : adminEditedAt ? 'สรุปใบสมัครหลังแก้ไข' : 'สรุปข้อมูลการสมัครสอบ';
+  const trackingUrl = portalUrl(adminEditedAt ? '/status' : '/applications');
   const text = [
-    rejected ? 'OCEC Portal · ใบสมัครไม่ผ่านการอนุมัติ' : approved ? 'OCEC Portal · อนุมัติการสมัครสอบ' : 'OCEC Portal · สรุปใบสมัครสอบ',
-    `เลขที่ใบสมัคร: ${summary.id}`,
-    rejected ? `สถานะ: ใบสมัครไม่ผ่านการอนุมัติ${rejectedReason ? ` · เหตุผล: ${rejectedReason}` : ''}` : approved ? `สถานะ: อนุมัติการสมัครสอบแล้ว${testMode ? ' · อีเมลทดสอบ' : ''}` : testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่ใช่ใบสมัครจริง)' : schoolBatchName ? `โรงเรียน: ${schoolBatchName} · รอเจ้าหน้าที่ตรวจสอบการชำระเงินของโรงเรียน` : 'สถานะ: ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป',
+    `${EMAIL_BRAND} · ${adminEditedAt || rejected ? emailTitle : 'สรุปใบสมัครสอบ'}`,
+    ...exams.map(({ title }) => title),
+    rejected ? `สถานะ: ใบสมัครไม่ผ่านการอนุมัติ${rejectedReason ? ` · เหตุผล: ${rejectedReason}` : ''}`
+      : adminEditedAt ? `สถานะ: ${statusLabel}`
+      : testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่ใช่ใบสมัครจริง)'
+      : schoolBatchName ? `โรงเรียน: ${schoolBatchName} · รอเจ้าหน้าที่ตรวจสอบการชำระเงินของโรงเรียน`
+      : 'สถานะ: ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป',
     '',
     'ข้อมูลผู้สมัคร',
     ...applicantText,
@@ -92,58 +166,43 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
     'รายการสอบ',
     ...(examLines.length ? examLines : ['—']),
     '',
-    ...(approved ? [] : [...(paperLines.length ? ['ข้อสอบเก่า', ...paperLines, ''] : []),
-      `ค่าสมัครรวม: ${formatBaht(summary.registrationTotalSatang)}`,
-      `ข้อสอบเก่ารวม: ${formatBaht(summary.paperTotalSatang)}`,
-      `ยอดรวม: ${formatBaht(summary.totalSatang)}`]),
+    ...(paperLines.length ? ['ข้อสอบเก่า', ...paperLines, ''] : []),
+    `ค่าสมัครรวม: ${formatBaht(summary.registrationTotalSatang)}`,
+    `ข้อสอบเก่ารวม: ${formatBaht(summary.paperTotalSatang)}`,
+    `ยอดรวม: ${formatBaht(summary.totalSatang)}`,
     '',
-    ...(approved ? testMode ? [
-      'ช่องทางแก้ไขข้อมูล (ตัวอย่างปุ่ม ไม่มีลิงก์ใช้งานจริง)',
-      'มีบัญชีผู้สมัคร: แก้ไขข้อมูลผ่านบัญชีผู้สมัคร',
-      'ไม่มีบัญชี: ค้นหาสถานะเพื่อแก้ไข',
-      'อีเมลนี้ใช้ทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ',
-    ] : [
-      'ช่องทางแก้ไขข้อมูล',
-      `มีบัญชีผู้สมัคร: ${portalUrl(`/applications/${encodeURIComponent(summary.id)}/edit`)}`,
-      `ไม่มีบัญชี: ${portalUrl('/status')} · ค้นหาสถานะ แล้วเลือกแก้ไขข้อมูลเพื่อยืนยันตัวตน`,
-    ] : [testMode ? 'อีเมลนี้ใช้ทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ' : `ติดตามใบสมัคร: ${portalUrl('/applications')}`]),
+    testMode ? 'อีเมลนี้ใช้ทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ' : `ติดตามใบสมัคร: ${trackingUrl}`,
   ].join('\n');
 
   const detailRow = (label, value) => `<tr><td style="padding:7px 12px 7px 0;color:#737d9a;font-size:13px;vertical-align:top;width:150px">${escapeHtml(label)}</td><td style="padding:7px 0;color:#29345f;font-size:14px;font-weight:600;vertical-align:top;word-break:break-word">${escapeHtml(value || '—')}</td></tr>`;
-  const examCards = summary.items.map((item, index) => `<tr><td style="padding:0 0 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e4e7f2;border-left:4px solid #6358bd;border-radius:10px;background:#fafaff"><tr><td style="padding:14px 16px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="color:#29345f;font-size:16px;font-weight:700">${index + 1}. ${escapeHtml(item.competition)}${item.short ? ` <span style="color:#6158b4">(${escapeHtml(item.short)})</span>` : ''}</td>${approved ? '' : `<td align="right" style="white-space:nowrap;color:#29345f;font-size:15px;font-weight:700">${formatBaht(item.feeSatang)}</td>`}</tr>${item.subject ? `<tr><td colspan="2" style="padding-top:5px;color:#687594;font-size:13px">${escapeHtml(item.subject)}</td></tr>` : ''}<tr><td colspan="2" style="padding-top:9px;color:#424e73;font-size:13px;line-height:1.7">${escapeHtml(item.round)}${item.year ? ` · ${escapeHtml(item.year)}` : ''}<br>ระดับชั้น: ${escapeHtml(item.grade)}<br>รูปแบบ: ${escapeHtml(item.format)}${item.center ? ` · ${escapeHtml(item.center)}` : ''}${item.format === 'Online Exam' && item.examEmail ? `<br>อีเมลเข้าสอบ: ${escapeHtml(item.examEmail)}` : ''}</td></tr></table>${item.packageName ? `<br>แพ็กเกจ: ${escapeHtml(item.packageName)} · ไซซ์เสื้อ ${escapeHtml(item.shirtSize || '—')}<br>Guest ${item.guests?.length || 0} คน${approved ? '' : ` · ${formatBaht(Math.round(Number(item.guestsTotal || 0)*100))}`}` : ''}</td></tr></table></td></tr>`).join('');
+  const examCards = emailExamCards(exams);
   const paperCards = summary.papers.map((paper) => `<tr><td style="padding:10px 12px;border-bottom:1px solid #d9eaf1;color:#344568;font-size:13px">${escapeHtml(paper.title)}${paper.detail ? `<br><span style="color:#74829c;font-size:12px">${escapeHtml(paper.detail)}</span>` : ''}</td><td align="right" style="padding:10px 12px;border-bottom:1px solid #d9eaf1;color:#344568;font-size:13px;font-weight:700;white-space:nowrap">${formatBaht(paper.priceSatang)}</td></tr>`).join('');
-  const statusLabel = rejected ? `ไม่อนุมัติใบสมัคร${rejectedReason ? ` · ${rejectedReason}` : ''}` : testMode ? approved ? 'TEST · อนุมัติการสมัครสอบแล้ว (ข้อมูลตัวอย่าง)' : 'อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่ใช่ใบสมัครจริง' : approved ? 'อนุมัติการสมัครสอบแล้ว' : schoolBatchName ? `สมัครผ่านโรงเรียน ${schoolBatchName} · รอตรวจสอบการชำระเงิน` : 'ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป';
-  const emailTypeLabel = rejected ? 'APPLICATION REJECTED' : approved ? `APPLICATION APPROVED${testMode ? ' · TEST' : ''}` : 'REGISTRATION SUMMARY';
-  const emailTitle = rejected ? 'ใบสมัครไม่ผ่านการอนุมัติ' : approved ? `อนุมัติการสมัครสอบแล้ว${testMode ? ' · อีเมลทดสอบ' : ''}` : 'สรุปข้อมูลการสมัครสอบ';
   const html = `<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${escapeHtml(emailTitle)} · OCEC Portal</title>
+  <title>${escapeHtml(emailTitle)} · ${EMAIL_BRAND}</title>
+  ${EMAIL_FONT_STYLESHEET}
 </head>
-<body style="margin:0;padding:24px 10px;background:#f3f4fb;font-family:Arial,'Noto Sans Thai',Tahoma,sans-serif;color:#29345f">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+<body style="margin:0;padding:24px 10px;background:#f3f4fb;font-family:${EMAIL_FONT_FAMILY};color:#29345f">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-family:${EMAIL_FONT_FAMILY}">
     <tr>
       <td align="center">
-        <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="width:100%;max-width:640px;background:#ffffff;border:1px solid #e3e6f1;border-radius:16px;overflow:hidden">
+        <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="width:100%;max-width:640px;font-family:${EMAIL_FONT_FAMILY};background:#ffffff;border:1px solid #e3e6f1;border-radius:16px;overflow:hidden">
           <tr><td height="6" style="height:6px;background:#6158b4;border-top:3px solid #e9568c;border-bottom:3px solid #f5ac36;font-size:0;line-height:0">&nbsp;</td></tr>
           <tr>
             <td style="padding:25px 30px 20px">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td>
-                    <div style="font-size:22px;font-weight:800;letter-spacing:.2px;color:#302b70">OCEC <span style="color:#e9568c">Portal</span></div>
+                    ${EMAIL_BRAND_HEADING}
                     <div style="margin-top:3px;color:#77819e;font-size:12px">ระบบสมัครสอบ · OCEC Thailand</div>
                   </td>
                   <td align="right" style="color:#f0a337;font-size:12px;font-weight:700">${emailTypeLabel}</td>
                 </tr>
               </table>
-              <div style="margin-top:22px;padding:15px 16px;border-radius:10px;background:#f3f1ff">
-                <div style="font-size:19px;font-weight:750;color:#29345f">${emailTitle}</div>
-                <div style="margin-top:5px;font-size:13px;color:#66718e">เลขที่ใบสมัคร <strong style="color:#5147a5">${escapeHtml(summary.id)}</strong></div>
-                <div style="margin-top:10px;display:inline-block;padding:6px 10px;border-radius:20px;background:#fff2dc;color:#8c5913;font-size:12px;font-weight:700">${escapeHtml(statusLabel)}</div>
-              </div>
+              ${emailExamHeader(emailTitle, exams, [statusLabel])}
             </td>
           </tr>
           <tr>
@@ -151,7 +210,7 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
               ${rejectedReason ? `<div style="margin-bottom:18px;padding:13px 15px;border:1px solid #f1c8d0;border-radius:9px;background:#fff5f6;color:#8a3043;font-size:14px;line-height:1.7"><strong>เหตุผลที่ไม่อนุมัติ</strong><br>${escapeHtml(rejectedReason)}</div>` : ''}
               <div style="padding-bottom:9px;border-bottom:1px solid #e8eaf2;color:#302b70;font-size:15px;font-weight:750">ข้อมูลผู้สมัคร</div>
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding-top:8px">
-                ${approved ? [detailRow('Student Name (English)', nameEn), detailRow('ชื่อ - สกุล (ภาษาไทย)', nameTh), detailRow('School Name', summary.applicant.schoolName)].join('') : [detailRow('Student Name (English)', nameEn), detailRow('ชื่อ - สกุล (ภาษาไทย)', nameTh), detailRow('Gender / เพศ', genderLabels[summary.applicant.gender] || summary.applicant.gender || '—'), detailRow('Date of Birth', displayDate(summary.applicant.dateOfBirth)), detailRow('School Name', summary.applicant.schoolName), detailRow('Email', summary.applicant.email), detailRow('เบอร์โทรศัพท์', summary.applicant.phone), detailRow('Address / ที่อยู่', address)].join('')}
+                ${[detailRow('Student Name (English)', nameEn), detailRow('ชื่อ - สกุล (ภาษาไทย)', nameTh), detailRow('Gender / เพศ', genderLabels[summary.applicant.gender] || summary.applicant.gender || '—'), detailRow('Date of Birth', displayDate(summary.applicant.dateOfBirth)), detailRow('School Name', summary.applicant.schoolName), detailRow('Email', summary.applicant.email), detailRow('เบอร์โทรศัพท์', summary.applicant.phone), detailRow('Address / ที่อยู่', address)].join('')}
               </table>
             </td>
           </tr>
@@ -163,7 +222,7 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
               </table>
             </td>
           </tr>
-          ${summary.papers.length && !approved ? `
+          ${summary.papers.length ? `
           <tr>
             <td style="padding:0 30px 22px">
               <div style="padding-bottom:9px;border-bottom:1px solid #e8eaf2;color:#302b70;font-size:15px;font-weight:750">ข้อสอบเก่าที่เลือก</div>
@@ -174,14 +233,6 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
           </tr>` : ''}
           <tr>
             <td style="padding:0 30px 26px">
-              ${approved ? `
-              <div style="padding-top:14px;border-top:1px solid #e6e8f0;color:#302b70;font-size:15px;font-weight:750">ช่องทางแก้ไขข้อมูล</div>
-              <div style="margin-top:7px;color:#7b849c;font-size:12px;line-height:1.7">หากต้องการแก้ไขข้อมูลผู้สมัคร เลือกช่องทางที่ตรงกับการสมัครของคุณ</div>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px">
-                <tr><td style="padding-bottom:9px">${testMode ? '<span style="display:block;padding:13px 16px;border-radius:9px;background:#302b70;color:#ffffff;text-align:center;font-size:14px;font-weight:700">ตัวอย่างปุ่ม: แก้ไขข้อมูลผ่านบัญชีผู้สมัคร</span>' : `<a href="${escapeHtml(portalUrl(`/applications/${encodeURIComponent(summary.id)}/edit`))}" style="display:block;padding:13px 16px;border-radius:9px;background:#302b70;color:#ffffff;text-align:center;text-decoration:none;font-size:14px;font-weight:700">แก้ไขข้อมูลผ่านบัญชีผู้สมัคร</a>`}</td></tr>
-                <tr><td>${testMode ? '<span style="display:block;padding:12px 16px;border:1px solid #d8d5f2;border-radius:9px;background:#ffffff;color:#5147a5;text-align:center;font-size:14px;font-weight:700">ตัวอย่างปุ่ม: ไม่มีบัญชี? ค้นหาสถานะเพื่อแก้ไข</span>' : `<a href="${escapeHtml(portalUrl('/status'))}" style="display:block;padding:12px 16px;border:1px solid #d8d5f2;border-radius:9px;background:#ffffff;color:#5147a5;text-align:center;text-decoration:none;font-size:14px;font-weight:700">ไม่มีบัญชี? ค้นหาสถานะเพื่อแก้ไข</a>`}</td></tr>
-              </table>
-              <div style="margin-top:13px;color:#7b849c;font-size:12px;line-height:1.7">${testMode ? 'อีเมลนี้ใช้ทดสอบรูปแบบเท่านั้น ปุ่มตัวอย่างไม่เชื่อมต่อไปยังใบสมัครจริง' : 'ผู้ไม่มีบัญชีให้ค้นหาสถานะใบสมัคร แล้วเลือกแก้ไขข้อมูลเพื่อยืนยันตัวตน'}</div>` : `
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #e6e8f0">
                 <tr>
                   <td style="padding:12px 0;color:#687594;font-size:13px">ค่าสมัครรวม</td>
@@ -197,13 +248,13 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
                 </tr>
               </table>
               <div style="margin-top:20px;text-align:center">
-                ${testMode ? '<span style="display:inline-block;padding:12px 22px;border-radius:8px;background:#302b70;color:#ffffff;font-size:14px;font-weight:700">ตัวอย่างปุ่มติดตามใบสมัคร</span>' : `<a href="${escapeHtml(portalUrl('/applications'))}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#302b70;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">ติดตามใบสมัคร</a>`}
+                ${testMode ? '<span style="display:inline-block;padding:12px 22px;border-radius:8px;background:#302b70;color:#ffffff;font-size:14px;font-weight:700">ตัวอย่างปุ่มติดตามใบสมัคร</span>' : `<a href="${escapeHtml(trackingUrl)}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#302b70;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">ติดตามใบสมัคร</a>`}
               </div>
-              <div style="margin-top:16px;color:#7b849c;font-size:12px;line-height:1.7;text-align:center">${testMode ? 'อีเมลนี้จัดส่งเพื่อทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ' : 'ระบบได้รับข้อมูลใบสมัครของคุณแล้ว หากพบปัญหาเกี่ยวกับข้อมูล กรุณาติดต่อเจ้าหน้าที่ OCEC Thailand'}</div>`}
+              <div style="margin-top:16px;color:#7b849c;font-size:12px;line-height:1.7;text-align:center">${testMode ? 'อีเมลนี้จัดส่งเพื่อทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ' : 'ระบบได้รับข้อมูลใบสมัครของคุณแล้ว หากพบปัญหาเกี่ยวกับข้อมูล กรุณาติดต่อเจ้าหน้าที่ OCEC Thailand'}</div>
             </td>
           </tr>
           <tr>
-            <td style="padding:15px 30px;background:#fafaff;border-top:1px solid #eceef5;color:#8790a8;font-size:11px;text-align:center">OCEC Portal · ระบบสมัครสอบ OCEC Thailand</td>
+            <td style="padding:15px 30px;background:#fafaff;border-top:1px solid #eceef5;color:#8790a8;font-size:11px;text-align:center">${EMAIL_BRAND} · ระบบสมัครสอบ OCEC Thailand</td>
           </tr>
         </table>
       </td>
@@ -214,48 +265,50 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
   return { text, html };
 }
 
-export function slipIssueEmail({ applicationId, applications = [], schoolBatchName = '', affectedApplications = 1, reason, replacementUrl = '', testMode = false }) {
-  const targetLabel = schoolBatchName ? `บิลสมัครของโรงเรียน ${schoolBatchName}` : `ใบสมัคร ${applicationId}`;
-  const applicationLines = applications.map((application, index) => {
+export function slipIssueEmail({ applications = [], schoolBatchName = '', affectedApplications = 1, reason, replacementUrl = '', testMode = false }) {
+  const groups = applications.map((application) => {
     const applicantName = [application.applicant?.firstNameEn, application.applicant?.middleNameEn, application.applicant?.lastNameEn].filter(Boolean).join(' ') || '—';
-    const exams = (application.items || []).map((item) => `  • ${item.competition}${item.short ? ` (${item.short})` : ''} · ${item.round}${item.year ? ` ${item.year}` : ''} · ${item.format}`).join('\n');
-    return `${index + 1}. ใบสมัคร ${application.id} · ${applicantName}${exams ? `\n${exams}` : ''}`;
+    return { applicantName, exams: (application.items || []).map(formatEmailExam) };
   });
+  const examHeadings = [...new Map(groups.flatMap(({ exams }) => exams.map((exam) => [exam.title, exam]))).values()];
+  const headerStatus = [];
+  if (testMode) headerStatus.push('อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่มีผลกับใบสมัครจริง');
+  if (schoolBatchName) {
+    headerStatus.push(`บิลสมัครของโรงเรียน ${schoolBatchName}`, `ใบสมัครที่ได้รับผล ${Number(affectedApplications) || 1} ใบ`);
+  }
   const text = [
-    'OCEC Portal · แจ้งให้แก้ไขสลิปชำระเงิน',
-    testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่มีผลกับใบสมัครจริง)' : targetLabel,
+    `${EMAIL_BRAND} · แจ้งให้แก้ไขสลิปชำระเงิน`,
+    ...examHeadings.map(({ title }) => title),
+    testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่มีผลกับใบสมัครจริง)' : '',
+    schoolBatchName ? `บิลสมัครของโรงเรียน ${schoolBatchName}` : '',
     schoolBatchName ? `จำนวนใบสมัครที่ได้รับผล: ${affectedApplications} ใบ` : '',
     '',
     `เหตุผล: ${reason || 'ต้องตรวจสอบสลิป'}`,
-    ...(applicationLines.length ? ['', 'รายการที่เกี่ยวข้อง', ...applicationLines] : []),
+    ...(groups.length ? ['', 'รายการสอบ', ...groups.flatMap(({ applicantName, exams }) => [applicantName, ...emailExamLines(exams)])] : []),
     '',
     testMode ? 'ปุ่มส่งสลิปใหม่เป็นตัวอย่างและไม่มีลิงก์ใช้งานจริง' : `ส่งสลิปใหม่ได้หนึ่งครั้งภายใน 3 วัน: ${replacementUrl}`,
     schoolBatchName ? 'ลิงก์นี้ใช้แทนสลิปของทั้งชุด ใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม' : '',
     testMode ? 'อีเมลนี้จัดส่งเพื่อทดสอบรูปแบบเท่านั้น ไม่ได้สร้างหรือเปลี่ยนแปลงใบสมัครใด ๆ' : 'หากลิงก์หมดอายุหรือพบปัญหา กรุณาติดต่อเจ้าหน้าที่ OCEC Thailand',
   ].filter((line) => line !== '').join('\n');
 
-  const examRows = applications.map((application) => {
-    const applicantName = [application.applicant?.firstNameEn, application.applicant?.middleNameEn, application.applicant?.lastNameEn].filter(Boolean).join(' ') || '—';
-    const items = (application.items || []).map((item) => `<div style="padding:7px 0;border-top:1px solid #e9ebf2;color:#424e73;font-size:13px;line-height:1.6"><strong>${escapeHtml(item.competition)}${item.short ? ` (${escapeHtml(item.short)})` : ''}</strong><br>${escapeHtml(item.round)}${item.year ? ` · ${escapeHtml(item.year)}` : ''} · ${escapeHtml(item.format)}${item.center ? ` · ${escapeHtml(item.center)}` : ''}</div>`).join('');
-    return `<tr><td style="padding:12px 14px;border:1px solid #e4e7f2;border-radius:9px;background:#fafaff"><div style="color:#29345f;font-size:14px;font-weight:700">${escapeHtml(application.id)} · ${escapeHtml(applicantName)}</div>${items}</td></tr>`;
-  }).join('<tr><td height="9" style="height:9px;font-size:0">&nbsp;</td></tr>');
+  const examRows = groups.map(({ applicantName, exams }) => `<tr><td style="padding:6px 0 8px;color:#29345f;font-size:14px;font-weight:700">${escapeHtml(applicantName)}</td></tr>${emailExamCards(exams)}`).join('');
   const issueAction = testMode
     ? '<span style="display:inline-block;padding:13px 22px;border-radius:8px;background:#302b70;color:#ffffff;font-size:14px;font-weight:700">ตัวอย่างปุ่มส่งสลิปใหม่</span>'
     : `<a href="${escapeHtml(replacementUrl)}" style="display:inline-block;padding:13px 22px;border-radius:8px;background:#302b70;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">ส่งสลิปใหม่</a>`;
   const html = `<!doctype html>
-<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>แจ้งให้แก้ไขสลิป OCEC</title></head>
-<body style="margin:0;padding:24px 10px;background:#f3f4fb;font-family:Arial,'Noto Sans Thai',Tahoma,sans-serif;color:#29345f">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
-    <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="width:100%;max-width:640px;background:#ffffff;border:1px solid #e3e6f1;border-radius:16px;overflow:hidden">
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>แจ้งให้แก้ไขสลิป OCEC</title>${EMAIL_FONT_STYLESHEET}</head>
+<body style="margin:0;padding:24px 10px;background:#f3f4fb;font-family:${EMAIL_FONT_FAMILY};color:#29345f">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-family:${EMAIL_FONT_FAMILY}"><tr><td align="center">
+    <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="width:100%;max-width:640px;font-family:${EMAIL_FONT_FAMILY};background:#ffffff;border:1px solid #e3e6f1;border-radius:16px;overflow:hidden">
       <tr><td height="6" style="height:6px;background:#6158b4;border-top:3px solid #e9568c;border-bottom:3px solid #f5ac36;font-size:0;line-height:0">&nbsp;</td></tr>
-      <tr><td style="padding:25px 30px 20px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td><div style="font-size:22px;font-weight:800;letter-spacing:.2px;color:#302b70">OCEC <span style="color:#e9568c">Portal</span></div><div style="margin-top:3px;color:#77819e;font-size:12px">ระบบสมัครสอบ · OCEC Thailand</div></td><td align="right" style="color:#f0a337;font-size:12px;font-weight:700">PAYMENT SLIP UPDATE${testMode ? ' · TEST' : ''}</td></tr></table>
-        <div style="margin-top:22px;padding:16px;border:1px solid #f2d9ac;border-radius:10px;background:#fff9ed"><div style="font-size:19px;font-weight:750;color:#7d5015">กรุณาแก้ไขสลิปชำระเงิน</div><div style="margin-top:6px;color:#765d3d;font-size:13px;line-height:1.7">${testMode ? 'อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่มีผลกับใบสมัครจริง' : escapeHtml(targetLabel)}${schoolBatchName ? `<br>ใบสมัครที่ได้รับผล ${Number(affectedApplications) || 1} ใบ` : ''}</div></div>
+      <tr><td style="padding:25px 30px 20px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td>${EMAIL_BRAND_HEADING}<div style="margin-top:3px;color:#77819e;font-size:12px">ระบบสมัครสอบ · OCEC Thailand</div></td><td align="right" style="color:#f0a337;font-size:12px;font-weight:700">PAYMENT SLIP UPDATE${testMode ? ' · TEST' : ''}</td></tr></table>
+        ${emailExamHeader('กรุณาแก้ไขสลิปชำระเงิน', examHeadings, headerStatus)}
       </td></tr>
       <tr><td style="padding:0 30px 22px"><div style="padding:13px 15px;border-radius:9px;background:#fff9ed;color:#704b1b;font-size:14px;line-height:1.7"><strong>เหตุผลที่ต้องแก้ไข</strong><br>${escapeHtml(reason || 'ต้องตรวจสอบสลิป')}</div>
-        ${examRows ? `<div style="margin-top:18px;padding-bottom:8px;border-bottom:1px solid #e8eaf2;color:#302b70;font-size:15px;font-weight:750">ข้อมูลใบสมัครที่เกี่ยวข้อง</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:11px">${examRows}</table>` : ''}
+        ${examRows ? `<div style="margin-top:18px;padding-bottom:8px;border-bottom:1px solid #e8eaf2;color:#302b70;font-size:15px;font-weight:750">รายการสอบ</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:11px">${examRows}</table>` : ''}
       </td></tr>
       <tr><td align="center" style="padding:0 30px 26px">${issueAction}<div style="margin-top:12px;color:#7b849c;font-size:12px;line-height:1.7">${testMode ? 'ตัวอย่างปุ่มนี้ไม่มีลิงก์ใช้งานจริง และอีเมลนี้ไม่เปลี่ยนแปลงใบสมัครใด ๆ' : 'ลิงก์นี้ใช้ส่งสลิปใหม่ได้หนึ่งครั้งภายใน 3 วัน'}${schoolBatchName && !testMode ? '<br>ลิงก์นี้ใช้แทนสลิปของทั้งชุด ใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม' : ''}</div></td></tr>
-      <tr><td style="padding:15px 30px;background:#fafaff;border-top:1px solid #eceef5;color:#8790a8;font-size:11px;text-align:center">OCEC Portal · ระบบสมัครสอบ OCEC Thailand</td></tr>
+      <tr><td style="padding:15px 30px;background:#fafaff;border-top:1px solid #eceef5;color:#8790a8;font-size:11px;text-align:center">${EMAIL_BRAND} · ระบบสมัครสอบ OCEC Thailand</td></tr>
     </table>
   </td></tr></table>
 </body></html>`;
@@ -511,8 +564,8 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
         schoolName: p.schoolName.trim(), email: p.contactEmail.trim(), phone: p.contactPhone.trim(), address: p.address || {},
       },
       items: items.map(({ input, round, fee, finalSelection }) => ({
-        competition: round.competition_name, short: round.short_name, subject: round.competition_subject,
-        round: round.title, year: round.year, grade: round.grade_label,
+        competition: round.competition_name, short: round.short_name,
+        round: round.title, roundType: round.round_type, year: round.year, grade: round.grade_label,
         format: input.format === 'online' ? 'Online Exam' : 'Paper-Based',
         center: ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online' ? (String(round.venue_name || '').trim() || round.center_name) : round.center_name,
         examEmail: input.format === 'online' ? input.examEmail : '', feeSatang: fee,
@@ -682,7 +735,7 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
       const email = registrationEmail(application.emailSummary);
       await queueEmail(client, {
         to: candidate.applicant.contactEmail,
-        subject: `OCEC | สรุปใบสมัครสอบ ${application.id}`,
+        subject: 'OCEC | สรุปใบสมัครสอบ',
         ...email,
       }, `application-submitted:${application.id}`, { sensitive: true });
       await deleteRegistrationDraft(client, ownerId, candidate.registrationDraftKey);
@@ -719,7 +772,7 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
         const email = registrationEmail(application.emailSummary, { schoolBatchName: batch.schoolName.trim() });
         await queueEmail(client, {
           to: candidate.applicant.contactEmail,
-          subject: `OCEC | สรุปใบสมัครสอบ ${application.id}`,
+          subject: 'OCEC | สรุปใบสมัครสอบ',
           ...email,
         }, `application-submitted:${application.id}`, { sensitive: true });
       }
@@ -744,31 +797,40 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
   }
 }
 
-async function loadReviewEmailApplications(client, applicationId, schoolBatchId = null) {
-  const applications = await client.query(`SELECT a.id,ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,
-      ap.school_name,ap.contact_email,ap.contact_phone
+async function loadReviewEmailApplications(client, applicationIds, schoolBatchId = null, { fullSummary = false } = {}) {
+  const ids = Array.isArray(applicationIds) ? applicationIds : [applicationIds];
+  const applications = await client.query(`SELECT a.id,a.version,a.status,a.deleted_at,a.registration_total_satang,a.paper_total_satang,a.total_satang,
+      ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,
+      ap.school_name,ap.contact_email,ap.contact_phone,ap.gender,ap.date_of_birth,ap.address,
+      (SELECT coalesce(json_agg(json_build_object('title', p.snapshot->>'title', 'detail', p.snapshot->>'detail', 'priceSatang', p.price_satang)
+        ORDER BY p.past_paper_id), '[]'::json) FROM application_past_papers p WHERE p.application_id=a.id) AS papers
     FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
-    WHERE ($2::uuid IS NOT NULL AND a.school_batch_id=$2 AND a.status='slip_issue') OR a.id=$1
-    ORDER BY a.submitted_at,a.id`, [applicationId, schoolBatchId]);
+    WHERE ($2::uuid IS NOT NULL AND a.school_batch_id=$2 AND a.status='slip_issue') OR a.id=ANY($1::uuid[])
+    ORDER BY a.submitted_at,a.id`, [ids, schoolBatchId]);
   if (!applications.rowCount) return [];
   const itemRows = await client.query(`SELECT ai.application_id,ai.format,ai.online_exam_email,ai.fee_satang,ai.snapshot,ai.shirt_size,ai.final_guests,ai.final_guest_price_satang,
-      r.title AS round_title,r.year,c.name AS competition_name,c.short_name,c.subject,g.label AS grade_label,ec.name AS center_name
+      r.title AS round_title,r.year,r.round_type,r.venue_name,c.name AS competition_name,c.short_name,c.subject,g.label AS grade_label,ec.name AS center_name
     FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
     JOIN competitions c ON c.id=r.competition_id JOIN grade_catalog g ON g.id=ai.grade_id
     JOIN exam_centers ec ON ec.id=ai.center_id
     WHERE ai.application_id=ANY($1::uuid[]) ORDER BY r.year,r.title,c.name,ai.id`, [applications.rows.map((row) => row.id)]);
   return applications.rows.map((row) => ({
-    id: row.id,
+    id: row.id, version: row.version, status: row.status, deletedAt: row.deleted_at,
+    registrationTotalSatang: row.registration_total_satang, paperTotalSatang: row.paper_total_satang,
+    totalSatang: row.total_satang, papers: row.papers,
     applicant: {
       firstNameEn: row.first_name_en, middleNameEn: row.middle_name_en, lastNameEn: row.last_name_en,
       firstNameTh: row.first_name_th, lastNameTh: row.last_name_th, schoolName: row.school_name,
       email: row.contact_email, phone: row.contact_phone,
+      ...(fullSummary ? { gender: row.gender, dateOfBirth: dateOnly(row.date_of_birth), address: row.address } : {}),
     },
     items: itemRows.rows.filter((item) => item.application_id === row.id).map((item) => ({
-      competition: item.competition_name, short: item.short_name, subject: item.subject,
-      round: item.round_title, year: item.year, grade: item.grade_label,
+      competition: item.competition_name, short: item.short_name,
+      round: item.round_title, roundType: item.round_type, year: item.year, grade: item.grade_label,
       format: item.format === 'online' ? 'Online Exam' : 'Paper-Based',
-      center: item.center_name, examEmail: item.format === 'online' ? item.online_exam_email : '',
+      center: item.format !== 'online' && ['FINAL','FINAL_X'].includes(item.round_type)
+        ? (item.snapshot?.venueName || item.venue_name || item.center_name) : item.center_name,
+      examEmail: item.format === 'online' ? item.online_exam_email : '',
       feeSatang: item.fee_satang,
       packageName:item.snapshot?.package?.label || null,shirtSize:item.shirt_size,guests:item.final_guests || [],guestsTotal:Number(item.final_guest_price_satang || 0)*(item.final_guests || []).length/100,
     })),
@@ -988,7 +1050,6 @@ export async function reviewApplication(applicationId, review, adminUserId) {
       const recipient = prior.school_batch_id ? prior.coordinator_email : prior.contact_email;
       const relatedApplications = await loadReviewEmailApplications(client, applicationId, prior.school_batch_id);
       const slipEmail = slipIssueEmail({
-        applicationId,
         applications: relatedApplications,
         schoolBatchName: prior.batch_school_name || '',
         affectedApplications: relatedApplications.length || 1,
@@ -997,7 +1058,7 @@ export async function reviewApplication(applicationId, review, adminUserId) {
       });
       await queueEmail(client, {
         to: recipient,
-        subject: `OCEC | กรุณาแก้ไขสลิปชำระเงิน ${prior.school_batch_id ? prior.batch_school_name : applicationId}`,
+        subject: 'OCEC | กรุณาแก้ไขสลิปชำระเงิน',
         ...slipEmail,
       }, `slip-replacement:${payment.id}:${hashToken(token)}`, { sensitive: true });
       return { id: applicationId, paymentId: payment.id, status: 'slip_issue', reviewNote: note, emailRecipient: prior.school_batch_id ? 'coordinator' : 'applicant' };
@@ -1057,31 +1118,10 @@ export async function reviewApplication(applicationId, review, adminUserId) {
       await client.query('UPDATE school_batches SET status=$1 WHERE id=$2', [nextStatus, prior.school_batch_id]);
     }
     await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6)', [adminUserId, 'application', applicationId, 'approve', prior, { status: 'approved', ...slipAudit }]);
-    const emailApplications = await loadReviewEmailApplications(client, applicationId);
-    const emailApplicant = emailApplications[0]?.applicant || {};
-    const emailItems = emailApplications[0]?.items || [];
-    const emailSummary = {
-      id: applicationId,
-      applicant: {
-        ...emailApplicant,
-        firstNameEn: prior.first_name_en,
-        middleNameEn: prior.middle_name_en,
-        lastNameEn: prior.last_name_en,
-        firstNameTh: prior.first_name_th,
-        lastNameTh: prior.last_name_th,
-        schoolName: prior.applicant_school_name,
-      },
-      items: emailItems,
-      papers: [],
-      registrationTotalSatang: Number(prior.registration_total_satang || 0),
-      paperTotalSatang: Number(prior.paper_total_satang || 0),
-      totalSatang: Number(prior.total_satang || 0),
-    };
-    const approvedEmail = registrationEmail(emailSummary, { approved: true });
     await queueEmail(client, {
       to: prior.contact_email,
-      subject: 'OCEC | อนุมัติการสมัครสอบแล้ว',
-      ...approvedEmail,
+      subject: 'OCEC | ใบสมัครได้รับการอนุมัติ',
+      ...approvalEmail(false),
     }, `application-approved:${applicationId}`, { sensitive: true });
     const items = await client.query('SELECT id FROM application_items WHERE application_id=$1', [applicationId]);
     for (const item of items.rows) {
@@ -1387,18 +1427,23 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       await client.query("UPDATE application_items SET duplicate_key='admin-edit-'||id::text WHERE application_id=ANY($1::uuid[])", [affectedIds]);
 
       const profileChanges = [
-        ['ชื่อภาษาอังกฤษ', application.first_name_en, nextProfile.firstName], ['นามสกุลภาษาอังกฤษ', application.last_name_en, nextProfile.lastName],
+        ['ชื่อภาษาอังกฤษ', application.first_name_en, nextProfile.firstName], ['ชื่อกลางภาษาอังกฤษ', application.middle_name_en, nextProfile.middleName],
+        ['นามสกุลภาษาอังกฤษ', application.last_name_en, nextProfile.lastName],
         ['ชื่อภาษาไทย', application.first_name_th, nextProfile.thaiFirstName], ['นามสกุลภาษาไทย', application.last_name_th, nextProfile.thaiLastName],
         ['โรงเรียน', application.school_name, nextProfile.school], ['อีเมลติดต่อ', application.contact_email, nextProfile.email],
         ['เบอร์โทรศัพท์', application.contact_phone, nextProfile.phone],
-        ['ที่อยู่', JSON.stringify(application.address || {}), JSON.stringify(nextProfile.address)],
       ].filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
+      if (!isDeepStrictEqual(application.address || {}, nextProfile.address)) {
+        profileChanges.push(['ที่อยู่', JSON.stringify(application.address || {}), JSON.stringify(nextProfile.address)]);
+      }
+      const changedApplicationIds = [];
       const schoolChanged = String(application.school_name || '').trim() !== nextProfile.school;
       if (schoolChanged && application.school_batch_id) {
         for (const sibling of affectedApplications.rows) {
           if (sibling.application_id !== applicationId && String(sibling.school_name || '').trim() !== nextProfile.school) {
             await client.query('UPDATE applicants SET school_name=$1 WHERE id=$2', [nextProfile.school, sibling.applicant_id]);
             await client.query('UPDATE applications SET version=version+1 WHERE id=$1', [sibling.application_id]);
+            changedApplicationIds.push(sibling.application_id);
             await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
               VALUES($1,'application',$2,'admin_edit',$3,$4)`, [adminUserId, sibling.application_id,
               { fields: { โรงเรียน: sibling.school_name } }, { changes: [{ label: 'โรงเรียน', oldValue: sibling.school_name, newValue: nextProfile.school }] }]);
@@ -1474,6 +1519,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         if (nextAdjustment !== Number(application.non_refundable_adjustment_satang || 0)) changeList.push({ label: 'ส่วนต่างที่ไม่คืน/ไม่นำไปหัก', oldValue: money(application.non_refundable_adjustment_satang || 0), newValue: money(nextAdjustment) });
         if (numberAssignments.length) changeList.push({ label: 'เลขประจำตัวสอบใหม่', oldValue: canceledNumbers.map((item) => item.examNumber).join(', ') || '—', newValue: numberAssignments.map((item) => item.examNumber).join(', ') });
         await client.query(`UPDATE applications SET registration_total_satang=$1,non_refundable_adjustment_satang=$2,version=version+1 WHERE id=$3`, [registrationSatang,nextAdjustment,applicationId]);
+        changedApplicationIds.push(applicationId);
         await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
           VALUES($1,'application',$2,'admin_edit',$3,$4)`, [adminUserId,applicationId,
           { status: application.status, fields: Object.fromEntries(profileChanges.map(([label, before]) => [label, before])), examNumbersCanceled: canceledNumbers },
@@ -1495,7 +1541,22 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       }
 
       const affectedItemIds = await client.query('SELECT id FROM application_items WHERE application_id=$1', [applicationId]);
-      const version = await client.query('SELECT version FROM applications WHERE id=$1', [applicationId]);
+      const version = await client.query('SELECT version,statement_timestamp() AS edited_at FROM applications WHERE id=$1', [applicationId]);
+      if (changedApplicationIds.length) {
+        const editedAt = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+        }).format(version.rows[0].edited_at).replace(',', '');
+        const adminEditedAt = `${editedAt} น. (เวลาไทย)`;
+        const summaries = await loadReviewEmailApplications(client, changedApplicationIds, null, { fullSummary: true });
+        for (const summary of summaries) {
+          if (summary.status === 'draft' || summary.deletedAt) continue;
+          await queueEmail(client, {
+            to: summary.applicant.email,
+            subject: `OCEC | แก้ไขจากแอดมิน · ${adminEditedAt}`,
+            ...registrationEmail(summary, { adminEditedAt }),
+          }, `application-admin-edited:${summary.id}:v${summary.version}`, { sensitive: true });
+        }
+      }
       if (application.status === 'approved') {
         for (const item of affectedItemIds.rows) await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${version.rows[0].version}`);
       }
@@ -2158,6 +2219,13 @@ export async function getSlipReplacementStatus(token) {
   return { valid: true, expiresAt: link.expires_at, schoolName: link.school_name || null, applicationCount: link.affected_applications };
 }
 
+export function slipReplacedEmail({ schoolBatchName, affectedApplications }) {
+  const subject = 'OCEC ได้รับสลิปใหม่แล้ว';
+  const reference = schoolBatchName ? `บิลโรงเรียน ${schoolBatchName}` : 'ใบสมัครของคุณ';
+  const text = `ระบบได้รับสลิปใหม่สำหรับ ${reference} แล้ว มี ${affectedApplications} ใบสมัครกลับเข้าสู่คิวตรวจสอบ${schoolBatchName ? ' โดยใบสมัครที่อนุมัติแล้วคงสถานะเดิม' : ''}`;
+  return { subject, text: `${EMAIL_BRAND} · ได้รับสลิปใหม่แล้ว\n\n${text}`, html: shortEmailHtml('ได้รับสลิปใหม่แล้ว', `<p style="margin:0;line-height:1.6">${escapeHtml(text)}</p>`) };
+}
+
 export async function replacePaymentSlip(token, slipInput) {
   if (!/^[A-Za-z0-9_-]{32,100}$/.test(String(token || ''))) throw invalid('This slip link is invalid or has expired', 410);
   const slip = parsePaymentSlip(slipInput);
@@ -2210,8 +2278,10 @@ export async function replacePaymentSlip(token, slipInput) {
       const recipient = payment.school_batch_id ? applicationResult.rows[0].coordinator_email : applicationResult.rows[0].contact_email;
       await queueEmail(client, {
         to: recipient,
-        subject: 'OCEC ได้รับสลิปใหม่แล้ว',
-        text: `ระบบได้รับสลิปใหม่สำหรับ ${payment.school_batch_id ? `บิลโรงเรียน ${applicationResult.rows[0].school_name}` : `ใบสมัคร ${applicationResult.rows[0].id}`} แล้ว มี ${affectedIds.length} ใบสมัครกลับเข้าสู่คิวตรวจสอบ${payment.school_batch_id ? ' โดยใบสมัครที่อนุมัติแล้วคงสถานะเดิม' : ''}`,
+        ...slipReplacedEmail({
+          schoolBatchName: payment.school_batch_id ? applicationResult.rows[0].school_name : '',
+          affectedApplications: affectedIds.length,
+        }),
       }, `slip-replaced:${payment.id}:${version.rows[0].next_version}`);
       return { paymentId: payment.id, replacedApplications: affectedIds.length, slipVersion: version.rows[0].next_version };
     });

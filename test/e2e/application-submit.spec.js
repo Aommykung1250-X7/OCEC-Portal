@@ -11,7 +11,7 @@ test('Heat selection cards use the configured academic year', async ({ page }) =
     await selectApplicationSource(page);
     await fillApplicationStudent(page, 'Year', 'Applicant');
     await nextApplicationStep(page);
-    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT 2028');
+    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT ROUND 2028');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 });
@@ -58,7 +58,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
   await nextApplicationStep(page);
-  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT 2026');
+  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT ROUND 2026');
   await page.locator('.competition-select input').first().check();
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
@@ -78,7 +78,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('ยอดรวม');
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
-  await expect(page.getByText(/^[A-Z]+ HEAT 2026 · PRIMARY/)).toBeVisible();
+  await expect(page.getByText(/^[A-Z]+ HEAT ROUND 2026 · PRIMARY/)).toBeVisible();
   const bank = page.locator('.bank-payment-card').first();
   await expect(bank.locator('.bank-payment-heading strong')).toHaveText('Kasikorn Bank');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);

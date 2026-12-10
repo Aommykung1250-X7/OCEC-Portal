@@ -51,7 +51,7 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await expect(draftToast).toHaveCount(0);
   await nextApplicationStep(page);
   await expect(page.locator('.competition-card-selected')).toHaveCount(1);
-  await expect(page.locator('.competition-card-selected .competition-card-title > strong')).toHaveText('BBB');
+  await expect(page.locator('.competition-card-selected .competition-card-title > strong')).toHaveText('BBB FINAL X 2026');
   await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
   await expect(draftToast).toBeVisible();

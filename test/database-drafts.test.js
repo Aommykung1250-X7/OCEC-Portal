@@ -338,6 +338,8 @@ if (!testUrl) {
       assert.equal(sent.id, 'mock-message');
       const mailRequest = requests.find(({ url }) => url.includes('/gmail/v1/users/me/messages/send'));
       const raw = Buffer.from(JSON.parse(mailRequest.body).raw, 'base64url').toString('utf8');
+      const senderName = raw.match(/^From: =\?UTF-8\?B\?([^?]+)\?= /m)?.[1];
+      assert.equal(Buffer.from(senderName || '', 'base64').toString('utf8'), 'OCEC TH');
       assert.match(raw, new RegExp(`To: ${testEmail}`));
       assert.match(raw, new RegExp(`Message-ID: <test-${runId}@portal>`));
       const staleAuthorization = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
@@ -663,6 +665,51 @@ if (!testUrl) {
     });
     const count = await getPool().query('SELECT count(*)::integer AS n FROM applications WHERE id=$1', [first.id]);
     assert.equal(count.rows[0].n, 1);
+  });
+
+  test('admin edits queue one encrypted latest application summary per saved revision', async () => {
+    const input = candidate('AdminEmail');
+    input.applicant.gender = 'Female';
+    input.applicant.address = { address1: '100 QA Road', province: 'Bangkok' };
+    const draft = await createIndividualDraft(input, ownerId);
+    const item = (await getPool().query('SELECT id FROM application_items WHERE application_id=$1', [draft.id])).rows[0];
+    const contactEmail = `updated-${runId}@example.test`;
+    const updates = {
+      profile: { ...input.applicant, middleNameEn: 'Corrected', contactEmail },
+      items: [{ applicationItemId: item.id, ...input.items[0] }],
+    };
+    delete updates.profile.gender;
+    delete updates.profile.dateOfBirth;
+    const loadJobs = async () => (await getPool().query(`SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1`, [`application-admin-edited:${draft.id}:%`])).rows;
+    await updateAdminApplication(draft.id, updates, adminId);
+    assert.equal((await loadJobs()).length, 0, 'drafts do not send a notification');
+    await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [draft.id]);
+    updates.profile.middleNameEn = 'Updated';
+    const cookie = await sessionFor(adminId);
+    const save = () => app.inject({ method: 'PATCH', url: `/api/admin/applications/${draft.id}`, headers: { cookie }, payload: updates });
+    const saved = await save();
+    assert.equal(saved.statusCode, 200, saved.body);
+    const repeated = await save();
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.equal(repeated.json().result.version, saved.json().result.version);
+    const jobs = await loadJobs();
+    assert.equal(jobs.length, 1, 'saving identical content again does not send another email');
+    const { payload } = jobs[0];
+    assert.equal(payload.to, contactEmail);
+    assert.match(payload.subject, /แก้ไขจากแอดมิน · \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} น\./);
+    assert.equal(payload.text, undefined);
+    assert.equal(payload.html, undefined);
+    for (const body of [decryptQueuedEmailText(payload.encryptedText), decryptQueuedEmailText(payload.encryptedHtml)]) {
+      assert.match(body, /แก้ไขจากแอดมิน/);
+      assert.match(body, /Updated Candidate/);
+      assert.doesNotMatch(body, /Corrected Candidate/);
+      assert.match(body, /หญิง \/ Female|Female/);
+      assert.match(body, /01\/01\/2017/);
+      assert.match(body, /100 QA Road/);
+      assert.match(body, /PRIMARY 1/);
+      assert.match(body, /ข้อสอบเก่า/);
+      assert.match(body, /1,005/);
+    }
   });
 
   test('admin cannot add a competition to an application after its registration round is closed', async () => {

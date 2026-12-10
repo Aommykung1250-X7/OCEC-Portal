@@ -1,4 +1,4 @@
-export const testRegistrationEmail = 'phanuwataom1250@gmail.com';
+const sampleContactEmail = 'candidate@example.test';
 
 export const registrationEmailSample = {
   id: 'TEST-OCEC-EMAIL-20261012',
@@ -10,8 +10,8 @@ export const registrationEmailSample = {
     lastNameTh: 'ระบบ',
     gender: 'Prefer not to say',
     dateOfBirth: '2012-01-01',
-    schoolName: 'OCEC Portal Test School',
-    email: testRegistrationEmail,
+    schoolName: 'OCEC TH Test School',
+    email: sampleContactEmail,
     phone: '0000000000',
     address: {
       address1: 'Test address',
@@ -42,7 +42,7 @@ export const registrationEmailSample = {
       grade: 'Senior Secondary — Python',
       format: 'Online Exam',
       center: 'Home Base',
-      examEmail: testRegistrationEmail,
+      examEmail: sampleContactEmail,
       feeSatang: 65500,
     },
   ],

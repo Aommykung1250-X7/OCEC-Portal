@@ -1,8 +1,9 @@
 import { isEligibleForNextRound, nextExamRoundType } from '../../../shared/examProgression.js';
 import { computeRoundLifecycle } from '../../../shared/roundLifecycle.js';
+import { EXAM_ROUND_LABELS } from '../../../shared/competitionDisplay.js';
 import { getExamRoundType } from "../../examUtils.js";
 
-export const EXAM_ROUND_LABELS = { HEAT: "HEAT ROUND", FINAL: "FINAL ROUND", FINAL_X: "FINAL X" };
+export { EXAM_ROUND_LABELS };
 
 export function getActiveExamYear(examCatalog, roundType, fallbackYear = "") {
   const roundExams = (examCatalog || []).filter((item) => getExamRoundType(item) === roundType);
