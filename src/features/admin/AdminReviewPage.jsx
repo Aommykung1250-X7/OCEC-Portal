@@ -8,6 +8,7 @@ import {
   getApplicationCompetitionFormat,
   getApplicationFormatSummary,
   getApplicationPhone,
+  getApplicationRoundType,
 } from "../applications/applicationUtils.js";
 import { DemoTransferSlip, ReviewRejectDialog, ReviewSlipDialog } from "./ReviewDialogs.jsx";
 
@@ -316,13 +317,28 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                 </div>
               </section>
               <section className="review-exam-panel col-start-1 min-w-0 rounded-[14px] border border-[#e2e8f4] bg-white px-[15px] py-[13px]" aria-label="รายละเอียดการสมัคร">
-                <div className="review-section-heading border-b border-[#e8eef8] pb-[9px]"><span className="review-section-icon review-section-icon-violet"><Icon name="book" size={16} /></span><div><strong>รายการสอบและรูปแบบ</strong><small>ปีการศึกษา {selected.year} · {selected.kind} ROUND</small></div></div>
+                <div className="review-section-heading border-b border-[#e8eef8] pb-[9px]"><span className="review-section-icon review-section-icon-violet"><Icon name="book" size={16} /></span><div><strong>รายการสอบและรูปแบบ</strong></div></div>
                 <div className="review-exam-list mt-[9px] grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-[7px] max-[540px]:grid-cols-1">
                   {selected.competitions?.length ? selected.competitions.map((competition) => {
-                    const online = getApplicationCompetitionFormat(selected, competition) === "Online";
-                    const examEmail = getApplicationCompetitionExamEmail(selected, competition);
+                    const format = getApplicationCompetitionFormat(selected, competition);
+                    const roundType = competition.roundType || getApplicationRoundType(selected);
+                    const title = formatCompetitionRoundTitle(competition.short || competition.name, { roundType, year: selected.year });
+                    const details = [
+                      ["ระดับชั้น", competition.grade || "ไม่ระบุชั้น"],
+                      ["รูปแบบสอบ", format === "Online" ? "Online Exam" : format],
+                      ["ศูนย์สอบ", getApplicationCompetitionCenter(selected, competition) || "ไม่ระบุศูนย์สอบ"],
+                    ];
+                    if (format === "Online") details.push(["อีเมลเข้าสอบ", getApplicationCompetitionExamEmail(selected, competition) || "ยังไม่ได้ระบุ"]);
+                    if (roundType === "FINAL" || roundType === "FINAL_X") details.push(["ไซซ์เสื้อ", competition.shirtSize || "ยังไม่ได้เลือก"]);
                     return <div className="review-exam-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 rounded-lg border border-[#e6ecf8] bg-[#f8fafe] px-[10px] py-2" key={competition.id}>
-                      <span className="grid min-w-0 gap-0.5"><strong className="font-portal text-[13px] text-[#1d39a8]">{competition.short || competition.name}</strong><small className="truncate text-xs text-[#5a6782]">{competition.name}</small><small className="text-xs leading-[1.45] text-[#5a6782]">{competition.grade || "ไม่ระบุชั้น"} · {online ? "Online Exam" : "Paper-Based"} · {getApplicationCompetitionCenter(selected, competition) || "—"}</small>{online ? <small className="review-exam-email text-xs leading-[1.45] text-[#3d4f70] [overflow-wrap:anywhere]">อีเมลเข้าสอบ: {examEmail || "ยังไม่ได้ระบุ"}</small> : null}{["FINAL","FINAL_X"].includes(competition.roundType) ? <small className="text-xs leading-relaxed text-[#3d4f70]">ไซซ์เสื้อ: {competition.shirtSize || "ยังไม่ได้เลือก"}</small> : null}</span><b className="col-start-2 row-start-1 whitespace-nowrap text-xs text-[#0f1b44]">{fmtMoney(competition.fee)}</b>
+                      <strong className="min-w-0 font-portal text-[14px] leading-snug text-[#1d39a8] [overflow-wrap:anywhere]">{title}</strong>
+                      <b className="col-start-2 row-start-1 whitespace-nowrap text-xs text-[#0f1b44]">{fmtMoney(competition.fee)}</b>
+                      <dl className="col-span-full m-0 grid gap-1 text-xs leading-[1.45]">
+                        {details.map(([label, value]) => <div className="grid min-w-0 grid-cols-[85px_minmax(0,1fr)] gap-2" key={label}>
+                          <dt className="text-[#5a6782]">{label}</dt>
+                          <dd className={`m-0 font-semibold text-[#0f1b44] [overflow-wrap:anywhere]${label === "อีเมลเข้าสอบ" ? " review-exam-email" : ""}`}>{value}</dd>
+                        </div>)}
+                      </dl>
                     </div>;
                   }) : <p className="review-no-data">ไม่มีรายละเอียดรายการสอบในใบสมัครนี้</p>}
                 </div>
@@ -332,7 +348,14 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                   {selected.pastPapers?.length ? (
                     <table className="review-papers-table w-full table-fixed border-collapse">
                       <thead><tr><th className="border-b border-[#dce4f5] bg-[#eef3fc] px-2.5 py-2 text-left text-[11px] font-bold text-[#3d4f70]" scope="col">รายการข้อสอบเก่า</th><th className="w-[112px] border-b border-[#dce4f5] bg-[#eef3fc] px-2.5 py-2 text-right text-[11px] font-bold text-[#3d4f70] max-[480px]:w-[86px]" scope="col">ราคา</th></tr></thead>
-                      <tbody>{selected.pastPapers.map((paper) => <tr key={paper.id}><td className="break-words border-b border-[#e6ecf8] px-2.5 py-2 text-[12px] leading-[1.5] text-[#2c3b5b]">{paper.name}</td><td className="whitespace-nowrap border-b border-[#e6ecf8] px-2.5 py-2 text-right text-[13px] font-bold tabular-nums text-[#0f1b44] max-[480px]:w-[86px]">{fmtMoney(paper.fee)}</td></tr>)}</tbody>
+                      <tbody>{selected.pastPapers.map((paper) => {
+                        const title = paper.title || (paper.name || "").replace(/[\s–—-]+$/u, "");
+                        const detail = paper.title && /[^\s–—-]/u.test(paper.detail || "") ? paper.detail : "";
+                        return <tr key={paper.id}>
+                          <td className="break-words border-b border-[#e6ecf8] px-2.5 py-2 text-[12px] leading-[1.5] text-[#2c3b5b]">{title}{detail ? <small className="block text-[11px] text-[#5a6782]">{detail}</small> : null}</td>
+                          <td className="whitespace-nowrap border-b border-[#e6ecf8] px-2.5 py-2 text-right text-[13px] font-bold tabular-nums text-[#0f1b44] max-[480px]:w-[86px]">{fmtMoney(paper.fee)}</td>
+                        </tr>;
+                      })}</tbody>
                     </table>
                   ) : <p className="review-no-papers m-0 rounded-[7px] bg-white px-2.5 py-[9px] text-[12px] text-[#5a6782]">ไม่ได้ซื้อข้อสอบเก่า</p>}
                 </div>

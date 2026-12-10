@@ -3,6 +3,38 @@ import { approveApplicationFixture, closeFixtures, createReviewFixture } from '.
 
 test.afterAll(closeFixtures);
 
+test('admin exam details show the round title and labeled fields without stray paper separators', async ({ page }) => {
+  const fixture = await createReviewFixture();
+  await page.route('**/api/admin/applications', async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const application = payload.applications.find(({ id }) => id === fixture.id);
+    Object.assign(application.competitions[0], { short: 'HKIMO', name: 'Hong Kong International Mathematical Olympiad' });
+    application.pastPapers = [
+      { id: 'current', title: 'HKIMO Past Papers - 2026', detail: '—', name: 'HKIMO Past Papers - 2026 — —', fee: 300 },
+      { id: 'legacy', name: 'HKIMO Past Papers 2025 —', fee: 250 },
+      { id: 'bundle', title: 'HKIMO Workbook', detail: 'English + Thai', name: 'HKIMO Workbook — English + Thai', fee: 200 },
+    ];
+    await route.fulfill({ response, json: payload });
+  });
+  await page.goto(`/api/auth/google/start?returnTo=/portal-admin/applications/${fixture.id}&testPersona=admin`);
+  const exam = page.locator('.review-exam-row');
+  await expect(exam.getByText('HKIMO HEAT ROUND 2026', { exact: true })).toBeVisible();
+  await expect(exam).not.toContainText('Hong Kong International Mathematical Olympiad');
+  await expect(exam).toContainText('ระดับชั้น');
+  await expect(exam).toContainText('PRIMARY 1');
+  await expect(exam).toContainText('รูปแบบสอบ');
+  await expect(exam).toContainText('Paper-Based');
+  const names = page.locator('.review-papers-table tbody td:first-child');
+  await expect(names.nth(0)).toHaveText('HKIMO Past Papers - 2026');
+  await expect(names.nth(1)).toHaveText('HKIMO Past Papers 2025');
+  await expect(names.nth(2)).toContainText('English + Thai');
+  await expect(names.nth(2)).not.toContainText('—');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(exam.getByText('HKIMO HEAT ROUND 2026', { exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
+
 async function expectNoHorizontalOverflow(page) {
   const bounds = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
