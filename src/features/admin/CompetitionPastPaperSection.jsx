@@ -27,14 +27,11 @@ export function CompetitionPastPaperSection({
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8eef8] pb-3">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow m-0">
-            ข้อสอบเก่าประจำรอบ · {competitionShort || competitionId.toUpperCase()}{roundLabel ? ` · ${roundLabel}` : ""}
-          </p>
           <h4 className="m-0 mt-1 text-sm font-bold text-[#1d39a8]">
             4. ข้อสอบเก่าประจำรอบนี้{roundLabel ? ` (${roundLabel})` : ""}
           </h4>
           <p className="m-0 mt-1 text-xs leading-relaxed text-[#5a6782]">
-            ดึงชื่อและราคาจากแค็ตตาล็อกในหน้า “ข้อมูลตัวเลือกในแบบฟอร์ม” อัตโนมัติ (การติ๊กออกมีผลกับใบสมัครใหม่ ยอดและประวัติการซื้อเดิมคงอยู่)
+            เลือกข้อสอบเก่าที่จะขายในใบสมัครใหม่
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

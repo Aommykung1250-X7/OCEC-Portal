@@ -33,7 +33,7 @@ export function DemoTransferSlip({ application, amount, className = "" }) {
 
 export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileType, backendEnabled, loading = false, loadError = "", slipConfirmed = false, confirmingSlip = false, onConfirmSlip = null, onClose }) {
   const dialogRef = useRef(null);
-  const title = `หลักฐานการชำระเงินโอนเงินของ ${application.candidate}`;
+  const title = `หลักฐานการชำระเงินของ ${application.candidate}`;
   const documentLoaded = !backendEnabled || (!loading && !loadError && Boolean(dataUrl));
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileT
   return (
     <dialog ref={dialogRef} className="review-slip-dialog fixed inset-0 m-auto hidden h-fit w-[calc(100vw-32px)] max-h-[92dvh] max-w-[920px] overflow-hidden rounded-[14px] border border-[#e3e6ed] bg-white p-[14px] text-[#334761] shadow-[0_22px_80px_rgba(23,36,59,0.24)] open:grid max-[540px]:w-[calc(100vw-20px)] max-[540px]:p-[10px] backdrop:bg-[rgba(20,30,49,0.72)]" aria-label={title} onClose={onClose} onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}>
       <div className="review-slip-dialog-head flex items-center justify-between gap-3 border-b border-[#e8ebf1] pb-[10px]">
-        <div className="grid min-w-0 gap-[3px]"><strong className="text-[15px]">หลักฐานการชำระเงินโอนเงิน</strong><small className="truncate text-[12px] text-[#77869b]">{fileName}</small></div>
+        <div className="grid min-w-0 gap-[3px]"><strong className="text-[15px]">หลักฐานการชำระเงิน</strong><small className="truncate text-[12px] text-[#77869b]">{fileName}</small></div>
         <div className="flex items-center gap-2">
           {onConfirmSlip ? (
             slipConfirmed ? (
@@ -65,7 +65,7 @@ export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileT
         </div>
       </div>
       <div className="review-slip-dialog-content grid max-h-[calc(92dvh-78px)] place-items-center overflow-auto pt-[10px] max-[540px]:max-h-[calc(92dvh-70px)]">
-        {loading ? <div className="review-slip-empty"><Icon name="clock" /><strong>กำลังเปิดไฟล์หลักฐานการชำระเงิน…</strong><small>โปรดรอให้เอกสารโหลดเสร็จก่อนกดยืนยันการตรวจ</small></div>
+        {loading ? <div className="review-slip-empty"><Icon name="clock" /><strong>กำลังเปิดสลิป…</strong></div>
           : loadError ? <div className="review-slip-empty"><Icon name="info" /><strong>ไม่สามารถเปิดไฟล์หลักฐานการชำระเงินได้</strong><small>{loadError}</small></div>
             : dataUrl && fileType.startsWith("image/") ? <img className="review-slip-dialog-image h-auto w-auto max-h-[calc(92dvh-105px)] max-w-full object-contain" src={dataUrl} alt={title} />
               : dataUrl && fileType === "application/pdf" ? <iframe className="review-slip-dialog-pdf h-[calc(92dvh-100px)] w-[min(100%,880px)] rounded-[7px] border-0 bg-white" src={dataUrl} title={title} />
@@ -103,10 +103,10 @@ export function ReviewRejectDialog({ application, onReject, onClose }) {
     <form onSubmit={submit}>
       <div className="review-reject-dialog-heading flex items-start justify-between gap-3"><span className="review-reject-dialog-icon grid h-[45px] w-[45px] place-items-center rounded-[14px] bg-[#fff1f2] text-[#be123c]"><Icon name="close" size={20} /></span><button type="button" className="review-slip-dialog-close grid h-11 w-11 flex-none place-items-center rounded-[9px] border border-[#d7e2f6] bg-white text-[#455675] hover:border-[#1d39a8] hover:bg-[#eef3fc] hover:text-[#1d39a8] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8]" aria-label="ปิดหน้าต่าง" disabled={busy} onClick={closeDialog}><Icon name="close" size={17} /></button></div>
       <h2 id="review-reject-title" className="mb-1 mt-4 text-[22px] font-semibold text-[#0f1b44]">ไม่อนุมัติใบสมัคร?</h2>
-      <p className="mb-5 text-[13px] leading-[1.7] text-[#5a6782]">ใบสมัครของ <strong className="font-semibold text-[#0f1b44]">{application.candidate}</strong> จะเปลี่ยนเป็นสถานะไม่อนุมัติ และระบบจะส่งอีเมลแจ้งผล</p>
+      <p className="mb-5 text-[13px] leading-[1.7] text-[#5a6782]">ส่งอีเมลแจ้งไม่อนุมัติให้ <strong className="font-semibold text-[#0f1b44]">{application.candidate}</strong></p>
       <label className="mb-2 block text-[13px] font-semibold text-[#0f1b44]" htmlFor={reasonId}>เหตุผลที่ไม่อนุมัติ <span className="font-normal text-[#6b7a96]">(ไม่บังคับ)</span></label>
-      <textarea className="min-h-[104px] w-full resize-y rounded-[12px] border border-[#d7dfef] bg-white px-[14px] py-3 text-[13px] leading-[1.6] text-[#0f1b44] focus:border-[#1d39a8] focus-visible:outline-3 focus-visible:outline-[#dce6fc] pointer-coarse:text-base" id={reasonId} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={240} placeholder="ระบุเหตุผลเพิ่มเติมเพื่อแจ้งให้ผู้สมัครทราบ (ไม่บังคับ)" autoFocus />
-      <small className="mt-[5px] block text-[11px] text-[#6b7a96]">{reason.length}/240 ตัวอักษร · ไม่จำเป็นต้องกรอก</small>
+      <textarea className="min-h-[104px] w-full resize-y rounded-[12px] border border-[#d7dfef] bg-white px-[14px] py-3 text-[13px] leading-[1.6] text-[#0f1b44] focus:border-[#1d39a8] focus-visible:outline-3 focus-visible:outline-[#dce6fc] pointer-coarse:text-base" id={reasonId} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={240} placeholder="เหตุผลที่จะแจ้งผู้สมัคร" autoFocus />
+      <small className="mt-[5px] block text-[11px] text-[#6b7a96]">{reason.length}/240 ตัวอักษร</small>
       <div className="review-reject-dialog-actions mt-6 flex justify-end gap-[9px]"><Button className="min-h-11 max-[480px]:flex-1 max-[480px]:px-[10px]" type="button" variant="outline" disabled={busy} onClick={closeDialog}>ยกเลิก</Button><Button className="min-h-11 max-[480px]:flex-1 max-[480px]:px-[10px]" type="submit" disabled={busy}>{busy ? "กำลังบันทึก…" : "ยืนยันการไม่อนุมัติ"}</Button></div>
     </form>
   </dialog>;

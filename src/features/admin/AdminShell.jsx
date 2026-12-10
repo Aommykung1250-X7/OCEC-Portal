@@ -506,17 +506,16 @@ export function AdminLoginPage({ authProfile, authChecked, backendEnabled, onSig
       </a>
       <section className="admin-login-card" aria-labelledby="admin-login-title">
         <span className="admin-login-mark"><Icon name="shield" size={24} /></span>
-        <p className="admin-login-eyebrow">พื้นที่เจ้าหน้าที่</p>
         <h1 id="admin-login-title">เข้าสู่ระบบผู้ดูแลระบบ</h1>
-        <p className="admin-login-description">ใช้บัญชี Google ที่ได้รับอนุญาตเพื่อจัดการรายการสอบและใบสมัคร</p>
+        <p className="admin-login-description">ใช้บัญชี Google ของเจ้าหน้าที่</p>
         {!backendEnabled ? (
-          <div className="admin-login-message admin-login-message-error" role="alert">ระบบเข้าสู่ระบบยังไม่เปิดใช้งาน · โปรดตั้งค่า <code>VITE_BACKEND_ENABLED=true</code> แล้วสร้างเว็บไซต์ใหม่</div>
+          <div className="admin-login-message admin-login-message-error" role="alert">ระบบเข้าสู่ระบบยังไม่พร้อมใช้งาน</div>
         ) : !authChecked ? (
           <div className="admin-login-message" role="status"><span className="admin-login-spinner" />กำลังตรวจสอบข้อมูลบัญชี…</div>
         ) : isUnauthorized ? (
           <>
             <div className="admin-login-message admin-login-message-error" role="alert">
-              บัญชี {authProfile.email} ไม่มีสิทธิ์เข้าถึงระบบผู้ดูแล โปรดเข้าสู่ระบบด้วยอีเมลที่กำหนดใน <code>ADMIN_EMAILS</code>
+              บัญชี {authProfile.email} ไม่มีสิทธิ์เข้าถึงระบบผู้ดูแล โปรดเลือกบัญชีเจ้าหน้าที่
             </div>
             <button className="admin-login-button admin-login-secondary" type="button" onClick={onSignOut}>ออกจากระบบเพื่อเลือกบัญชีอื่น</button>
           </>
@@ -527,7 +526,6 @@ export function AdminLoginPage({ authProfile, authChecked, backendEnabled, onSig
             <button className="admin-login-button" type="button" onClick={onSignIn}>
               <GoogleMark /><span>เข้าสู่ระบบด้วย Google</span><Icon name="arrow" size={17} />
             </button>
-            <p className="admin-login-hint">กำหนดอีเมลผู้ดูแลระบบใน <code>.env</code> ที่ <code>ADMIN_EMAILS</code> สามารถระบุอีเมลได้หลายรายการ โดยคั่นแต่ละรายการด้วยเครื่องหมายจุลภาค</p>
           </>
         )}
       </section>

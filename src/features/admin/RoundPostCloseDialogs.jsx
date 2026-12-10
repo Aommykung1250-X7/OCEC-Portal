@@ -24,14 +24,13 @@ export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
       <form className="grid w-full max-w-lg gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl" onSubmit={submit}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow m-0">หลังปิดรับสมัคร · ทางเลือกที่ 1</p>
             <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">เปิดรับสมัครต่อ · {exam.title} ({exam.round})</h3>
           </div>
           <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" onClick={onClose} />
         </div>
         <div className="rounded-xl border border-[#c9d8f5] bg-[#f5f8ff] p-3 text-xs leading-relaxed text-[#1e3570]">
           <strong>เปิดรับให้ผู้มีสิทธิ์ทั่วไปทั้งหมดอีกครั้ง</strong>
-          <p className="m-0 mt-1">คำสั่งนี้จะเปิดหน้าสมัครสาธารณะให้ผู้มีสิทธิ์ทุกคนสมัครได้อีกครั้งจนถึงวันปิดรับใหม่ (หากต้องการเปิดเฉพาะผู้สมัครรายเดียวโดยหน้าสาธารณะยังปิดรับ ให้ใช้คำสั่ง “สร้างลิงก์สมัครชั่วคราว” แทน)</p>
+          <p className="m-0 mt-1">เปิดให้ผู้มีสิทธิ์ทุกคนสมัครได้จนถึงวันปิดรับใหม่</p>
         </div>
         <Field label="วันปิดรับสมัครใหม่ (เวลาไทย)" required>
           <CivilDateInput
@@ -171,7 +170,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
       <div className="grid max-h-[90dvh] w-full max-w-2xl gap-4 overflow-y-auto rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow m-0">หลังปิดรับสมัคร · ทางเลือกที่ 2</p>
             <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">สร้างลิงก์สมัครชั่วคราว · {exam.title} ({exam.round})</h3>
           </div>
           <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" onClick={onClose} />
@@ -179,7 +177,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
 
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
           <strong>เปิดรับเฉพาะผู้สมัครรายนี้เท่านั้น</strong>
-          <p className="m-0 mt-1">หน้าสมัครสาธารณะจะยังคงปิดรับสมัคร ลิงก์นี้ผูกกับอีเมลผู้สมัคร รายการ ปี และรอบสอบนี้ ใช้ส่งใบสมัครสำเร็จได้ 1 ครั้ง และสามารถยกเลิกได้ทุกเมื่อ (หากต้องการเปิดให้ผู้มีสิทธิ์ทั่วไปทั้งหมด ให้ใช้คำสั่ง “เปิดรับสมัครต่อ” แทน)</p>
+          <p className="m-0 mt-1">ใช้สมัครรอบนี้ได้หนึ่งครั้งด้วยอีเมลที่ระบุ</p>
         </div>
 
         <form className="grid gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5" onSubmit={handleCreate}>
@@ -311,11 +309,11 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
         </div>
 
         <p className="m-0 text-xs leading-relaxed text-[#5a6782]">
-          ระบบจะออกเลขประจำตัวสอบเฉพาะใบสมัครที่ส่งสำเร็จแล้วทุกสถานะ (รวมรอตรวจ สลิปมีปัญหา ยืนยันแล้ว และไม่อนุมัติ) ยกเว้นฉบับร่างและใบสมัครที่แอดมินลบออก โดยคงเลขเดิมไว้และออกเพิ่มเฉพาะรายการที่ยังไม่มีเลข
+          ออกเลขให้ทุกใบสมัครที่ส่งแล้วและยังไม่มีเลข ยกเว้นใบสมัครที่ลบแล้ว
         </p>
 
         {loading ? (
-          <p className="m-0 text-xs text-[#5a6782]">กำลังคำนวณยอดผู้สมัครแยกตามศูนย์สอบ…</p>
+          <p className="m-0 text-xs text-[#5a6782]">กำลังนับผู้สมัคร…</p>
         ) : preview ? (
           <>
             <div className="grid grid-cols-3 gap-2.5">

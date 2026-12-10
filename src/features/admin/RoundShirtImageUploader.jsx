@@ -67,7 +67,7 @@ export function RoundShirtImageUploader({ roundId, images = {}, onChange, notify
     <div className="grid min-w-0 gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5" aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ">
       <div className="grid gap-1">
         <strong className="text-sm font-semibold text-[#0f1b44]">รูปตารางไซซ์เสื้อและภาพตัวอย่างประจำรอบนี้</strong>
-        <p className="m-0 text-xs text-[#5a6782]">ฟอร์มสมัครและหน้าแก้ไขไซซ์เสื้อของรอบนี้จะแสดงตารางไซซ์ที่อัปโหลดไว้ที่นี่ · รองรับ PNG, JPG, WebP ไม่เกิน 5 MB</p>
+        <p className="m-0 text-xs text-[#5a6782]">PNG, JPG หรือ WebP ไม่เกิน 5 MB</p>
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         {Object.entries(FINAL_SHIRT_IMAGE_LABELS).map(([kind, label]) => {

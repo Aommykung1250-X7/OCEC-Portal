@@ -79,7 +79,7 @@ export function CenterPosterSettings({ version = null, onVersionChange = () => {
       <div className="grid min-w-0 gap-2">
         <div className="grid gap-1">
           <strong className="text-sm font-bold text-[#344260]">แผนที่ศูนย์สอบ</strong>
-          <p className="m-0 text-xs leading-relaxed text-[#7f8ba1]">แผนที่นี้จะแสดงในหน้าสมัครเมื่อเลือกรูปแบบ Paper-Based · {version ? "กำลังใช้ภาพที่อัปโหลด" : "กำลังใช้ภาพเริ่มต้น"}</p>
+          <p className="m-0 text-xs leading-relaxed text-[#7f8ba1]">แสดงในฟอร์ม Paper-Based · {version ? "กำลังใช้ภาพที่อัปโหลด" : "กำลังใช้ภาพเริ่มต้น"}</p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
           <label className="relative inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 overflow-hidden rounded-[9px] border border-[#c7cdd2] bg-white px-[15px] text-xs font-semibold text-[#393584] hover:border-[#393584] hover:bg-[#f1f0fb] focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#6762b8]">

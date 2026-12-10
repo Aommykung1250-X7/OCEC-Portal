@@ -51,7 +51,7 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   await expect(rejectDialog).not.toBeVisible();
 
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
-  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` });
+  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   await expect(slipDialog).toBeVisible();
   const slipBox = await slipDialog.boundingBox();
   expect(slipBox).not.toBeNull();
@@ -140,7 +140,7 @@ test('admin can reject with reason and applicant receives same reason by email',
   expect(JSON.stringify(status)).toContain('ข้อมูลไม่ครบสำหรับรอบนี้');
   expect(JSON.stringify(status)).not.toContain('adminNotes');
   await page.goto('/status');
-  await page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ').fill(fixture.name);
+  await page.locator('.lookup-card').getByRole('textbox', { name: /ชื่อภาษาอังกฤษของผู้เข้าสอบ/ }).fill(fixture.name);
   await page.locator('.lookup-card').getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
   await expect(page.locator('.status-result')).toContainText('เหตุผล: ข้อมูลไม่ครบสำหรับรอบนี้');
   await expect(page.locator('.status-result')).not.toContainText('บันทึกภายใน');
@@ -175,7 +175,7 @@ test('approve action shows success only after API response', async ({ page }) =>
   const approve = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
   await expect(approve).toBeDisabled();
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
-  await page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` })
+  await page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` })
     .getByRole('button', { name: 'ยืนยันว่าตรวจสลิปแล้ว' }).click();
   await expect(approve).toBeEnabled();
   await page.route(`**/api/admin/applications/${fixture.id}/review`, async (route) => {

@@ -36,7 +36,6 @@ export function CenterSelectionList({ centers, selectedIds, onChange, label }) {
         ))}
         {!selectableCenters.length ? <span className="admin-center-selection-empty col-span-full text-xs text-[#8994a8]">ยังไม่มีศูนย์สอบที่เปิดใช้งาน</span> : null}
       </div>
-      <small className="admin-center-online-hint text-[11px] leading-[1.4] text-[#8390a3]">Online Exam ใช้ Online : Home Base · รหัส 500 อัตโนมัติ</small>
     </fieldset>
   );
 }
@@ -60,7 +59,6 @@ export function GradeSelectionList({ grades, selectedGrades, onChange, label }) 
         ))}
         {!grades?.length ? <span className="admin-center-selection-empty col-span-full text-xs text-[#8994a8]">ยังไม่มีระดับชั้น · เพิ่มรายการได้ในข้อมูลตัวเลือกของแบบฟอร์ม</span> : null}
       </div>
-      <small className="admin-center-online-hint text-[11px] leading-[1.4] text-[#8390a3]">เลือกเฉพาะระดับชั้นที่เปิดรับในรายการสอบนี้</small>
     </fieldset>
   );
 }
@@ -123,7 +121,7 @@ export function CenterCatalogContent({
     <CenterPosterSettings version={centerPosterVersion} onVersionChange={onCenterPosterVersionChange} />
     <div className="center-upload grid min-w-0 gap-2">
       <input className="absolute h-px w-px opacity-0 focus-visible:outline-2" id="center-file" type="file" accept=".xlsx" onChange={(event) => { onStageCenterFile(event.target.files?.[0]); event.target.value = ""; }} />
-      <label htmlFor="center-file" className="file-drop min-h-[92px] rounded-xl border-dashed px-3 py-3 text-center focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#6762b8]"><span className="file-drop-icon"><Icon name="upload" /></span><strong className="max-w-full break-words">{centerFile || "เลือกไฟล์ Excel ศูนย์สอบ"}</strong><small>ไฟล์ .xlsx · ต้องมีชีต Center โดยคอลัมน์ A เป็นชื่อและ B เป็นรหัส</small></label>
+      <label htmlFor="center-file" className="file-drop min-h-[92px] rounded-xl border-dashed px-3 py-3 text-center focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#6762b8]"><span className="file-drop-icon"><Icon name="upload" /></span><strong className="max-w-full break-words">{centerFile || "เลือกไฟล์ Excel ศูนย์สอบ"}</strong><small>.xlsx · ชีต Center · A: ชื่อศูนย์ · B: รหัส</small></label>
       {centerPreview ? <div className="center-import-preview grid min-w-0 gap-2 rounded-[10px] border border-[#dfe4f1] bg-[#fbfbfe] p-3 text-xs text-[#475a75]" role="status">
         <strong className="text-[#37366f]">ตัวอย่างนำเข้า: {centerPreview.centers.length} ศูนย์ที่ใช้ได้ · {centerPreview.issues.length} แถวต้องตรวจ</strong>
         {centerPreview.issues.length ? <ul className="m-0 grid max-h-[150px] gap-1 overflow-auto pl-[18px] text-[#9a6221]">{centerPreview.issues.map((issue) => <li key={`${issue.row}-${issue.code}`}>แถว {issue.row}: {issue.message}</li>)}</ul> : <p className="m-0 text-[#728099]">ไม่พบแถวที่มีปัญหา</p>}

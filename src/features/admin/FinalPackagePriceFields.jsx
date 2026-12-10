@@ -18,14 +18,14 @@ export function FinalPackagePriceFields({ exam = null, competitionId, roundType,
       code: option.code,
       label: option.label,
       ariaLabel: `ราคาแพ็กเกจ ${option.label}`,
-      placeholder: `เว้นว่างหากไม่เปิด (เช่น ${option.defaultPrice} หรือ 0)`,
+      placeholder: `เช่น ${option.defaultPrice}`,
       value: prices[option.code],
     })),
     {
       code: 'guest',
       label: 'Guest (ราคาต่อผู้ติดตาม 1 คน)',
       ariaLabel: 'ราคา Guest ต่อผู้ติดตาม 1 คน',
-      placeholder: 'เว้นว่างหากไม่รับผู้ติดตาม (เช่น 4500 หรือ 0)',
+      placeholder: 'เช่น 4500',
       value: guestValue,
     },
   ];
@@ -34,7 +34,7 @@ export function FinalPackagePriceFields({ exam = null, competitionId, roundType,
     <fieldset className="final-package-price-fields m-0 mt-1 grid min-w-0 gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5 sm:grid-cols-2">
       <legend className="px-1 text-sm font-semibold text-[#1d39a8]">ราคาแพ็กเกจ · {rType === 'FINAL_X' ? 'Final X' : 'Final'}</legend>
       <p className="col-span-full m-0 text-xs leading-relaxed text-[#5a6782]">
-        กรอกอย่างน้อย 1 ช่องเพื่อบันทึก · ช่องที่เว้นว่างจะซ่อนจากฟอร์มสมัคร · กรอก <strong>0</strong> หมายถึงเปิดให้เลือกแบบฟรี · ก่อนเปิดรับสมัครต้องตั้งราคาอย่างน้อย 1 แพ็กเกจผู้สมัคร (Competition Only, Full Student หรือ Online)
+        กรอกอย่างน้อย 1 ราคา · เว้นว่างเพื่อซ่อน · <strong>0</strong> คือฟรี<br />ก่อนเปิดรับสมัคร ให้ตั้งราคา Competition Only, Full Student หรือ Online อย่างน้อย 1 ช่อง
       </p>
       {fields.map((field) => (
         <label key={field.code} className="grid min-w-0 gap-1 text-xs font-semibold text-[#3d4f70]">

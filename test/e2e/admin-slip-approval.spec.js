@@ -17,7 +17,7 @@ test('admin opens slip, explicitly confirms inspection, and approves application
 
   // 2) Open enlarged slip dialog and confirm inspection through the real confirm-inspection API
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
-  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` });
+  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   await expect(slipDialog).toBeVisible();
 
   const [confirmResponse] = await Promise.all([
@@ -28,7 +28,7 @@ test('admin opens slip, explicitly confirms inspection, and approves application
   await expect(slipDialog).not.toBeVisible();
 
   // 3) Confirmed badge is visible and approve button is now enabled
-  await expect(page.locator('.review-slip-confirmed-badge')).toContainText(`ฉบับที่ v${fixture.slipVersion}`);
+  await expect(page.locator('.review-slip-confirmed-badge')).toHaveText('ตรวจสลิปแล้ว');
   await expect(approveButton).toBeEnabled();
 
   // 4) Click approve -> real PATCH /api/admin/applications/:id/review hits API and PostgreSQL
@@ -108,7 +108,7 @@ test('admin must open PDF slip document viewer before confirming inspection and 
   expect(pdfLoadResponse.status()).toBe(200);
   expect(pdfLoadResponse.headers()['content-type']).toContain('application/pdf');
 
-  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินโอนเงินของ ${fixture.name}` });
+  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   await expect(slipDialog).toBeVisible();
   await expect(slipDialog.locator('iframe.review-slip-dialog-pdf')).toBeVisible();
 
@@ -122,7 +122,7 @@ test('admin must open PDF slip document viewer before confirming inspection and 
   await expect(slipDialog).not.toBeVisible();
 
   // 3) Approve succeeds against real API and PostgreSQL
-  await expect(page.locator('.review-slip-confirmed-badge')).toContainText(`ฉบับที่ v${fixture.slipVersion}`);
+  await expect(page.locator('.review-slip-confirmed-badge')).toHaveText('ตรวจสลิปแล้ว');
   await expect(approveButton).toBeEnabled();
   const [approveResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/applications/${fixture.id}/review`) && response.request().method() === 'PATCH'),

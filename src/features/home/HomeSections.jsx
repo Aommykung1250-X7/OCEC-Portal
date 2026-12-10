@@ -11,7 +11,6 @@ const HERO_WAVE_PATH = "M0 24 " + Array.from({ length: HERO_DIVIDER_WAVES }, (_,
   return `Q${x + 30} 6 ${x + 60} 24 Q${x + 90} 42 ${x + 120} 24`;
 }).join(" ") + " L1440 48 L0 48 Z";
 const COMPETITION_ORDER = ["timo", "bbb", "hkimo", "hkiso", "hkico"];
-const ROUND_SHORT_LABELS = { HEAT: "รอบ Heat", FINAL: "รอบ Final", FINAL_X: "รอบ Final X" };
 const FACEBOOK_PAGES = [
   ["OCEC-TH", "https://www.facebook.com/OCECTH"],
   ["TIMO", "https://www.facebook.com/timo.thailand"],
@@ -24,7 +23,6 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
   const meta = getCompetitionDisplayMeta(featuredExam, featuredCompetition);
   const isOpen = Boolean(featuredExam?.isOpen);
   const roundType = featuredExam ? getExamRoundType(featuredExam) : "HEAT";
-  const roundText = ROUND_SHORT_LABELS[roundType] || "รอบ Heat";
   const dateParts = splitThaiDate(featuredExam?.examDate);
   const closeDateText = featuredExam?.closeDate ? `ปิดรับสมัคร ${formatThaiDate(featuredExam.closeDate)}` : "ติดตามกำหนดการเปิดรับสมัคร";
 
@@ -50,20 +48,10 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
       <h2 className="home-featured-title">{formatCompetitionRoundTitle(meta.short, featuredExam)}</h2>
       <p className="home-featured-subtitle">{meta.featuredName}</p>
       <div className="home-featured-date">
-        {dateParts ? (
-          <>
-            <strong className="home-featured-day">{dateParts.day}</strong>
-            <div className="home-featured-date-copy">
-              <span>{dateParts.monthYear}</span>
-              <small>{roundText} • Paper / Online</small>
-            </div>
-          </>
-        ) : (
-          <div className="home-featured-date-copy">
-            <span>รอประกาศวันสอบ</span>
-            <small>{roundText} • Paper / Online</small>
-          </div>
-        )}
+        {dateParts && <strong className="home-featured-day">{dateParts.day}</strong>}
+        <div className="home-featured-date-copy">
+          <span>{dateParts?.monthYear ?? "รอประกาศวันสอบ"}</span>
+        </div>
       </div>
       <p className="home-featured-close">{closeDateText}</p>
     </div>

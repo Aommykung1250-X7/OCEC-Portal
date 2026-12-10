@@ -240,7 +240,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   }
   return (
     <div className="page-stack">
-      <PageHeading eyebrow="จัดการใบสมัคร · คิวตรวจ" title="ตรวจใบสมัครและหลักฐานการชำระเงิน" description="ตรวจสอบข้อมูลผู้สมัคร รายการสอบ และยอดชำระ ก่อนอนุมัติใบสมัครหรือแจ้งปัญหาเกี่ยวกับหลักฐานการชำระเงิน" action={<span className="queue-indicator"><span />รอตรวจสอบ {pendingCount} ใบ</span>} />
+      <PageHeading title="ตรวจใบสมัคร" action={<span className="queue-indicator"><span />รอตรวจสอบ {pendingCount} ใบ</span>} />
       <div className="review-layout grid min-w-0 grid-cols-[308px_minmax(0,1fr)] items-start gap-[17px] max-[1020px]:grid-cols-[265px_minmax(0,1fr)] max-[800px]:grid-cols-1">
         <section className="surface review-queue min-w-0 overflow-hidden">
           <div className="review-queue-head flex items-center justify-between px-[15px] pb-[10px] pt-[15px]">
@@ -369,7 +369,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                   <div className="review-slip-column w-full max-w-[200px] min-w-0">
                     <button type="button" className="review-slip-preview box-border flex h-[min(400px,70dvh)] min-h-0 max-h-[400px] w-full max-w-[200px] items-center justify-center overflow-hidden rounded-[10px] border border-[#d7e2f6] bg-[#f4f7fd] p-[5px] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8] disabled:cursor-not-allowed disabled:opacity-75" aria-label={"ขยายดูหลักฐานการชำระเงินของ " + selected.candidate} title="เลือกเพื่อขยายดูหลักฐานการชำระเงิน" disabled={!selectedSlipDataUrl && !canOpenPdfDialog && backendEnabled} onClick={() => setSlipPreviewOpen(true)}>
                       {selectedSlipDataUrl && selectedSlipType.startsWith("image/") ? <img className="review-slip-image block h-auto max-h-full max-w-full w-auto flex-[0_1_auto] object-contain" src={selectedSlipDataUrl} alt={"หลักฐานการชำระเงินโอนเงินของ " + selected.candidate} />
-                        : selectedSlipType === "application/pdf" && (selectedSlipDataUrl || canOpenPdfDialog) ? <span className="review-slip-pdf-card grid min-h-full place-content-center justify-items-center gap-[5px] text-[#1d39a8]"><Icon name="file" size={25} /><strong className="text-[15px]">PDF</strong><small className="text-[11px] text-[#5a6782]">คลิกเพื่อเปิดดูเอกสาร PDF ฉบับเต็มก่อนยืนยัน</small></span>
+                        : selectedSlipType === "application/pdf" && (selectedSlipDataUrl || canOpenPdfDialog) ? <span className="review-slip-pdf-card grid min-h-full place-content-center justify-items-center gap-[5px] text-[#1d39a8]"><Icon name="file" size={25} /><strong className="text-[15px]">PDF</strong><small className="text-[11px] text-[#5a6782]">เปิดดู PDF</small></span>
                           : backendEnabled ? <span className="review-slip-empty"><Icon name="info" /><strong>ไม่พบไฟล์หลักฐานการชำระเงินใน Portal</strong><small>ตรวจสอบไฟล์บน Google Drive</small></span> : <DemoTransferSlip application={selected} amount={expectedTransferAmount} />}
                     </button>
                     {slipLoadError ? <small className="review-slip-load-error">{slipLoadError}</small> : null}
@@ -378,7 +378,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                         {hasConfirmedSlip ? (
                           <div className="review-slip-confirmed-badge flex items-center gap-1.5 rounded-lg border border-[#b9e4c9] bg-[#eefaf2] px-2.5 py-2 text-xs font-semibold text-[#1f6b3b]">
                             <Icon name="check" size={14} />
-                            <span>ยืนยันการตรวจหลักฐานแล้ว (ฉบับที่ v{verifiedSlipVersion})</span>
+                            <span>ตรวจสลิปแล้ว</span>
                           </div>
                         ) : isPdfSlip ? (
                           <Button
@@ -411,9 +411,9 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
             </div>
             <details className="review-history-collapsible"><summary>ประวัติการแก้ไข · {(selected.changeHistory || []).length} ครั้ง</summary>{selected.changeHistory?.length ? <div className="review-history-list">{selected.changeHistory.map((entry) => <article className="review-history-entry" key={entry.id}><div className="review-history-meta"><strong>{entry.editor}</strong><time>{entry.at}</time></div><div className="review-history-changes">{entry.changes.map((change, index) => <div key={`${entry.id}-${index}`}><span>{change.label}</span><div><del>{change.oldValue || "—"}</del><Icon name="arrow" size={13} /><strong>{change.newValue || "—"}</strong></div></div>)}</div></article>)}</div> : <p className="review-history-empty">ยังไม่มีประวัติการแก้ไข</p>}</details>
             <div className="review-actions mt-[9px] flex items-center justify-between gap-3 border-t border-[#e8eef8] pt-[9px] max-[800px]:items-stretch max-[800px]:flex-col">
-              <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasConfirmedSlip ? "ใบสมัครอนุมัติแล้ว · พร้อมยืนยันยอดชำระเพิ่ม" : isPdfSlip ? "ใบสมัครอนุมัติแล้ว · เปิดดูไฟล์ PDF และกดยืนยันการตรวจก่อน" : "ใบสมัครอนุมัติแล้ว · เปิดดูและกดยืนยันการตรวจหลักฐานยอดชำระเพิ่มก่อน") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "ยังเปิดหลักฐานการชำระเงินไม่ได้ จึงยังอนุมัติไม่ได้" : !hasConfirmedSlip ? (isPdfSlip ? "กรุณาเปิดดูไฟล์ PDF ฉบับเต็มและกดยืนยันการตรวจก่อนอนุมัติ" : "โปรดกดยืนยันว่าตรวจหลักฐานการชำระเงินแล้วก่อนอนุมัติ") : "ยืนยันการตรวจหลักฐานแล้ว · พร้อมอนุมัติใบสมัคร"}</small></div>
+              <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasConfirmedSlip ? "พร้อมยืนยันยอดชำระเพิ่ม" : isPdfSlip ? "เปิด PDF แล้วกดยืนยันการตรวจ" : "ยืนยันการตรวจสลิปยอดชำระเพิ่ม") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "เปิดสลิปไม่ได้" : !hasConfirmedSlip ? (isPdfSlip ? "เปิด PDF แล้วกดยืนยันการตรวจ" : "ยืนยันการตรวจสลิปก่อนอนุมัติ") : "พร้อมอนุมัติใบสมัคร"}</small></div>
               <div className="review-action-buttons flex flex-col items-end gap-2 max-[800px]:items-stretch">
-                {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>ส่งเทมเพลตแจ้งปัญหาหลักฐานการชำระเงิน</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
+                {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>แจ้งปัญหาสลิป</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
                 <div className="review-decision-buttons grid w-full max-w-[360px] grid-cols-2 gap-2 max-[800px]:max-w-full">
                   <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" || selected.status === "rejected" ? "col-start-2" : ""}`} icon="check" disabled={(selected.status === "confirmed" && !pendingAdditionalPayment) || Boolean(selected.slipIssue) || !hasReviewableSlip} onClick={() => onApprove(selected.id, selectedPayment?.id, verifiedSlipId, verifiedSlipVersion)} title={!hasReviewableSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
                   {selected.status !== "confirmed" && selected.status !== "rejected" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={() => setRejectApplicationId(selected.id)}>ไม่อนุมัติใบสมัคร</Button> : null}
@@ -429,10 +429,9 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-label="ยืนยันการลบใบสมัคร">
           <div className="grid w-full max-w-md gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl">
             <div>
-              <p className="eyebrow m-0">ลบใบสมัคร (แยกจากสถานะไม่อนุมัติ)</p>
               <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">ลบใบสมัครของ {deleteTarget.candidate}</h3>
               <p className="m-0 mt-1.5 text-xs leading-relaxed text-[#5a6782]">
-                ใบสมัครที่ถูกลบจะไม่แสดงในรายการใบสมัครและจะไม่ถูกนำมาออกเลขประจำตัวสอบ Heat (ต่างจากการ “ไม่อนุมัติ” ซึ่งยังคงอยู่ในคิวออกเลขสอบ)
+                นำใบสมัครออกจากรายการและคิวออกเลขสอบ Heat
               </p>
             </div>
             <label className="grid gap-1.5 text-xs font-semibold text-[#3d4f70]">

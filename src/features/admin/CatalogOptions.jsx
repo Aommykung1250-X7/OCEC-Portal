@@ -58,7 +58,7 @@ export function CatalogOptions({
       <AdminFormOptionAccordion
         id="payment-accounts-settings"
         title="บัญชีรับชำระเงิน"
-        description="เลือกบัญชีรับโอนแยกตามกลุ่มฟอร์ม Heat (รายบุคคล/โรงเรียน) และ Final / Final X"
+        description="เลือกบัญชีสำหรับแต่ละแบบฟอร์ม"
         count={`${paymentAccounts.filter((account) => account.active !== false).length} บัญชี`}
         panelClassName="admin-payment-accounts"
       >
@@ -138,7 +138,7 @@ export function CatalogOptions({
                 </article>
               );
             })}
-            {!paymentAccounts.length ? <p className="m-0 rounded-lg border border-dashed border-[#d7dce6] bg-white p-3 text-xs text-[#64748b]">ยังไม่มีบัญชีรับชำระเงิน · โปรดเพิ่มบัญชีด้านล่าง</p> : null}
+            {!paymentAccounts.length ? <p className="m-0 rounded-lg border border-dashed border-[#d7dce6] bg-white p-3 text-xs text-[#64748b]">ยังไม่มีบัญชีรับชำระเงิน</p> : null}
           </div>
 
           <form
@@ -191,7 +191,7 @@ export function CatalogOptions({
 
       <AdminFormOptionAccordion
         title="ข้อสอบเก่าและราคา"
-        description="จัดการรายการข้อสอบเก่า ราคา และสถานะการขาย"
+        description="ตั้งราคาและเปิดขาย"
         count={`${pastPaperCatalog.length} รายการ`}
         panelClassName="admin-papers-catalog"
       >
@@ -285,7 +285,7 @@ export function CatalogOptions({
 
       <AdminFormOptionAccordion
         title="ศูนย์สอบกลาง"
-        description="นำเข้า แก้ไข และจัดการสถานะศูนย์สอบ"
+        description="เพิ่มหรือนำเข้าศูนย์สอบ"
         count={`${centerCatalog.length + (centerCatalog.some(isOnlineCenter) ? 0 : 1)} ศูนย์`}
         panelClassName="centers-card"
       >
@@ -312,15 +312,11 @@ export function CatalogOptions({
 
       <AdminFormOptionAccordion
         title="รายการสอบทั้งหมด"
-        description="จัดการชื่อรายการสอบ (ระดับชั้นของแต่ละรายการสอบผูกจากฐานข้อมูลโดยอัตโนมัติ)"
+        description="จัดการชื่อรายการสอบ"
         count={`${competitionCatalog.length} รายการ`}
         panelClassName="admin-competitions-catalog"
       >
         <div className="grid min-w-0 gap-3.5">
-          <p className="m-0 flex items-center gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] px-3 py-2 text-xs text-[#3d4f70]">
-            <Icon name="info" size={15} />
-            <span>ระดับชั้นของแต่ละรายการสอบ (BBB / TIMO / HKIMO, HKISO, HKICO) กำหนดไว้ในฐานข้อมูลและผูกให้อัตโนมัติเมื่อสร้างรอบสอบ</span>
-          </p>
           <div className="catalog-competition-list grid gap-2.5">
             {competitionCatalog.map((competition) => (
               <div className={`catalog-competition-row grid grid-cols-1 gap-2 rounded-[11px] border border-[#e2e8f4] bg-white p-3 sm:grid-cols-[110px_minmax(0,1fr)_auto] sm:items-center${competition.active === false ? " opacity-60" : ""}`} key={competition.id}>

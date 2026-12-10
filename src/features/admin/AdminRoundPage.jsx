@@ -355,7 +355,7 @@ export function AdminRoundPage({
 
   async function deactivateCenter(center) {
     if (isOnlineCenter(center)) { notify("ศูนย์ Online : Home Base เป็นค่าเริ่มต้นและลบไม่ได้"); return; }
-    if (!await confirmAction({ title: "ปิดใช้งานศูนย์สอบ?", message: `ศูนย์สอบ ${center.name} จะถูกนำออกจากรายการสอบที่ใช้อยู่`, confirmLabel: "ปิดใช้งาน", tone: "danger" })) return;
+    if (!await confirmAction({ title: "ปิดใช้งานศูนย์สอบ?", message: `นำ ${center.name} ออกจากรอบที่ใช้ศูนย์นี้`, confirmLabel: "ปิดใช้งาน", tone: "danger" })) return;
     setCenterCatalog((current) => current.map((item) => item.id === center.id ? { ...item, active: false } : item));
     examCatalog.forEach((exam) => onUpdateExam?.(exam.id, { centerIds: (exam.centerIds || []).filter((id) => id !== center.id) }));
   }
@@ -640,9 +640,8 @@ export function AdminRoundPage({
     return (
       <div className="page-stack">
         <PageHeading
-          eyebrow="จัดการระบบ · ข้อมูลตัวเลือกในแบบฟอร์ม"
-          title="ข้อมูลตัวเลือกในแบบฟอร์มและบัญชีรับชำระเงิน"
-          description="จัดการรายการสอบ ศูนย์สอบ ข้อสอบเก่า และบัญชีรับโอนเงินแยกตามฟอร์ม Heat และ Final / Final X (ระดับชั้นกำหนดในฐานข้อมูล และตารางไซซ์เสื้อจัดการแยกรายรอบ)"
+          title="ข้อมูลตัวเลือกในแบบฟอร์ม"
+          description="จัดการรายการสอบ ศูนย์สอบ ข้อสอบเก่า และบัญชีรับโอนเงินแยกตามฟอร์ม Heat และ Final / Final X"
           action={catalogSaveState?.status === "conflict" ? (
             <Button variant="outline" icon="sync" onClick={onReloadCatalog}>โหลดข้อมูลล่าสุด</Button>
           ) : null}
@@ -713,9 +712,7 @@ export function AdminRoundPage({
   return (
     <div className="page-stack">
       <PageHeading
-        eyebrow="จัดการรอบสอบ · Pearl & Cobalt"
         title="รายการสอบและกำหนดการ"
-        description="สร้างรายการสอบประจำปีครั้งเดียว แล้วตั้งค่า Heat, Final และ Final X แยกตามกำหนดการและสถานะจริงจากระบบ"
         action={
           <div className="flex flex-wrap items-center gap-2">
             {catalogSaveState?.status === "conflict" ? (
@@ -763,7 +760,7 @@ export function AdminRoundPage({
             <Icon name="calendar" size={22} />
           </span>
           <strong className="text-base font-bold text-[#0f1b44]">ยังไม่มีรายการสอบในหมวดนี้</strong>
-          <p className="m-0 max-w-md text-sm text-[#5a6782]">กดปุ่ม “สร้างรายการสอบประจำปี” เพื่อเตรียมรอบ Heat และ Final (รวม Final X สำหรับ BBB) เป็นร่างพร้อมตั้งค่าในหน้าเดียว</p>
+          <p className="m-0 max-w-md text-sm text-[#5a6782]">สร้างรายการสอบประจำปีเพื่อเริ่มตั้งค่ารอบสอบ</p>
           <Button icon="plus" onClick={openYearlyModal}>
             สร้างรายการสอบประจำปี
           </Button>
@@ -775,7 +772,6 @@ export function AdminRoundPage({
         <section className="grid gap-4" aria-label={`จัดการรอบสอบ ${activeGroup.short} ปี ${activeGroup.year}`}>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e2e8f4] bg-white px-5 py-4 shadow-portal-card">
             <div>
-              <p className="eyebrow m-0">การจัดการรายการสอบประจำปี</p>
               <h2 className="m-0 mt-1 text-xl font-bold text-[#0f1b44]">
                 {activeGroup.short} · {activeGroup.year} <span className="text-sm font-medium text-[#5a6782]">({activeGroup.name})</span>
               </h2>
@@ -991,15 +987,10 @@ export function AdminRoundPage({
             >
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8eef8] pb-4">
                 <div>
-                  <p className="eyebrow m-0">ตั้งค่ารอบสอบ · {activeGroup.short} · {activeGroup.year}</p>
+                  <p className="eyebrow m-0">{activeGroup.short} · {activeGroup.year}</p>
                   <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">
                     {roundDisplayTitle(editingRoundType)}
                   </h3>
-                  <p className="m-0 mt-1 text-xs text-[#5a6782]">
-                    {editingRoundType === "HEAT"
-                      ? "กำหนดการ วันสอบ ศูนย์สอบ และราคาสำหรับรอบ Heat (ชุดระดับชั้นใช้ตามฐานข้อมูลโดยอัตโนมัติ)"
-                      : "กำหนดการ วันสอบ ชื่อสถานที่จัดสอบ แพ็กเกจและราคา และรูปตารางไซซ์เสื้อสำหรับรอบนี้"}
-                  </p>
                 </div>
                 <Button variant="text" icon="close" onClick={closeRoundEditor}>ปิดฟอร์ม</Button>
               </div>
@@ -1103,7 +1094,7 @@ export function AdminRoundPage({
                 <>
                   <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
                     <strong className="text-sm font-bold text-[#1d39a8]">2. สถานที่จัดสอบและแพ็กเกจ</strong>
-                    <Field label="ชื่อสถานที่จัดสอบ" required hint="แสดงให้ผู้สมัครเห็นในแบบฟอร์มสมัครรอบ Final / Final X (ไม่มีช่องเลือกศูนย์สอบ)">
+                    <Field label="ชื่อสถานที่จัดสอบ" required hint="แสดงในแบบฟอร์มสมัคร">
                       <input
                         value={roundDraft.venueName || ""}
                         placeholder="เช่น โรงแรมเซ็นทารา แกรนด์ แอท เซ็นทรัลเวิลด์ หรือ Hong Kong Convention Centre"
@@ -1200,7 +1191,6 @@ export function AdminRoundPage({
           <form className="grid w-full max-w-lg gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl" onSubmit={submitYearlyCreate} noValidate>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="eyebrow m-0">เตรียมรอบสอบประจำปี</p>
                 <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">สร้างรายการสอบประจำปี</h3>
               </div>
               <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" onClick={() => setYearlyModalOpen(false)} />
@@ -1232,13 +1222,13 @@ export function AdminRoundPage({
             </div>
 
             {yearlyYearValid ? <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">
-              <strong className="text-xs font-semibold text-[#1e3570]">รอบสอบที่จะเตรียมให้ (เริ่มต้นเป็น “ร่าง” ยังไม่เปิดรับสมัคร)</strong>
+              <strong className="text-xs font-semibold text-[#1e3570]">รอบสอบที่จะสร้าง</strong>
               <ul className="m-0 grid gap-1.5 pl-4 text-xs text-[#0f1b44]">
                 {yearlyPreviewRounds.map((round) => (
                   <li key={round.type}>
                     <strong>{round.label}</strong>{" "}
                     <span className={round.exists ? "text-[#5a6782]" : "font-semibold text-[#1d39a8]"}>
-                      {round.exists ? "— มีอยู่แล้ว (รักษาข้อมูลเดิม)" : "— สร้างใหม่เป็นร่าง"}
+                      {round.exists ? "— มีอยู่แล้ว" : "— ฉบับร่าง"}
                     </span>
                   </li>
                 ))}

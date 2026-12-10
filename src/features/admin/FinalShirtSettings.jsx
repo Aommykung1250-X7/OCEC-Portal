@@ -41,7 +41,7 @@ export function FinalShirtSettings({ images = {}, onImagesChange }) {
 
   return <section className="final-shirt-settings grid min-w-0 gap-3" aria-label="ตั้งค่าเสื้อรอบ Final">
     <p className="m-0 text-xs leading-relaxed text-ocec-muted">ไซซ์ที่กำหนด: {FINAL_SHIRT_SIZES.join(", ")} · ใช้สำหรับรอบ Final และ Final X</p>
-    <p className="m-0 text-xs leading-relaxed text-ocec-muted">ภาพทั้งสองช่องไม่บังคับ ใช้ร่วมกันสำหรับรอบ Final และ Final X ทุกรายการสอบ ผู้สมัครเลือกไซซ์ได้แม้ไม่มีภาพประกอบ</p>
+    <p className="m-0 text-xs leading-relaxed text-ocec-muted">ภาพเป็นตัวเลือกสำหรับ Final และ Final X</p>
     <FinalShirtImages images={images} />
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">{Object.entries(FINAL_SHIRT_IMAGE_LABELS).map(([kind,label]) => <div key={kind} className="grid min-w-0 gap-2 rounded-lg border border-ocec-border bg-white p-3">
       <strong className="text-sm text-ocec-brand">{label} (ไม่บังคับ)</strong>
@@ -54,7 +54,7 @@ export function FinalShirtSettings({ images = {}, onImagesChange }) {
         {images[kind] ? <Button variant="text" icon="close" disabled={busy} onClick={() => save(kind,null,true)}>ลบ{label}</Button> : null}
       </div>
     </div>)}</div>
-    <small className="text-xs text-ocec-muted">รองรับ PNG, JPG และ WebP · ไม่เกิน 5 MB ต่อภาพ · บันทึกภาพทันที</small>
+    <small className="text-xs text-ocec-muted">PNG, JPG หรือ WebP ไม่เกิน 5 MB ต่อภาพ · บันทึกทันที</small>
     {status ? <p className="m-0 text-xs font-semibold text-[#116545]" role="status" aria-live="polite">{status}</p> : null}
     {error ? <p className="m-0 text-xs font-semibold text-[#a83f55]" role="alert">{error}</p> : null}
   </section>;
