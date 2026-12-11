@@ -1,3 +1,4 @@
+import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { routeUrlFor } from "../../routes.js";
 import { getApplicationCompetitionFormat } from "../applications/applicationUtils.js";
@@ -25,11 +26,12 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
     { id: "admin-sheets", icon: "sync", tone: "blue", title: "คิวอีเมลและ Google Sheets", detail: "", count: null },
   ];
   const byYear = Object.values(examCatalog.reduce((groups, item) => {
-    groups[item.year] ||= { year: item.year, total: 0, open: 0 };
-    groups[item.year].total += 1;
-    groups[item.year].open += item.isOpen ? 1 : 0;
+    const year = formatGregorianCompetitionYear(item.year);
+    groups[year] ||= { year, open: 0, total: 0 };
+    groups[year].total += 1;
+    groups[year].open += item.isOpen ? 1 : 0;
     return groups;
-  }, {}));
+  }, {})).sort((left, right) => compareCompetitionYearsDescending(left.year, right.year));
   const totalDue = pendingApps.reduce((sum, item) => {
     const payments = pendingPaymentsFor(item);
     return sum + (payments.length

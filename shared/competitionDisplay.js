@@ -14,6 +14,10 @@ export function formatGregorianCompetitionYear(value) {
   return String(year >= 2400 ? year - 543 : year);
 }
 
+export function compareCompetitionYearsDescending(left, right) {
+  return Number(formatGregorianCompetitionYear(right)) - Number(formatGregorianCompetitionYear(left));
+}
+
 export function formatCompetitionRoundTitle(name, exam) {
   if (!exam) return name;
   const type = getExamRoundType(exam);

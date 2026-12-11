@@ -1,7 +1,7 @@
 import { FinalBookingSummary } from '../applications/FinalBookingSummary.jsx';
 import { useEffect, useState } from "react";
 import { Button, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
-import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
+import { compareCompetitionYearsDescending, formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import {
   getApplicationCompetitionCenter,
   getApplicationCompetitionExamEmail,
@@ -80,7 +80,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const examRoundOptions = [...new Map(
     applications.flatMap((item) => getApplicationExamRoundOptions(item).map((option) => [option.key, option])),
   ).values()].sort((left, right) => {
-    const yearDelta = Number(right.year || 0) - Number(left.year || 0);
+    const yearDelta = compareCompetitionYearsDescending(left.year, right.year);
     return yearDelta || left.label.localeCompare(right.label, "en");
   });
   const filteredApplications = scopedApplications.filter((item) => {
@@ -280,7 +280,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
               <div>
                 <p className="eyebrow">{selected.kind} · {selected.source === "school" ? "ส่งผ่านโรงเรียน" : "สมัครด้วยตนเอง"}</p>
                 <h2>{selected.candidate}</h2>
-                <span>{selected.school}{selected.batchId ? ` · ชุด ${selected.batchId}` : ""}</span>
+                {selected.batchId ? <span>ชุด {selected.batchId}</span> : null}
               </div>
               <div className="review-detail-actions flex flex-wrap items-center justify-between gap-2 max-[800px]:w-full">
                 <StatusBadge status={selected.status} />
@@ -307,13 +307,24 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                   <div><strong>ข้อมูลผู้สมัคร</strong><small>ใบสมัคร OC-{selected.year}-{selected.id.toUpperCase()}</small></div>
                   <time className="review-submitted-at" dateTime={submittedAtISO || undefined}><Icon name="clock" size={14} /><span><small>สมัครเมื่อ</small><strong>{submittedAtLabel}</strong></span></time>
                 </div>
-                <div className="review-copy-grid mt-[9px] grid grid-cols-4 gap-2 max-[800px]:grid-cols-2 max-[540px]:grid-cols-1">
-                  {[["ชื่อ", firstName], ["นามสกุล", lastName], ["หมายเลขโทรศัพท์", getApplicationPhone(selected)], ["รหัสประจำตัว", candidateExamNumber || "ยังไม่กำหนด"], ["อีเมล", selected.contactEmail]].map(([label, value]) => (
-                    <div className={`review-copy-field grid min-h-[42px] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-lg border border-[#e6ecf8] bg-[#f8fafe] px-[7px] py-[5px]${label === "อีเมล" ? " review-copy-email col-span-full" : ""}`} key={label}>
-                      <span className="col-span-full text-[10px] leading-[1.2] text-[#64748b]">{label}</span><strong className={`min-w-0 text-[13px] font-[650] text-[#0f1b44] ${label === "อีเมล" ? "overflow-visible whitespace-normal [overflow-wrap:anywhere] leading-[1.4]" : "truncate"}`} title={value}>{value || "—"}</strong>
-                      {(label !== "รหัสประจำตัว" || candidateExamNumber) ? <button type="button" className="review-copy-button grid h-[29px] w-[29px] place-items-center rounded-[7px] border border-[#d7e2f6] bg-white text-[#1d39a8] max-[800px]:h-11 max-[800px]:w-11 enabled:hover:border-[#1d39a8] enabled:hover:bg-[#eef3fc] disabled:cursor-not-allowed disabled:bg-[#f4f5f7] disabled:text-[#a5a9b3]" aria-label={`คัดลอก${label}`} title={`คัดลอก${label}`} disabled={!value} onClick={() => copyApplicantField(label, value)}><Icon name="copy" size={14} /></button> : null}
-                    </div>
-                  ))}
+                <div className="review-copy-grid mt-[9px] grid grid-cols-4 gap-2">
+                  {[
+                    ["ชื่อ", firstName],
+                    ["นามสกุล", lastName],
+                    ["หมายเลขโทรศัพท์", getApplicationPhone(selected)],
+                    ["รหัสประจำตัว", candidateExamNumber || "ยังไม่กำหนด"],
+                    ["อีเมล", selected.contactEmail],
+                    ["โรงเรียน", selected.school],
+                  ].map(([label, value]) => {
+                    const isWideField = label === "อีเมล" || label === "โรงเรียน";
+                    return (
+                      <div className={`review-copy-field grid min-h-[42px] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-lg border border-[#e6ecf8] bg-[#f8fafe] px-[7px] py-[5px] ${isWideField ? "col-span-2" : "col-span-4 min-[541px]:col-span-2 min-[801px]:col-span-1"}`} key={label}>
+                        <span className="col-span-full text-[10px] leading-[1.2] text-[#64748b]">{label}</span>
+                        <strong className={`min-w-0 text-[13px] font-[650] text-[#0f1b44] ${isWideField ? "whitespace-normal [overflow-wrap:anywhere] leading-[1.4]" : "truncate"}`} title={value}>{value || "—"}</strong>
+                        {label !== "โรงเรียน" && (label !== "รหัสประจำตัว" || candidateExamNumber) ? <button type="button" className="review-copy-button grid h-[29px] w-[29px] place-items-center rounded-[7px] border border-[#d7e2f6] bg-white text-[#1d39a8] max-[800px]:h-11 max-[800px]:w-11 enabled:hover:border-[#1d39a8] enabled:hover:bg-[#eef3fc] disabled:cursor-not-allowed disabled:bg-[#f4f5f7] disabled:text-[#a5a9b3]" aria-label={`คัดลอก${label}`} title={`คัดลอก${label}`} disabled={!value} onClick={() => copyApplicantField(label, value)}><Icon name="copy" size={14} /></button> : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
               <section className="review-exam-panel col-start-1 min-w-0 rounded-[14px] border border-[#e2e8f4] bg-white px-[15px] py-[13px]" aria-label="รายละเอียดการสมัคร">

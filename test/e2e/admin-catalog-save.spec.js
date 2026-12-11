@@ -36,6 +36,32 @@ test('center catalog changes save and remain available after reload', async ({ p
   await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Browser Test Center' })).toHaveValue('998');
 });
 
+test('admin can cancel or permanently delete an unused center', async ({ page }) => {
+  await formOptionsPage(page);
+  let centers = await openAccordion(page, 'ศูนย์สอบกลาง');
+  await centers.getByLabel('รหัสศูนย์สอบใหม่').fill('978');
+  await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Mistyped Test Center');
+  const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
+  await centers.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
+  await saved;
+  const row = centers.locator('.center-row-editable').filter({ has: page.getByLabel('รหัสศูนย์สอบ Mistyped Test Center', { exact: true }) });
+  const remove = row.getByRole('button', { name: 'ลบ', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'ลบศูนย์สอบ?' });
+  await remove.click();
+  await expect(dialog).toContainText('Mistyped Test Center');
+  await dialog.getByRole('button', { name: 'ยกเลิก' }).click();
+  await expect(row).toBeVisible();
+
+  await remove.click();
+  const deleted = page.waitForResponse((response) => response.url().endsWith('/api/admin/centers/center-978') && response.request().method() === 'DELETE');
+  await dialog.getByRole('button', { name: 'ลบศูนย์สอบ', exact: true }).click();
+  expect((await deleted).status()).toBe(200);
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  centers = await openAccordion(page, 'ศูนย์สอบกลาง');
+  await expect(centers.getByLabel('รหัสศูนย์สอบ Mistyped Test Center', { exact: true })).toHaveCount(0);
+});
+
 test('payment account selection saves only the chosen account and survives reload', async ({ page }) => {
   await formOptionsPage(page);
   let section = await openAccordion(page, 'บัญชีรับชำระเงิน');
@@ -77,11 +103,12 @@ test('competition choice edits save to the catalog and load into the round form'
   await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
   const dialog = page.getByRole('dialog', { name: 'สร้างรายการสอบประจำปี' });
   await expect(dialog.getByLabel('รายการสอบ')).toContainText('TIMO-QA');
+  await expect(dialog.getByLabel('รายการสอบ')).toHaveCSS('background-position', 'calc(100% - 14px) 50%');
 });
 
 test('round edit keeps dirty changes after a failed save and persists on retry', async ({ page }) => {
   await roundsPage(page);
-  await page.getByRole('button', { name: 'HKICO · 2569' }).click();
+  await page.getByRole('button', { name: 'HKICO · 2026' }).click();
   const card = page.locator('[id="admin-exam-hkico-heat-2569"]');
   await card.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   const editor = page.locator('.admin-single-round-editor');
@@ -102,7 +129,7 @@ test('round edit keeps dirty changes after a failed save and persists on retry',
   await saved;
 
   await page.reload();
-  await page.getByRole('button', { name: 'HKICO · 2569' }).click();
+  await page.getByRole('button', { name: 'HKICO · 2026' }).click();
   await page.locator('[id="admin-exam-hkico-heat-2569"]').getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   await expect(page.locator('.admin-single-round-editor').getByLabel('ราคา Paper-Based (บาท)')).toHaveValue('899');
 });
@@ -112,7 +139,12 @@ test('admin can add an exam round and close an open round with confirmation', as
   await page.getByRole('button', { name: 'สร้างรายการสอบประจำปี' }).click();
   const dialog = page.getByRole('dialog', { name: 'สร้างรายการสอบประจำปี' });
   await dialog.getByLabel('รายการสอบ').selectOption('timo');
-  await dialog.getByLabel('ปีการศึกษา').fill('2570');
+  const yearInput = dialog.getByLabel('ปีการศึกษา');
+  const create = dialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' });
+  await yearInput.fill('2570');
+  await create.click();
+  await expect(yearInput).toHaveAttribute('aria-invalid', 'true');
+  await yearInput.fill('2027');
   const created = page.waitForResponse((response) => response.url().endsWith('/api/admin/exams/yearly') && response.request().method() === 'POST' && response.ok());
   await dialog.getByRole('button', { name: 'สร้างและไปหน้าจัดการรอบ' }).click();
   await created;
@@ -120,7 +152,7 @@ test('admin can add an exam round and close an open round with confirmation', as
   await expect(page.locator('[data-round-type="HEAT"]')).toContainText('ร่าง');
   await expect(page.locator('[data-round-type="FINAL"]')).toContainText('ร่าง');
 
-  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.getByRole('button', { name: 'BBB · 2026' }).click();
   const existingRound = page.locator('[id="admin-exam-bbb-heat-2569"]');
   const closed = page.waitForResponse((response) => response.url().endsWith('/api/admin/exams/bbb-heat-2569') && response.request().method() === 'PATCH' && response.ok());
   await existingRound.getByRole('button', { name: 'ปิดรับตอนนี้', exact: true }).click();

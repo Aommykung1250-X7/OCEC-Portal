@@ -102,7 +102,7 @@ test('TIMO offers only its two onsite packages and the new form stays within mob
 test('admin edits round-specific package and Guest prices instead of format prices',async({page})=>{
   const fixture=await createSchoolFinalFixture();
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
-  await page.getByRole('button',{name:'BBB · 2569'}).click();
+  await page.getByRole('button',{name:'BBB · 2026'}).click();
   const card=page.locator(`[id="admin-exam-${fixture.roundId}"]`);
   await expect(card).toBeVisible();
   await card.getByRole('button',{name:'ตั้งค่ารอบ',exact:true}).click();
@@ -116,7 +116,7 @@ test('admin edits round-specific package and Guest prices instead of format pric
   const saved=page.waitForResponse(response=>response.url().endsWith(`/api/admin/exams/${fixture.roundId}`)&&response.request().method()==='PATCH'&&response.ok());
   await editor.getByRole('button',{name:'ยืนยันกำหนดการ',exact:true}).click();await saved;
   await page.reload();
-  await page.getByRole('button',{name:'BBB · 2569'}).click();
+  await page.getByRole('button',{name:'BBB · 2026'}).click();
   await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button',{name:'ตั้งค่ารอบ',exact:true}).click();
   await expect(page.locator('.final-package-price-fields').getByLabel('ราคาแพ็กเกจ Full Student (สอบและเข้าร่วมรับรางวัล)',{exact:true})).toHaveValue('8900');
   await expect(page.locator('.final-package-price-fields').getByLabel('ราคา Guest ต่อผู้ติดตาม 1 คน',{exact:true})).toHaveValue('4700');
@@ -125,7 +125,7 @@ test('admin edits round-specific package and Guest prices instead of format pric
 test('unified Final 4-field pricing: validates blank/Guest-only, shows only configured packages (0=ฟรี), hides blank/Guest, and blocks unconfigured API submits', async ({ page }) => {
   const fixture = await createSchoolFinalFixture();
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
-  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.getByRole('button', { name: 'BBB · 2026' }).click();
   const card = page.locator(`[id="admin-exam-${fixture.roundId}"]`);
   await card.getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   const editor = page.locator('.admin-single-round-editor');
@@ -203,7 +203,7 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
 
   // 4. Switch round to Full Student = 7900 + Guest = 4500 only -> candidate sees ONLY Full Student + Guest add-on
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
-  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.getByRole('button', { name: 'BBB · 2026' }).click();
   await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   await compInput.fill('');
   await fullInput.fill('7900');

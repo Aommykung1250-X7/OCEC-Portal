@@ -224,7 +224,7 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   const filters = page.locator('.admin-mock-filters');
   await expect(filters.getByText('โรงเรียน')).toHaveCount(0);
   await filters.locator('select').nth(0).selectOption('BBB');
-  await filters.locator('select').nth(1).selectOption('2569');
+  await filters.locator('select').nth(1).selectOption({ label: '2026' });
   await filters.locator('select').nth(2).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   await filters.getByLabel('วันที่เริ่มต้น').fill(today);
@@ -252,5 +252,6 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
   const sheets = await readXlsxFile(await readFile(await download.path()));
   expect(sheets[0].data).toHaveLength(2);
   expect(sheets[0].data[1]).toContain(fixture.name);
+  expect(sheets[0].data[1].at(-1)).toBe('2026');
   expect(sheets[0].data[1].some((cell) => String(cell).includes(fixture.paperTitle))).toBeTruthy();
 });

@@ -1,3 +1,4 @@
+import { formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useRef, useState } from "react";
 import { BrandMark, Button, GoogleMark, Icon, PageHeading, ProfileAvatar } from "../../components/ui/index.jsx";
 
@@ -160,7 +161,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
         </div>
         {!isAdmin ? <div className="round-switch">
           <span className="round-icon"><Icon name="calendar" size={17} /></span>
-          <div><span>รอบการสอบ</span><strong>{activeYear ? `ประจำปี ${activeYear}` : "ยังไม่กำหนดปี"}</strong></div>
+          <div><span>รอบการสอบ</span><strong>{activeYear ? `ประจำปี ${formatGregorianCompetitionYear(activeYear)}` : "ยังไม่กำหนดปี"}</strong></div>
           <span className="round-caret">⌄</span>
         </div> : null}
         <nav id={isAdmin ? "admin-sidebar-nav" : undefined} className={isAdmin ? "min-h-0 flex-1 overflow-y-auto" : ""} aria-label={persona === "admin" ? "จัดการระบบ" : "เมนูหลัก"}>
@@ -357,7 +358,7 @@ export function Topbar({ title, persona, setPersona, menuOpen, setMenuOpen, navi
         <div className={`breadcrumb ${persona === "admin" ? "flex min-w-0 items-center gap-[9px] text-xs text-[#6a7a99] max-[800px]:gap-1.5 max-[600px]:gap-0" : ""}`}><span className={persona === "admin" ? "max-[600px]:hidden" : ""}>OCEC Portal</span><Icon className={persona === "admin" ? "max-[600px]:hidden" : ""} name="chevron" size={14} /><strong className={persona === "admin" ? "text-[13px] font-semibold text-[#0f1b44]" : ""}>{title}</strong></div>
       </div>
       <div className={`topbar-actions ${persona === "admin" ? "flex min-w-0 items-center gap-3 max-[800px]:gap-2 max-[600px]:gap-1.5" : ""}`}>
-        <span className={`topbar-round ${persona === "admin" ? "border-[#d7e2f6] bg-[#eef3fc] text-[#1d39a8] max-[800px]:hidden" : ""}`}><span className="online-dot" />{activeYear ? `รอบสอบ ${activeYear}` : "รอบสอบ"}</span>
+        <span className={`topbar-round ${persona === "admin" ? "border-[#d7e2f6] bg-[#eef3fc] text-[#1d39a8] max-[800px]:hidden" : ""}`}><span className="online-dot" />{activeYear ? `รอบสอบ ${formatGregorianCompetitionYear(activeYear)}` : "รอบสอบ"}</span>
         {backendEnabled && persona === "admin" ? (
           <div className="admin-session-chip">
             <ProfileAvatar src={authProfile?.picture} alt="" />
@@ -415,7 +416,7 @@ export function HomePage({ navigate, persona, applications }) {
             <div className="paper-check"><Icon name="check" size={16} /></div>
           </div>
           <div className="hero-float hero-float-top"><span className="float-check"><Icon name="check" size={15} /></span><span><strong>สมัครสำเร็จ</strong><small>ใบสมัครของคุณถูกบันทึกแล้ว</small></span></div>
-          <div className="hero-float hero-float-bottom"><span className="float-calendar"><Icon name="calendar" size={17} /></span><span><small>ปิดรับสมัคร</small><strong>30 พฤศจิกายน 2569</strong></span></div>
+          <div className="hero-float hero-float-bottom"><span className="float-calendar"><Icon name="calendar" size={17} /></span><span><small>ปิดรับสมัคร</small><strong>30 พฤศจิกายน 2026</strong></span></div>
         </div>
       </section>
 
@@ -423,7 +424,7 @@ export function HomePage({ navigate, persona, applications }) {
         <div className="summary-card">
           <span className="summary-icon summary-blue"><Icon name="file" /></span>
           <div><span>ใบสมัครทั้งหมด</span><strong>{applications.length.toString().padStart(2, "0")} <small>ใบ</small></strong></div>
-          <span className="summary-trend">ปี 2569</span>
+          <span className="summary-trend">ปี 2026</span>
         </div>
         <div className="summary-card">
           <span className="summary-icon summary-amber"><Icon name="clock" /></span>
@@ -466,11 +467,11 @@ export function HomePage({ navigate, persona, applications }) {
             <div><p className="eyebrow">กำหนดการ</p><h2>รอบสอบปัจจุบัน</h2></div>
             <span className="schedule-open">เปิดรับสมัคร</span>
           </div>
-          <div className="schedule-name"><span className="schedule-mark"><Icon name="award" size={19} /></span><div><strong>OCEC HEAT 2569</strong><span>รอบคัดเลือก · ปีการศึกษา 2569</span></div></div>
+          <div className="schedule-name"><span className="schedule-mark"><Icon name="award" size={19} /></span><div><strong>OCEC HEAT 2026</strong><span>รอบคัดเลือก · ปีการศึกษา 2026</span></div></div>
           <div className="schedule-line">
-            <div className="schedule-step"><span className="step-dot step-done"><Icon name="check" size={12} /></span><div><strong>เปิดรับสมัคร</strong><small>1 ตุลาคม 2569</small></div></div>
-            <div className="schedule-step"><span className="step-dot step-current" /><div><strong>ปิดรับสมัคร</strong><small>30 พฤศจิกายน 2569</small></div></div>
-            <div className="schedule-step"><span className="step-dot" /><div><strong>ประกาศผลรอบ HEAT</strong><small>15 ธันวาคม 2569</small></div></div>
+            <div className="schedule-step"><span className="step-dot step-done"><Icon name="check" size={12} /></span><div><strong>เปิดรับสมัคร</strong><small>1 ตุลาคม 2026</small></div></div>
+            <div className="schedule-step"><span className="step-dot step-current" /><div><strong>ปิดรับสมัคร</strong><small>30 พฤศจิกายน 2026</small></div></div>
+            <div className="schedule-step"><span className="step-dot" /><div><strong>ประกาศผลรอบ HEAT</strong><small>15 ธันวาคม 2026</small></div></div>
           </div>
           <button className="schedule-link" onClick={() => navigate(persona === "admin" ? "admin-round" : "apply-heat")}>{persona === "admin" ? "จัดการรอบสอบ" : "ตรวจสอบรายละเอียดและสมัครสอบ"} <Icon name="arrow" size={15} /></button>
         </aside>
@@ -545,7 +546,7 @@ export function AdminShell({ page, title, persona, applications, competitionCata
         <div className={`content-wrap min-w-0 ${isAdmin ? "mx-auto w-full max-w-[1560px] px-[34px] pt-[30px] max-[1250px]:px-[25px] max-[800px]:px-5 max-[800px]:pt-[19px] max-[600px]:px-[13px] max-[600px]:pt-[13px]" : ""}`}>
           {!backendEnabled ? <div className={`prototype-banner ${isAdmin ? "mb-[27px] min-h-[42px] rounded-xl border border-[#d7e2f6] bg-[#eef3fc] text-[#1e3570]" : ""}`}><Icon name="info" size={15} /><span>โหมดตัวอย่าง · ข้อมูลไม่ได้เชื่อมต่อกับฐานข้อมูลจริง</span><button onClick={(event) => event.currentTarget.parentElement.remove()} aria-label="ปิดข้อความ"><Icon name="close" size={14} /></button></div> : null}
           {children}
-          <footer className={`page-footer ${isAdmin ? "text-[#5a6782]" : ""}`}><span>© 2569 OCEC Portal</span><span>หากมีข้อสงสัย โปรดติดต่อฝ่ายประสานงานโครงการ</span><a href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">ศูนย์ช่วยเหลือ</a><a className="flaticon-attribution" href="https://www.flaticon.com/uicons" target="_blank" rel="noreferrer">UIcons by Flaticon</a></footer>
+          <footer className={`page-footer ${isAdmin ? "text-[#5a6782]" : ""}`}><span>© 2026 OCEC Portal</span><span>หากมีข้อสงสัย โปรดติดต่อฝ่ายประสานงานโครงการ</span><a href="https://lin.ee/3hzFg1z" target="_blank" rel="noopener noreferrer">ศูนย์ช่วยเหลือ</a><a className="flaticon-attribution" href="https://www.flaticon.com/uicons" target="_blank" rel="noreferrer">UIcons by Flaticon</a></footer>
         </div>
       </main>
       {toast ? <div className="toast" role="status" aria-live="polite"><span><Icon name="check" size={16} /></span><p>{toast}</p><button aria-label="ปิดการแจ้งเตือน" onClick={() => setToast("")}><Icon name="close" size={16} /></button></div> : null}

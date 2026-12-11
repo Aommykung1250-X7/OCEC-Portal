@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/ui/index.jsx";
+import { IconAttribution } from "../../components/public/PublicPortalFooter.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../applications/applicationUtils.js";
-import { formatShortThaiDate, splitThaiDate, toThaiYear } from "./homeUtils.js";
-import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { formatShortThaiDate, splitThaiDate } from "./homeUtils.js";
+import { compareCompetitionYearsDescending, formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 
 const HERO_DIVIDER_WAVES = 12;
 const HERO_WAVE_PATH = "M0 24 " + Array.from({ length: HERO_DIVIDER_WAVES }, (_, index) => {
@@ -59,12 +60,12 @@ function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplicatio
 }
 
 export function HomeHero({ featuredExam, featuredCompetition, onStartApplication, onLookup, navigate }) {
-  const displayThaiYear = toThaiYear(featuredExam?.year || "2569");
+  const displayYear = formatGregorianCompetitionYear(featuredExam?.year) || getBangkokTodayISO().slice(0, 4);
   return (
     <section className="home-hero" aria-labelledby="homepage-title">
       <div className="home-container home-hero-grid">
         <div className="home-hero-copy">
-          <p className="home-kicker">OCEC TH • ปีการศึกษา {displayThaiYear}</p>
+          <p className="home-kicker">OCEC TH • ปีการศึกษา {displayYear}</p>
           <h1 id="homepage-title">ก้าวแรกของคุณ<br />สู่เวทีนานาชาติ</h1>
           <p className="home-hero-lead">
             สมัครสอบ ติดตามสถานะ และประกาศผล{" "}
@@ -191,19 +192,19 @@ export function ExamRounds({
   onStartApplication,
 }) {
   const sourceExams = examCatalog.length ? examCatalog : (legacyOpenExams || []);
-  const catalogYears = [...new Set(sourceExams.map((exam) => String(exam.year)).filter(Boolean))]
-    .sort((a, b) => Number(b) - Number(a));
+  const catalogYears = [...new Set(sourceExams.map((exam) => formatGregorianCompetitionYear(exam.year)).filter(Boolean))]
+    .sort(compareCompetitionYearsDescending);
   const fallbackYear = String(Number(today.slice(0, 4)));
   const latestYear = catalogYears[0] || fallbackYear;
   const years = catalogYears.length ? catalogYears : [latestYear];
 
-  const [selectedYear, setSelectedYear] = useState(latestYear);
+  const [selectedYear, setSelectedYear] = useState("");
   const [openOnly, setOpenOnly] = useState(false);
   const carouselRef = useRef(null);
   const [scrollState, setScrollState] = useState({ canPrev: false, canNext: false });
 
   const activeYear = years.includes(selectedYear) ? selectedYear : latestYear;
-  const roundsForYear = sourceExams.filter((exam) => String(exam.year) === activeYear);
+  const roundsForYear = sourceExams.filter((exam) => formatGregorianCompetitionYear(exam.year) === activeYear);
   const activeCompetitions = competitionCatalog.filter((comp) => comp.active !== false);
 
   const scheduledCards = roundsForYear.map((exam) => ({
@@ -277,10 +278,9 @@ export function ExamRounds({
                 onChange={(event) => setSelectedYear(event.target.value)}
               >
                 {years.map((item) => (
-                  <option key={item} value={item}>ปีการศึกษา {formatGregorianCompetitionYear(item)}</option>
+                  <option key={item} value={item}>ปีการศึกษา {item}</option>
                 ))}
               </select>
-              <span className="home-year-caret" aria-hidden="true">▾</span>
             </label>
             <button
               type="button"
@@ -430,6 +430,7 @@ export function HomeFooter() {
           ติดต่อศูนย์ช่วยเหลือผ่าน LINE Official
         </a>
         <p className="home-footer-copy">© 2026 OCEC • ความเป็นส่วนตัว</p>
+        <IconAttribution className="text-xs text-[#93a4c9] underline hover:text-white" />
       </div>
     </footer>
   );

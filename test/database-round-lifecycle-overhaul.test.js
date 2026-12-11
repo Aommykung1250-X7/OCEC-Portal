@@ -121,21 +121,40 @@ if (!testUrl) {
       assert.equal(invalid.statusCode, 400, invalid.body);
     }
 
-    // Create BBB 2026 -> Heat, Final, Final X
-    const resBbb = await app.inject({
+    // Use a dedicated legacy year so other suites' BBB 2569 fixtures cannot share this setup.
+    const legacyHeatId = 'round-lifecycle-legacy-bbb-heat';
+    await db.query(
+      "INSERT INTO exam_rounds(id, competition_id, title, year, round_type) VALUES($1, 'bbb', 'BBB', '2634', 'HEAT')",
+      [legacyHeatId],
+    );
+    const legacy = await app.inject({
       method: 'POST',
       url: '/api/admin/exams/yearly',
       headers: { cookie: adminCookie, 'if-match': `"catalog-rev-${cat0.revision}"` },
-      payload: { competitionId: 'bbb', year: '2026' },
+      payload: { competitionId: 'bbb', year: '2091' },
+    });
+    assert.equal(legacy.statusCode, 201, legacy.body);
+    const legacyBody = legacy.json();
+    assert.deepEqual(legacyBody.existingRoundIds, [legacyHeatId]);
+    assert.equal(legacyBody.exams.filter((e) => e.competitionId === 'bbb' && ['2634', '2091'].includes(e.year) && e.roundType === 'HEAT').length, 1);
+    assert.equal(legacyBody.createdRoundIds.length, 2);
+    assert.ok(legacyBody.createdRoundIds.every((id) => legacyBody.exams.find((exam) => exam.id === id)?.year === '2634'));
+
+    // Create a separate year from scratch in Gregorian format.
+    const resBbb = await app.inject({
+      method: 'POST',
+      url: '/api/admin/exams/yearly',
+      headers: { cookie: adminCookie, 'if-match': `"catalog-rev-${legacyBody.revision}"` },
+      payload: { competitionId: 'bbb', year: '2028' },
     });
     assert.equal(resBbb.statusCode, 201, resBbb.body);
     const bbbBody = resBbb.json();
     assert.equal(bbbBody.createdRoundIds.length, 3);
     assert.equal(bbbBody.existingRoundIds.length, 0);
 
-    const bbbHeat = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'HEAT');
-    const bbbFinal = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'FINAL');
-    const bbbFinalX = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'FINAL_X');
+    const bbbHeat = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'HEAT');
+    const bbbFinal = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'FINAL');
+    const bbbFinalX = bbbBody.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'FINAL_X');
     assert.ok(bbbHeat && bbbFinal && bbbFinalX);
     assert.equal(bbbHeat.lifecycle.status, 'draft');
     assert.equal(bbbFinal.lifecycle.status, 'draft');
@@ -146,13 +165,13 @@ if (!testUrl) {
     assert.equal(bbbHeat.gradeOptions[9], 'SENIOR SECONDARY');
     assert.equal(bbbFinal.centerIds.length, 0);
 
-    // Customize BBB Heat description, then re-run yearly creation for BBB 2026 -> preserves existing Heat, creates 0 new
+    // Customize BBB Heat description, then re-run yearly creation for BBB 2028 -> preserves existing Heat, creates 0 new
     await db.query("UPDATE exam_rounds SET description='Preserved Custom Desc' WHERE id=$1", [bbbHeat.id]);
     const resBbbAgain = await app.inject({
       method: 'POST',
       url: '/api/admin/exams/yearly',
       headers: { cookie: adminCookie, 'if-match': `"catalog-rev-${bbbBody.revision}"` },
-      payload: { competitionId: 'bbb', year: '2026' },
+      payload: { competitionId: 'bbb', year: '2028' },
     });
     assert.equal(resBbbAgain.statusCode, 201, resBbbAgain.body);
     assert.equal(resBbbAgain.json().createdRoundIds.length, 0);
@@ -265,9 +284,9 @@ if (!testUrl) {
   test('separate payment accounts for Heat vs Final, per-round shirt charts, optional Heat photos (individual & school batch), manual Heat numbering preview + soft-delete exclusion + Drive auto-rename with retry, and temporary registration links', async () => {
     const db = getPool();
     let catalog = await loadCatalog();
-    const bbbHeat = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'HEAT');
-    const bbbFinal = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'FINAL');
-    const bbbFinalX = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2026' && e.roundType === 'FINAL_X');
+    const bbbHeat = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'HEAT');
+    const bbbFinal = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'FINAL');
+    const bbbFinalX = catalog.exams.find((e) => e.competitionId === 'bbb' && e.year === '2028' && e.roundType === 'FINAL_X');
     const p1Id = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     const p2Id = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2'")).rows[0].id;
 

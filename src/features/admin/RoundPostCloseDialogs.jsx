@@ -1,3 +1,4 @@
+import { formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useState } from "react";
 import { Button, CivilDateInput, Field, Icon } from "../../components/ui/index.jsx";
 import { isCivilDate } from "../../examUtils.js";
@@ -303,7 +304,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="eyebrow m-0">ออกเลขประจำตัวสอบ Heat</p>
-            <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">{exam.title} · ปีการศึกษา {exam.year}</h3>
+            <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">{exam.title} · ปีการศึกษา {formatGregorianCompetitionYear(exam.year)}</h3>
           </div>
           <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" onClick={onClose} />
         </div>

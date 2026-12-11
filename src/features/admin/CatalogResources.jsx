@@ -73,7 +73,7 @@ export function CenterCatalogContent({
   onApplyCenterImport,
   onSaveCenterEdit,
   onUpdateCenter,
-  onDeactivateCenter,
+  onDeleteCenter,
   newCenterCode,
   onNewCenterCodeChange,
   newCenterName,
@@ -141,12 +141,13 @@ export function CenterCatalogContent({
           <input className="h-10 w-full min-w-0 rounded-md border border-solid border-transparent bg-transparent px-1 text-xs text-[#566982] outline-none transition hover:border-[#d8d8ef] hover:bg-white focus:border-[#1d39a8] focus:bg-white focus-visible:outline-none disabled:cursor-not-allowed disabled:text-[#9aa4b4] sm:h-[31px] sm:text-[11px]" aria-label={`ชื่อศูนย์สอบ ${center.code}`} value={draft.name} disabled={onlineCenter} onKeyDown={(event) => handleCenterEditKeyDown(event, center)} onChange={(event) => updateCenterDraft(center, "name", event.target.value)} />
           <div className="center-row-actions col-span-full flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap px-0.5 sm:col-span-1 sm:justify-center sm:gap-[7px] sm:px-1.5">
             <span className={`${center.active === false ? "closed-badge" : "schedule-open"} px-1 py-[3px] text-[9px]`}>{onlineCenter ? "Online · ระบบ" : center.active === false ? "ปิดใช้" : "ใช้งาน"}</span>
-            {center.active === false ? <Button type="button" variant="text" className="min-h-9 px-1.5 text-[10px] sm:min-h-[27px]" disabled={onlineCenter} onClick={() => onUpdateCenter(center.id, "active", true)}>เปิดใช้</Button> : <Button type="button" variant="text" className="center-delete-button !text-[#a64e62] min-h-9 px-1.5 text-[10px] sm:min-h-[27px]" disabled={onlineCenter || center.code === ONLINE_CENTER_CODE} onClick={() => onDeactivateCenter(center)}>ลบ</Button>}
+            {center.active === false ? <Button type="button" variant="text" className="min-h-9 px-1.5 text-[10px] sm:min-h-[27px]" disabled={onlineCenter} onClick={() => onUpdateCenter(center.id, "active", true)}>เปิดใช้</Button> : null}
+            <Button type="button" variant="text" className="center-delete-button !text-[#a64e62] min-h-9 px-1.5 text-[10px] sm:min-h-[27px]" disabled={onlineCenter || center.code === ONLINE_CENTER_CODE} onClick={() => onDeleteCenter(center)}>ลบ</Button>
           </div>
         </div>;
       })}
     </div>
     <form className="admin-add-center mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] items-center gap-2 sm:grid-cols-[95px_minmax(0,1fr)_auto]" onSubmit={onAddCenter}><input className="min-h-11 w-full min-w-0 rounded-lg border border-solid border-[#dfe3ed] bg-white px-2.5 text-sm text-[#354361] shadow-none outline-none focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none sm:h-9 sm:min-h-0 sm:text-[11px]" aria-label="รหัสศูนย์สอบใหม่" placeholder="รหัสใหม่" value={newCenterCode} maxLength={3} inputMode="numeric" onChange={(event) => onNewCenterCodeChange(event.target.value)} /><input className="min-h-11 w-full min-w-0 rounded-lg border border-solid border-[#dfe3ed] bg-white px-2.5 text-sm text-[#354361] shadow-none outline-none focus:border-[#1d39a8] focus:ring-2 focus:ring-[#1d39a8]/15 focus-visible:outline-none sm:h-9 sm:min-h-0 sm:text-[11px]" aria-label="ชื่อศูนย์สอบใหม่" placeholder="ชื่อศูนย์สอบใหม่" value={newCenterName} onChange={(event) => onNewCenterNameChange(event.target.value)} /><Button type="submit" variant="outline" className="min-h-11 whitespace-nowrap text-sm sm:min-h-9 sm:text-[11px]" disabled={!newCenterCode.trim() || !newCenterName.trim()}>เพิ่มศูนย์</Button></form>
-    <div className="admin-fee-foot mt-3.5 border-t border-[#edf0f5] pt-3"><span className="text-[10px] leading-normal text-[#79869c]">กดปุ่ม Enter ในช่องเพิ่มเพื่อสร้างรายการ · เลือกช่องรหัสหรือชื่อเพื่อแก้ไข จากนั้นกดปุ่ม Enter และยืนยันการบันทึก · กดปุ่ม Esc เพื่อยกเลิกการแก้ไข · การปิดใช้งานศูนย์สอบจะไม่ลบข้อมูลในใบสมัครเดิม</span></div>
+    <div className="admin-fee-foot mt-3.5 border-t border-[#edf0f5] pt-3"><span className="text-[10px] leading-normal text-[#79869c]">กด Enter เพื่อบันทึกการแก้ไข กด Esc เพื่อยกเลิก · ลบได้เฉพาะศูนย์ที่ไม่มีรอบสอบหรือข้อมูลผู้สมัครอ้างอิง</span></div>
   </>;
 }

@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getPool, transaction } from './db.js';
-import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveCompetitionPastPaperSettings, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
+import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, deleteUnusedCenter, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveCompetitionPastPaperSettings, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
 import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
 import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
@@ -141,6 +141,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     const status = validation ? 400 : error.code === '23503' || error.code === '23514' ? 400 : error.code === '23505' ? 409 : upstreamStatus || (error.statusCode && error.statusCode < 500 ? error.statusCode : 500);
     return reply.code(status).send({
       error: status === 500 ? 'Internal server error' : error.message,
+      ...(error.code === 'CENTER_IN_USE' ? { code: error.code } : {}),
       ...(status === 409 && error.existingApplicationId ? { existingApplicationId: error.existingApplicationId } : {}),
       ...(['CATALOG_REVISION_CONFLICT', 'CATALOG_REVISION_REQUIRED'].includes(error.code) ? { code: error.code, currentRevision: error.currentRevision } : {}),
     });
@@ -259,6 +260,12 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   app.put('/api/admin/catalog/options', { preHandler: requireAdmin }, async (request, reply) => {
     const catalog = await saveGeneralCatalogOptions(request.body, request.user.id, extractCatalogRevision(request, { required: true }));
     return reply.header('ETag', formatCatalogEtag(catalog.revision)).send({ catalog });
+  });
+  app.delete('/api/admin/centers/:id', { preHandler: requireAdmin, schema: {
+    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } },
+  } }, async (request, reply) => {
+    const deleted = await deleteUnusedCenter(request.params.id, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.header('ETag', formatCatalogEtag(deleted.revision)).send(deleted);
   });
   app.put('/api/admin/payment-accounts', { preHandler: requireAdmin }, async (request, reply) => {
     const saved = await savePaymentAccountsSnapshot(request.body?.paymentAccounts, request.user.id, extractCatalogRevision(request, { required: true }));

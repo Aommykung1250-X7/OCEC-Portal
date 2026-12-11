@@ -1,3 +1,4 @@
+import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
 import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
@@ -16,7 +17,7 @@ import { COMPETITION_PAST_PAPER_GROUP_TITLES, getInitialSelectedPastPaperIds, ge
 import { CompetitionPastPaperSection } from "./CompetitionPastPaperSection.jsx";
 
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
-const YEARLY_YEAR_ERROR = "กรอกปีการศึกษาเป็นตัวเลข 4 หลัก โดยหลักแรกต้องไม่เป็น 0 เช่น 2027 หรือ 2570";
+const YEARLY_YEAR_ERROR = "กรอกปีการศึกษา ค.ศ. 4 หลัก เช่น 2027";
 
 const LIFECYCLE_BADGE = {
   draft: "border-slate-300 bg-slate-100 text-slate-700",
@@ -85,6 +86,7 @@ export function AdminRoundPage({
   catalogSaveState,
   centerCatalog = [],
   setCenterCatalog,
+  onDeleteCenter,
   centerPosterVersion = null,
   onCenterPosterVersionChange,
   competitionCatalog = [],
@@ -144,7 +146,8 @@ export function AdminRoundPage({
     const map = new Map();
     for (const exam of examCatalog) {
       if (selectedCompetitionId && exam.competitionId !== selectedCompetitionId) continue;
-      const key = `${exam.competitionId}:${exam.year}`;
+      const year = formatGregorianCompetitionYear(exam.year);
+      const key = `${exam.competitionId}:${year}`;
       if (!map.has(key)) {
         const comp = competitionCatalog.find((c) => c.id === exam.competitionId);
         map.set(key, {
@@ -152,7 +155,7 @@ export function AdminRoundPage({
           competitionId: exam.competitionId,
           short: comp?.short || exam.competitionId.toUpperCase(),
           name: comp?.name || exam.title,
-          year: exam.year,
+          year,
           rounds: [],
         });
       }
@@ -163,7 +166,7 @@ export function AdminRoundPage({
         ...group,
         rounds: [...group.rounds].sort((a, b) => (ROUND_ORDER[getExamRoundType(a)] ?? 9) - (ROUND_ORDER[getExamRoundType(b)] ?? 9)),
       }))
-      .sort((a, b) => Number(b.year || 0) - Number(a.year || 0) || a.short.localeCompare(b.short));
+      .sort((a, b) => compareCompetitionYearsDescending(a.year, b.year) || a.short.localeCompare(b.short));
   }, [examCatalog, competitionCatalog, selectedCompetitionId]);
 
   useEffect(() => {
@@ -353,11 +356,13 @@ export function AdminRoundPage({
     notify("เพิ่มศูนย์สอบแล้ว · กำลังบันทึกอัตโนมัติ");
   }
 
-  async function deactivateCenter(center) {
-    if (isOnlineCenter(center)) { notify("ศูนย์ Online : Home Base เป็นค่าเริ่มต้นและลบไม่ได้"); return; }
-    if (!await confirmAction({ title: "ปิดใช้งานศูนย์สอบ?", message: `นำ ${center.name} ออกจากรอบที่ใช้ศูนย์นี้`, confirmLabel: "ปิดใช้งาน", tone: "danger" })) return;
-    setCenterCatalog((current) => current.map((item) => item.id === center.id ? { ...item, active: false } : item));
-    examCatalog.forEach((exam) => onUpdateExam?.(exam.id, { centerIds: (exam.centerIds || []).filter((id) => id !== center.id) }));
+  async function deleteCenter(center) {
+    if (examCatalog.some((exam) => exam.centerIds?.includes(center.id))) {
+      notify("ลบไม่ได้ เพราะมีรอบสอบอ้างอิงศูนย์นี้");
+      return;
+    }
+    if (!await confirmAction({ title: "ลบศูนย์สอบ?", message: `ลบ ${center.name} (รหัส ${center.code}) ออกจากระบบถาวร`, confirmLabel: "ลบศูนย์สอบ", tone: "danger" })) return;
+    await onDeleteCenter(center.id);
   }
 
   function addCompetitionChoice() {
@@ -462,13 +467,13 @@ export function AdminRoundPage({
 
   // --- Yearly creation handler ---
   const cleanYear = yearlyYear.trim();
-  const yearlyYearValid = ACADEMIC_YEAR_PATTERN.test(cleanYear);
+  const yearlyYearValid = ACADEMIC_YEAR_PATTERN.test(cleanYear) && formatGregorianCompetitionYear(cleanYear) === cleanYear;
 
   const yearlyPreviewRounds = useMemo(() => {
     const types = getExpectedYearlyRoundTypes(yearlyCompetitionId);
     const existingTypes = new Set(
       examCatalog
-        .filter((exam) => exam.competitionId === yearlyCompetitionId && String(exam.year) === cleanYear)
+        .filter((exam) => exam.competitionId === yearlyCompetitionId && formatGregorianCompetitionYear(exam.year) === cleanYear)
         .map((exam) => getExamRoundType(exam)),
     );
     return types.map((type) => ({
@@ -668,7 +673,7 @@ export function AdminRoundPage({
           onApplyCenterImport={applyCenterImport}
           onSaveCenterEdit={saveCenterEdit}
           onUpdateCenter={updateCenter}
-          onDeactivateCenter={deactivateCenter}
+          onDeleteCenter={deleteCenter}
           newCenterCode={newCenterCode}
           setNewCenterCode={setNewCenterCode}
           newCenterName={newCenterName}
@@ -1206,7 +1211,7 @@ export function AdminRoundPage({
               </Field>
               <Field
                 label="ปีการศึกษา"
-                hint="กรอกปี 4 หลัก เช่น 2027 (ค.ศ.) หรือ 2570 (พ.ศ.)"
+                hint="กรอกปี ค.ศ. 4 หลัก เช่น 2027"
                 error={yearlyYearChecked && !yearlyYearValid ? YEARLY_YEAR_ERROR : undefined}
                 required
               >

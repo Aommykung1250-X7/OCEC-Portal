@@ -1,3 +1,4 @@
+import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useState } from "react";
 import { PublicGradientBackground } from "../../components/public/PublicGradientBackground.jsx";
 import { PublicPortalHeader } from "../../components/public/PublicPortalHeader.jsx";
@@ -70,7 +71,7 @@ function ActiveApplications({ applications, examCatalog, competitionCatalog, tod
               <CompetitionMark competition={competition} />
               <div className="design-app-info">
                 <div><StatusBadge status={application.status} /> <span>{application.id}</span></div>
-                <h3>{application.exam} {roundLabels[getApplicationRoundType(application)]} · {application.year}</h3>
+                <h3>{application.exam} {roundLabels[getApplicationRoundType(application)]} · {formatGregorianCompetitionYear(application.year)}</h3>
                 <p>{application.candidate}{deadline ? ` · แก้ไขได้ถึง ${formatThaiDate(deadline)}` : ""}</p>
               </div>
               <div className="design-app-actions">
@@ -128,13 +129,13 @@ function RoundCard({ exam, competition, year, today, onStartApplication, navigat
 }
 
 function YearlyRounds({ examCatalog, competitionCatalog, today, onStartApplication, navigate }) {
-  const catalogYears = [...new Set(examCatalog.map((exam) => String(exam.year)))].sort((a, b) => Number(b) - Number(a));
+  const catalogYears = [...new Set(examCatalog.map((exam) => formatGregorianCompetitionYear(exam.year)).filter(Boolean))].sort(compareCompetitionYearsDescending);
   const latestYear = catalogYears[0] || String(Number(today.slice(0, 4)) + 543);
   const years = [...new Set([...catalogYears, latestYear, String(Number(latestYear) - 1)])];
   const [selectedYear, setSelectedYear] = useState(latestYear);
   const [openOnly, setOpenOnly] = useState(false);
   const year = years.includes(selectedYear) ? selectedYear : latestYear;
-  const rounds = examCatalog.filter((exam) => String(exam.year) === year);
+  const rounds = examCatalog.filter((exam) => formatGregorianCompetitionYear(exam.year) === year);
   const activeCompetitions = competitionCatalog.filter((competition) => competition.active !== false);
   const scheduled = rounds.map((exam) => ({
     exam,

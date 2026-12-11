@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
 import { expect, test } from '@playwright/test';
+import { clearMockHeatRegistrationDrafts, closeFixtures } from './fixtures.js';
 
-const testPng = readFileSync(new URL('../../public/paper-based-centers-poster.png', import.meta.url));
-const upload = { mimeType: 'image/png', dataBase64: testPng.toString('base64') };
+const testPoster = readFileSync(new URL('../fixtures/center-poster-sample.jpg', import.meta.url));
+const upload = { mimeType: 'image/jpeg', dataBase64: testPoster.toString('base64') };
+
+test.beforeEach(clearMockHeatRegistrationDrafts);
+test.afterAll(closeFixtures);
 
 
 async function signIn(page, persona, returnTo) {
@@ -51,12 +55,12 @@ test('admin can replace the poster, see its catalog version, and restore the def
     });
     expect(malformed.status()).toBe(400);
     const preserved = await page.request.get(`/api/center-poster?v=${encodeURIComponent(version)}`);
-    expect(await preserved.body()).toEqual(testPng);
+    expect(await preserved.body()).toEqual(testPoster);
 
     const image = await page.request.get(`/api/center-poster?v=${encodeURIComponent(version)}`);
     expect(image.status()).toBe(200);
-    expect(image.headers()['content-type']).toMatch(/^image\/png/);
-    expect(await image.body()).toEqual(testPng);
+    expect(image.headers()['content-type']).toMatch(/^image\/jpeg/);
+    expect(await image.body()).toEqual(testPoster);
 
     const catalog = await page.request.get('/api/catalog');
     expect((await catalog.json()).centerPosterVersion).toBe(version);
@@ -80,47 +84,49 @@ test('admin can manage the shared poster separately from center catalog saves', 
   await centers.locator('summary').click();
   const settings = centers.locator('.center-poster-settings');
   await expect(settings).toBeVisible();
-  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
+  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
 
   let catalogWrites = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/api/admin/catalog') && request.method() === 'PUT') catalogWrites += 1;
+    if (request.url().endsWith('/api/admin/catalog/options') && request.method() === 'PUT') catalogWrites += 1;
   });
-  await settings.locator('input[type="file"]').setInputFiles({ name: 'new-poster.png', mimeType: 'image/png', buffer: testPng });
-  await expect(settings.getByRole('status')).toContainText('บันทึกโปสเตอร์แล้ว');
-  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+  await settings.locator('input[type="file"]').setInputFiles({ name: 'new-poster.jpg', mimeType: 'image/jpeg', buffer: testPoster });
+  await expect(settings.getByRole('status')).toContainText('บันทึกแผนที่ศูนย์สอบแล้ว');
+  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
   await expect.poll(() => catalogWrites).toBe(0);
 
   await page.evaluate(() => {
     window.history.pushState(null, '', '/apply');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  const firstCompetition = page.locator('.competition-card').first();
-  await firstCompetition.locator('.competition-select input').check();
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page);
+  await nextApplicationStep(page);
+  await page.locator('.competition-card').first().getByRole('checkbox').check();
   await expect(page.locator('.center-poster-preview > div > img')).toHaveAttribute('src', /\/api\/center-poster\?v=/);
   await page.evaluate(() => {
     window.history.pushState(null, '', '/portal-admin/form-options');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await expect(page.getByRole('heading', { name: 'ข้อมูลตัวเลือกในฟอร์ม' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'ข้อมูลตัวเลือกในแบบฟอร์ม' })).toBeVisible();
 
   await page.reload();
   const reloadedCenters = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
   await reloadedCenters.locator('summary').click();
   const reloadedSettings = reloadedCenters.locator('.center-poster-settings');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
 
-  await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'unsupported.gif', mimeType: 'image/gif', buffer: testPng });
-  await expect(reloadedSettings.getByRole('alert')).toContainText('รองรับไฟล์ PNG, JPG หรือ WebP เท่านั้น');
+  await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'unsupported.gif', mimeType: 'image/gif', buffer: testPoster });
+  await expect(reloadedSettings.getByRole('alert')).toContainText('รองรับไฟล์ PNG, JPG และ WebP เท่านั้น');
   await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'too-large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
-  await expect(reloadedSettings.getByRole('alert')).toContainText('ไฟล์มีขนาดเกิน 5 MB');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+  await expect(reloadedSettings.getByRole('alert')).toContainText('ขนาดไฟล์ต้องไม่เกิน 5 MB');
+  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
 
   const reset = page.waitForResponse((response) => response.url().endsWith('/api/admin/center-poster') && response.request().method() === 'DELETE' && response.ok());
-  await reloadedSettings.getByRole('button', { name: 'คืนรูปเริ่มต้น' }).click();
+  await reloadedSettings.getByRole('button', { name: 'คืนค่าแผนที่เริ่มต้น' }).click();
   await reset;
-  await expect(reloadedSettings.getByRole('status')).toContainText('คืนรูปเริ่มต้นแล้ว');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
+  await expect(reloadedSettings.getByRole('status')).toContainText('คืนค่าเป็นแผนที่เริ่มต้นแล้ว');
+  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
 });
 
 test('individual application shows one poster before selected Paper-Based center selectors', async ({ page }) => {
@@ -215,16 +221,13 @@ test('mobile poster preview fits 390px and the full-size viewer works by keyboar
   const touchContext = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const touchPage = await touchContext.newPage();
-    await touchPage.goto('/api/auth/google/start?returnTo=%2Fapply&testPersona=candidate');
+    await signIn(touchPage, 'coordinator', '/apply');
     await selectApplicationSource(touchPage);
     await fillApplicationStudent(touchPage);
     await nextApplicationStep(touchPage);
     await touchPage.locator('.competition-card').first().locator('.competition-select input').check();
     const touchButton = touchPage.locator('.center-poster-preview').getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' });
-    const buttonBox = await touchButton.boundingBox();
-    expect(buttonBox).not.toBeNull();
-    if (!buttonBox) throw new Error('Poster viewer button is not visible on mobile');
-    await touchPage.touchscreen.tap(buttonBox.x + buttonBox.width / 2, buttonBox.y + buttonBox.height / 2);
+    await touchButton.tap();
     await expect(touchPage.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' })).toBeVisible();
   } finally {
     await touchContext.close();

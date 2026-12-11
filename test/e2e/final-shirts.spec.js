@@ -59,8 +59,11 @@ test('Final sizes save per exam beside certificate photos and survive reload wit
   await section.getByRole('button',{ name: 'บันทึกไซซ์เสื้อ',exact: true }).click();
   await expect(section.getByRole('status')).toHaveText('บันทึกไซซ์เสื้อแล้ว');
   await signIn(page,'admin',`/portal-admin/applications/${fixture.id}`);
-  await expect(page.locator('.review-exam-row').filter({ hasText: 'BBB' })).toContainText('ไซซ์เสื้อ: M');
-  await expect(page.locator('.review-exam-row').filter({ hasText: 'HKISO' })).toContainText('ไซซ์เสื้อ: 5XL');
+  for (const [exam, size] of [['BBB', 'M'], ['HKISO', '5XL']]) {
+    const row = page.locator('.review-exam-row').filter({ hasText: exam });
+    const shirt = row.locator('dl > div').filter({ has: page.getByText('ไซซ์เสื้อ', { exact: true }) });
+    await expect(shirt.locator('dd')).toHaveText(size);
+  }
 });
 
 test('HEAT omits shirts and retains its close/number gate; submitted Final and Final X can change sizes immediately', async ({page})=>{
@@ -103,7 +106,7 @@ test('admin shirt images are optional, independently saved, replaceable and remo
   page.on('pageerror', error => errors.push(error.message));
   const fixture = await createSchoolFinalFixture();
   await signIn(page,'admin','/portal-admin/exams');
-  await page.getByRole('button', { name: 'BBB · 2569' }).click();
+  await page.getByRole('button', { name: 'BBB · 2026' }).click();
   await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   const settings = page.locator('[aria-label="รูปตารางไซซ์เสื้อประจำรอบสอบ"]');
   await expect(settings).toBeVisible();
@@ -115,7 +118,7 @@ test('admin shirt images are optional, independently saved, replaceable and remo
       await expect(settings.getByRole('img',{ name: label,exact: true })).toBeVisible();
     }
     await page.reload();
-    await page.getByRole('button', { name: 'BBB · 2569' }).click();
+    await page.getByRole('button', { name: 'BBB · 2026' }).click();
     await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
     await expect(settings.getByRole('img')).toHaveCount(2);
     await settings.getByLabel('อัปโหลดตารางไซซ์เสื้อ',{ exact: true }).setInputFiles({ name: 'wrong.gif',mimeType: 'image/gif',buffer: png });
@@ -160,7 +163,7 @@ test('admin shirt images are optional, independently saved, replaceable and remo
     expect(errors).toEqual([]);
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page,'admin','/portal-admin/exams');
-    await page.getByRole('button', { name: 'BBB · 2569' }).click();
+    await page.getByRole('button', { name: 'BBB · 2026' }).click();
     await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
     for (const expectedAfter of [1, 0]) {
       const removed = page.waitForResponse((res) => res.url().includes(`/api/admin/exams/${fixture.roundId}/shirt-images/`) && res.request().method() === 'DELETE' && res.ok());

@@ -1,6 +1,6 @@
 import { isEligibleForNextRound, nextExamRoundType } from '../../../shared/examProgression.js';
 import { computeRoundLifecycle } from '../../../shared/roundLifecycle.js';
-import { EXAM_ROUND_LABELS } from '../../../shared/competitionDisplay.js';
+import { compareCompetitionYearsDescending, EXAM_ROUND_LABELS, formatGregorianCompetitionYear } from '../../../shared/competitionDisplay.js';
 import { getExamRoundType } from "../../examUtils.js";
 
 export { EXAM_ROUND_LABELS };
@@ -9,13 +9,13 @@ export function getActiveExamYear(examCatalog, roundType, fallbackYear = "") {
   const roundExams = (examCatalog || []).filter((item) => getExamRoundType(item) === roundType);
   const openYears = [...new Set(roundExams.filter((item) => item.isOpen).map((item) => item.year).filter(Boolean))];
   const years = openYears.length ? openYears : [...new Set(roundExams.map((item) => item.year).filter(Boolean))];
-  return years.sort((left, right) => Number(right) - Number(left))[0] || fallbackYear;
+  return years.sort(compareCompetitionYearsDescending)[0] || fallbackYear;
 }
 
 export function resultTargetLabel(target) {
   const title = target?.title || target?.competitionTitle || "รายการสอบ";
   const round = EXAM_ROUND_LABELS[target?.roundType] || target?.round || "รอบสอบ";
-  return `${title} · ${round} · ปี ${target?.year || "ไม่ระบุ"}`;
+  return `${title} · ${round} · ปี ${formatGregorianCompetitionYear(target?.year) || "ไม่ระบุ"}`;
 }
 
 

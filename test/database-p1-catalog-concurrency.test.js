@@ -37,6 +37,48 @@ if (!testUrl) {
     await getPool().end();
   });
 
+  test('deleting a center requires an admin and current revision, preserves references, and frees unused codes', async () => {
+    const admin = await adminSession('delete-center');
+    process.env.ADMIN_EMAILS = admin.email;
+    const db = getPool();
+    const centerId = `delete-center-${runId}`;
+    const roundId = `delete-center-round-${runId}`;
+    await db.query("INSERT INTO exam_centers(id,code,name) VALUES($1,'979','Center entered in error')", [centerId]);
+    await db.query(
+      `INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,exam_date,schedule_confirmed)
+       VALUES($1,'bbb','Center deletion test','2089','HEAT',current_date-2,current_date+2,current_date+3,true)`,
+      [roundId],
+    );
+    await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [roundId, centerId]);
+    const catalog = await app.inject({ method: 'GET', url: '/api/catalog' });
+    assert.equal(catalog.json().exams.find((exam) => exam.id === roundId)?.isOpen, true);
+    const headers = { cookie: admin.cookie, 'if-match': catalog.headers.etag };
+    const url = `/api/admin/centers/${centerId}`;
+    const deleteCenter = (requestHeaders = headers, target = url) => app.inject({ method: 'DELETE', url: target, headers: requestHeaders });
+    assert.equal((await deleteCenter({ 'if-match': catalog.headers.etag })).statusCode, 401);
+    assert.equal((await deleteCenter({ cookie: admin.cookie })).statusCode, 428);
+    assert.equal((await deleteCenter(headers, '/api/admin/centers/center-500')).statusCode, 409);
+
+    const blocked = await deleteCenter();
+    assert.equal(blocked.statusCode, 409, blocked.body);
+    assert.equal(blocked.json().code, 'CENTER_IN_USE');
+    assert.equal((await db.query('SELECT center_id FROM exam_round_centers WHERE exam_round_id=$1', [roundId])).rows[0]?.center_id, centerId);
+    await db.query('UPDATE exam_rounds SET active=false WHERE id=$1', [roundId]);
+    assert.equal((await deleteCenter()).json().code, 'CENTER_IN_USE');
+    await db.query('DELETE FROM exam_round_centers WHERE exam_round_id=$1 AND center_id=$2', [roundId, centerId]);
+
+    const deleted = await deleteCenter();
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.equal(deleted.json().revision, catalog.json().revision + 1);
+    assert.equal((await db.query('SELECT 1 FROM exam_centers WHERE id=$1', [centerId])).rowCount, 0);
+    assert.equal((await db.query("SELECT 1 FROM audit_logs WHERE entity_type='exam_center' AND entity_id=$1 AND action='delete'", [centerId])).rowCount, 1);
+    const stale = await deleteCenter();
+    assert.equal(stale.statusCode, 412, stale.body);
+    await db.query("INSERT INTO exam_centers(id,code,name) VALUES($1,'979','Corrected center')", [centerId]);
+    await db.query('DELETE FROM exam_centers WHERE id=$1', [centerId]);
+    await db.query('DELETE FROM exam_rounds WHERE id=$1', [roundId]);
+  });
+
   test('all catalog, exam, price, and payment-account write APIs reject requests without a revision or If-Match', async () => {
     const admin = await adminSession('reqrev');
     process.env.ADMIN_EMAILS = admin.email;

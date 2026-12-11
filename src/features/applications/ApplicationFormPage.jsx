@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { getFormCompetitions } from "../../applicationCatalog.js";
-import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
+import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
@@ -375,7 +375,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       <PageHeading
         className="application-form-heading"
         titleFirst
-        eyebrow={isFinal ? `OCEC ${finalLabel} ${examYear}` : `เปิดรับสมัคร · ปีการศึกษา ${examYear}`}
+        eyebrow={isFinal ? `OCEC ${finalLabel} ${formatGregorianCompetitionYear(examYear)}` : `เปิดรับสมัคร · ปีการศึกษา ${formatGregorianCompetitionYear(examYear)}`}
         title={isFinal ? `สมัครสอบ ${finalLabel}` : "สมัครสอบ OCEC"}
       />
       {isFinal ? (

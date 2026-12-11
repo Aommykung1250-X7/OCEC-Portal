@@ -1,17 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
-import { closeFixtures, withHeatYear } from './fixtures.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, withHeatYear } from './fixtures.js';
 
+test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
 
-test('Heat selection cards use the configured academic year', async ({ page }) => {
-  await withHeatYear('2028', async () => {
+test('Heat form heading and selection cards display the stored Buddhist year in Gregorian format', async ({ page }) => {
+  await withHeatYear('2571', async () => {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
     await selectApplicationSource(page);
     await fillApplicationStudent(page, 'Year', 'Applicant');
     await nextApplicationStep(page);
-    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT ROUND 2028');
+    await expect(page.getByText('เปิดรับสมัคร · ปีการศึกษา 2028', { exact: true })).toBeVisible();
+    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT ROUND 2028');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 });
@@ -58,10 +60,10 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
   await nextApplicationStep(page);
-  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'BBB' })).toHaveText('BBB HEAT ROUND 2026');
-  await page.locator('.competition-select input').first().check();
-  await page.locator('.competition-grade select').selectOption({ index: 1 });
-  await page.locator('.competition-center-field select').selectOption({ index: 1 });
+  const competition = page.getByRole('article').filter({ hasText: 'HKISO HEAT ROUND 2026' });
+  await competition.getByRole('checkbox').check();
+  await competition.getByLabel('ระดับชั้น HKISO').selectOption({ index: 1 });
+  await competition.getByLabel('ศูนย์สอบ HKISO').selectOption({ index: 1 });
   await expect(page.locator('.form-side-note')).toHaveCount(0);
   await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('เลือก 1 รายการ');
   const next = page.getByRole('button', { name: 'ถัดไป', exact: true });
@@ -80,11 +82,14 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
   await expect(page.getByText(/^[A-Z]+ HEAT ROUND 2026 · PRIMARY/)).toBeVisible();
   const bank = page.locator('.bank-payment-card').first();
-  await expect(bank.locator('.bank-payment-heading strong')).toHaveText('Kasikorn Bank');
+  const catalog = await (await page.request.get('/api/catalog')).json();
+  const paymentAccount = catalog.paymentAccounts.find((item) => item.active && item.showInHeatForm);
+  expect(paymentAccount).toBeDefined();
+  await expect(bank.locator('.bank-payment-heading strong')).toHaveText(paymentAccount.bankName);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await bank.getByRole('button', { name: 'คัดลอกเลขบัญชี' }).click();
   await expect(page.locator('.toast')).toHaveText('คัดลอกเลขบัญชีแล้ว');
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('2193788052');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(paymentAccount.accountNumber.replace(/\D/g, ''));
   const review = page.locator('.applicant-review-details');
   await expect(review.locator('dd')).toHaveText([
     'Tailwind Applicant', 'ผู้สมัคร ทดสอบ', 'ชาย', '15/01/2012', 'Bangkok Patana School',

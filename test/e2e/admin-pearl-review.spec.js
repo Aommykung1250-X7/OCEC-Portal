@@ -3,6 +3,32 @@ import { approveApplicationFixture, closeFixtures, createReviewFixture } from '.
 
 test.afterAll(closeFixtures);
 
+test('admin review gives email and school equal space and uses a smaller search placeholder', async ({ page }) => {
+  const fixture = await createReviewFixture({ schoolName: 'InternationalSchoolWithOneLongUnbrokenName' });
+  await page.goto(`/api/auth/google/start?returnTo=/portal-admin/applications/${fixture.id}&testPersona=admin`);
+  const profile = page.getByRole('region', { name: 'ข้อมูลผู้สมัคร' });
+  const email = profile.locator('.review-copy-field').filter({ hasText: fixture.email });
+  const school = profile.locator('.review-copy-field').filter({ hasText: fixture.schoolName });
+  const search = page.getByPlaceholder('ค้นหาชื่อ โรงเรียน หรือเลขประจำตัวสอบ');
+  await expect(email).toBeVisible();
+  await expect(school).toBeVisible();
+  await expect(page.locator('.review-detail-head')).not.toContainText(fixture.schoolName);
+  const fontSizes = await search.evaluate((input) => ({
+    placeholder: parseFloat(getComputedStyle(input, '::placeholder').fontSize),
+    typed: parseFloat(getComputedStyle(input).fontSize),
+  }));
+  expect(fontSizes.placeholder).toBeLessThan(fontSizes.typed);
+
+  for (const width of [1280, 640, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [emailBox, schoolBox] = await Promise.all([email.boundingBox(), school.boundingBox()]);
+    expect(emailBox.y).toBeCloseTo(schoolBox.y, 0);
+    expect(emailBox.width).toBeCloseTo(schoolBox.width, 0);
+    expect(emailBox.x + emailBox.width).toBeLessThan(schoolBox.x);
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
 test('admin exam details show the round title and labeled fields without stray paper separators', async ({ page }) => {
   const fixture = await createReviewFixture();
   await page.route('**/api/admin/applications', async (route) => {

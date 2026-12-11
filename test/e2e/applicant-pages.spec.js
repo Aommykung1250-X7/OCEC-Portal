@@ -164,7 +164,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
 
   // Status search via keyboard Enter + rejected card with clear status text and reason
   await page.goto('/status');
-  const statusInput = page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ');
+  const statusInput = page.locator('.lookup-card').getByRole('textbox', { name: /ชื่อภาษาอังกฤษของผู้เข้าสอบ/ });
   await statusInput.focus();
   await statusInput.fill(rejectedFixture.name);
   await statusInput.press('Enter');
@@ -255,7 +255,7 @@ test('status lookup exposes loading, empty, and backend error states cleanly on 
     await requestGate;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ applications: [] }) });
   });
-  await page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ').fill('No Matching Applicant');
+  await page.locator('.lookup-card').getByRole('textbox', { name: /ชื่อภาษาอังกฤษของผู้เข้าสอบ/ }).fill('No Matching Applicant');
   const searchButton = page.locator('.lookup-card form button');
   await searchButton.click();
   await expect(searchButton).toBeDisabled();
@@ -271,7 +271,7 @@ test('status lookup exposes loading, empty, and backend error states cleanly on 
     contentType: 'application/json',
     body: JSON.stringify({ error: 'ระบบค้นหาขัดข้องชั่วคราว' }),
   }));
-  await page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ').fill('No Matching Applicant');
+  await page.locator('.lookup-card').getByRole('textbox', { name: /ชื่อภาษาอังกฤษของผู้เข้าสอบ/ }).fill('No Matching Applicant');
   await searchButton.click();
   await expect(page.locator('.lookup-results .empty-inline')).toContainText('ระบบค้นหาขัดข้องชั่วคราว');
   await expectNoHorizontalOverflow(page);
@@ -492,7 +492,7 @@ test('pending status displays as บันทึกใบสมัคร across 
   await page.goto('/status');
   await expect(page.locator('.pc-status-legend-card .status-badge').first()).toHaveText('บันทึกใบสมัคร');
 
-  const statusInput = page.getByPlaceholder('ระบุชื่อและนามสกุลภาษาอังกฤษ');
+  const statusInput = page.locator('.lookup-card').getByRole('textbox', { name: /ชื่อภาษาอังกฤษของผู้เข้าสอบ/ });
   await statusInput.fill(pendingFixture.name);
   await statusInput.press('Enter');
   const pendingCard = page.locator('.pc-status-card.status-result').filter({ hasText: pendingFixture.name });

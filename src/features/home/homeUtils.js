@@ -6,12 +6,6 @@ export function registrationCountdown(closeDate, today) {
   return days === 0 ? 'สมัครได้วันสุดท้าย' : `เหลือเวลาสมัคร ${days} วัน`;
 }
 
-export function toThaiYear(year) {
-  const num = Number(year);
-  if (!Number.isFinite(num) || num <= 0) return String(year || '2569');
-  return String(num < 2400 ? num + 543 : num);
-}
-
 export function formatShortThaiDate(date) {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
   return new Intl.DateTimeFormat('th-TH', { calendar: 'gregory', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T12:00:00`));

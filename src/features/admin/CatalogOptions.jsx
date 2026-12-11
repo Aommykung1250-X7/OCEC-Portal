@@ -14,7 +14,7 @@ export function CatalogOptions({
   onApplyCenterImport,
   onSaveCenterEdit,
   onUpdateCenter,
-  onDeactivateCenter,
+  onDeleteCenter,
   newCenterCode,
   setNewCenterCode,
   newCenterName,
@@ -299,7 +299,7 @@ export function CatalogOptions({
           onApplyCenterImport={onApplyCenterImport}
           onSaveCenterEdit={onSaveCenterEdit}
           onUpdateCenter={onUpdateCenter}
-          onDeactivateCenter={onDeactivateCenter}
+          onDeleteCenter={onDeleteCenter}
           newCenterCode={newCenterCode}
           onNewCenterCodeChange={setNewCenterCode}
           newCenterName={newCenterName}

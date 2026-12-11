@@ -1,4 +1,4 @@
-export { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
+export { compareCompetitionYearsDescending, formatCompetitionRoundTitle, formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 
 const COMPETITION_META = {
   timo: {

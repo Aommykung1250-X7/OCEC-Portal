@@ -1,3 +1,4 @@
+import { formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
 import { useState } from "react";
 import { Button, Field, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
@@ -39,7 +40,7 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
       <div className="flex flex-wrap items-start gap-2.5">
         <div className="candidate-avatar">{application.candidate.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
         <div className="application-card-title min-w-0 flex-1">
-          <p className="application-kind">{getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind} · {application.year}</p>
+          <p className="application-kind">{getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind} · {formatGregorianCompetitionYear(application.year)}</p>
           <h3>{application.candidate}</h3>
           <p>{application.school}</p>
         </div>
@@ -123,7 +124,7 @@ export function SchoolApplicationGroupPage({ applications, groupKey, navigate })
       <div className="pc-results-container">
         <header className="pc-results-header pc-service-header-row">
           <div>
-            <p className="pc-results-eyebrow">สมัครผ่านโรงเรียน · ปีการศึกษา {group.year}</p>
+            <p className="pc-results-eyebrow">สมัครผ่านโรงเรียน · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</p>
             <h1>{group.competition.name || group.competition.short} · รอบ {EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"}</h1>
             <p className="pc-results-lead">{group.school || "ไม่ระบุโรงเรียน"} · ผู้สมัคร {group.rows.length} คน</p>
           </div>
@@ -196,7 +197,7 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
             <button type="button" className="school-application-card" key={group.key} onClick={() => navigate("school-application-group", group.key)} aria-label={`ดูผู้สมัคร ${group.competition.name || group.competition.short} รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} โรงเรียน ${group.school} ${group.rows.length} คน`}>
               <span className="school-application-card-summary">
                 <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
-                <span className="school-application-card-heading"><small>สมัครผ่านโรงเรียน · ปีการศึกษา {group.year}</small><strong>{group.competition.name || group.competition.short}</strong><span>{EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.competition.short}</span></span>
+                <span className="school-application-card-heading"><small>สมัครผ่านโรงเรียน · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</small><strong>{group.competition.name || group.competition.short}</strong><span>{EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.competition.short}</span></span>
                 <span className="school-application-card-count"><strong>{group.rows.length}</strong><small>คน</small></span>
                 <span className="school-application-card-school"><Icon name="building" size={17} /><span>{group.school || "ไม่ระบุโรงเรียน"}</span></span>
                 <span className="school-application-card-action">ดูรายชื่อ <Icon name="arrow" size={15} /></span>
@@ -545,7 +546,7 @@ export function ApplicationDetailPage({ application, navigate, resultRows = [], 
       <div className="pc-results-container">
         <header className="pc-results-header pc-service-header-row">
           <div>
-            <p className="pc-results-eyebrow">{(getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind) + " · ปีการศึกษา " + application.year}</p>
+            <p className="pc-results-eyebrow">{(getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind) + " · ปีการศึกษา " + formatGregorianCompetitionYear(application.year)}</p>
             <h1>รายละเอียดใบสมัคร</h1>
             <p className="pc-results-lead">{application.candidate + " · " + application.school}</p>
           </div>

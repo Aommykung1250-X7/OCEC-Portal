@@ -46,6 +46,8 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   await expect(card).toContainText(published.name);
   await expect(card).toContainText('1ST AWARD');
   await expect(card).toContainText('PRIMARY 1');
+  await expect(card.getByText('2026', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText(/ปี\s+2569/);
   await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toBeVisible();
 
   // Stripping leading zeros MUST NOT match

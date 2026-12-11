@@ -2,6 +2,7 @@ import { getPool, transaction } from './db.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
+import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { ACADEMIC_YEAR_PATTERN, computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
 import { COMPETITION_PAST_PAPER_GROUP_TITLES, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from '../shared/pastPapers.js';
 
@@ -510,9 +511,10 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
  */
 export async function createYearlyCompetitionRounds({ competitionId, year }, actorId, revisionOptions = {}) {
   const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
-  const cleanYear = cleanText(year, 'Academic year', 8);
-  if (!ACADEMIC_YEAR_PATTERN.test(cleanYear)) {
-    throw fail('ปีการศึกษาต้องเป็นตัวเลข 4 หลัก เช่น 2026 หรือ 2569');
+  const requestedYear = cleanText(year, 'Academic year', 8);
+  const displayYear = formatGregorianCompetitionYear(requestedYear);
+  if (!ACADEMIC_YEAR_PATTERN.test(requestedYear) || Number(displayYear) >= 2400) {
+    throw fail('กรอกปีการศึกษา ค.ศ. 4 หลัก เช่น 2027');
   }
 
   return transaction(async (client) => {
@@ -529,13 +531,17 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
     }
 
     const expectedTypes = getExpectedYearlyRoundTypes(cleanCompetitionId);
+    const buddhistYear = String(Number(displayYear) + 543);
+    const legacyYear = formatGregorianCompetitionYear(buddhistYear) === displayYear ? buddhistYear : displayYear;
     const existingRes = await client.query(
-      `SELECT id, round_type, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids
+      `SELECT id, year, round_type
        FROM exam_rounds
-       WHERE competition_id=$1 AND year=$2 AND active=true`,
-      [cleanCompetitionId, cleanYear],
+       WHERE competition_id=$1 AND year IN ($2, $3) AND active=true
+       ORDER BY CASE round_type WHEN 'HEAT' THEN 0 WHEN 'FINAL' THEN 1 ELSE 2 END, (year=$2) DESC`,
+      [cleanCompetitionId, displayYear, legacyYear],
     );
-    const existingByType = new Map(existingRes.rows.map((row) => [row.round_type, row.id]));
+    // Keep new rounds linked to the stored year of the existing source round.
+    const cleanYear = existingRes.rows[0]?.year || displayYear;
     const gradeIds = await resolveCompetitionGradeIds(client, cleanCompetitionId);
     if (!gradeIds.length) {
       throw fail(`ไม่พบชุดระดับชั้นในฐานข้อมูลสำหรับรายการ ${comp.name}`);
@@ -548,8 +554,9 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
     const existingRoundIds = [];
 
     for (const type of expectedTypes) {
-      if (existingByType.has(type)) {
-        existingRoundIds.push(existingByType.get(type));
+      const existing = existingRes.rows.find((round) => round.round_type === type);
+      if (existing) {
+        existingRoundIds.push(existing.id);
         continue;
       }
       const slugType = type.toLowerCase().replace('_', '-');
@@ -582,7 +589,7 @@ export async function createYearlyCompetitionRounds({ competitionId, year }, act
           accentByComp[cleanCompetitionId] || 'blue',
           type === 'HEAT' ? 75500 : 0,
           type === 'HEAT' ? 65500 : 0,
-          `${comp.name} · ${roundLabel} · ปีการศึกษา ${cleanYear}`,
+          `${comp.name} · ${roundLabel} · ปีการศึกษา ${displayYear}`,
           false,
           null,
           '[]',
@@ -928,6 +935,32 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
       VALUES($1,'catalog','all','replace',$2,$3)`, [actorId, before, after]);
     return loadCatalogWithClient(client);
+  });
+}
+
+export async function deleteUnusedCenter(id, actorId, revisionOptions = {}) {
+  return transaction(async (client) => {
+    const revision = await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const { rows: [center] } = await client.query('SELECT * FROM exam_centers WHERE id=$1 FOR UPDATE', [id]);
+    if (!center) throw fail('ไม่พบศูนย์สอบ', 404);
+    if (isOnlineCenter(center) || id === 'center-final-overseas') {
+      throw fail('ลบศูนย์สอบของระบบไม่ได้', 409);
+    }
+
+    const { rows: [references] } = await client.query(
+      `SELECT EXISTS (SELECT 1 FROM exam_round_centers WHERE center_id=$1)
+           OR EXISTS (SELECT 1 FROM application_items WHERE center_id=$1)
+           OR EXISTS (SELECT 1 FROM application_item_exam_number_history WHERE center_id=$1) AS in_use`,
+      [id],
+    );
+    if (references.in_use) {
+      throw Object.assign(fail('ลบไม่ได้ เพราะมีรอบสอบหรือข้อมูลผู้สมัครอ้างอิงศูนย์นี้', 409), { code: 'CENTER_IN_USE' });
+    }
+
+    await client.query('DELETE FROM exam_centers WHERE id=$1', [id]);
+    await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data)
+      VALUES($1,'exam_center',$2,'delete',$3)`, [actorId, id, center]);
+    return { ok: true, revision };
   });
 }
 

@@ -7,7 +7,7 @@ import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineC
 import { readWorkbook } from "../../excel.js";
 import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWorkbook.js";
 import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
-import { formatCompetitionRoundTitle } from "../../competitionDisplay.js";
+import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
@@ -378,7 +378,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       <PageHeading
         className="application-form-heading"
         titleFirst
-        eyebrow={`สมัครผ่านโรงเรียน · ปีการศึกษา ${examYear}`}
+        eyebrow={`สมัครผ่านโรงเรียน · ปีการศึกษา ${formatGregorianCompetitionYear(activeExamYear)}`}
         title={kind === "Final" ? "สมัครสอบ Final แบบโรงเรียน" : "สมัครสอบแบบโรงเรียน"}
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
       />

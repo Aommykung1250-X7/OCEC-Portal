@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Field, GoogleMark, Icon } from "../../components/ui/index.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
-import { toThaiYear } from "../home/homeUtils.js";
-import { formatCompetitionRoundTitle, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import {
   getBangkokTodayISO,
   isFinalConfirmationWindowOpen,
@@ -570,7 +569,6 @@ export function PublicResultsPage({
                 <option value="">{catalogLoaded && !publishedRounds.length ? "ยังไม่มีรายการที่ประกาศผล" : "เลือกรายการสอบ รอบ และปี"}</option>
                 {publishedRounds.map(([roundId, label]) => <option key={roundId} value={roundId}>{label}</option>)}
               </select>
-              <span className="pc-results-caret" aria-hidden="true">▾</span>
             </div>
           </div>
           <label className="pc-results-field pc-results-field-full">
@@ -621,7 +619,7 @@ export function PublicResultsPage({
                     <div>
                       <strong>{[choice.applicant.firstNameEn, choice.applicant.middleNameEn, choice.applicant.lastNameEn].filter(Boolean).join(" ")}</strong>
                       <small>
-                        {choice.item.competition} · ปี {toThaiYear(choice.item.year)}
+                        {choice.item.competition} · ปี {formatGregorianCompetitionYear(choice.item.year)}
                         {choice.item.sourceExamNumber ? ` · เลขสอบ ${choice.item.sourceExamNumber}` : ""}
                       </small>
                     </div>
@@ -693,7 +691,7 @@ export function PublicResultsPage({
                     >
                       <div className="pc-result-card-top">
                         <span className="pc-result-round-badge">
-                          {meta.short} · ปี {toThaiYear(item.year)} · รอบ {sourceRoundLabel}
+                          {meta.short} · ปี {formatGregorianCompetitionYear(item.year)} · รอบ {sourceRoundLabel}
                         </span>
                         <span className="pc-result-status-chip">ประกาศผลแล้ว</span>
                       </div>
@@ -716,7 +714,7 @@ export function PublicResultsPage({
                         </div>
                         <div>
                           <dt>ปีการศึกษา</dt>
-                          <dd>{toThaiYear(item.year)}</dd>
+                          <dd>{formatGregorianCompetitionYear(item.year) || "—"}</dd>
                         </div>
                         <div>
                           <dt>รอบสอบ</dt>
@@ -736,7 +734,7 @@ export function PublicResultsPage({
 
                       <div className="pc-result-award-box">
                         <span className="pc-result-award-round">
-                          {meta.short} {toThaiYear(item.year)} • รอบ {sourceRoundLabel}
+                          {meta.short} {formatGregorianCompetitionYear(item.year)} • รอบ {sourceRoundLabel}
                         </span>
                         <div className="pc-result-award-row">
                           <strong className="pc-result-award-value">{item.award}</strong>
@@ -767,7 +765,6 @@ export function PublicResultsPage({
                                         </option>
                                       ))}
                                     </select>
-                                    <span className="pc-results-caret" aria-hidden="true">▾</span>
                                   </div>
                                 </label>
                               ) : null}
@@ -829,7 +826,7 @@ export function PublicResultsPage({
                             <div>
                               <strong>ยืนยันสิทธิ์เพื่อสมัครสอบ {targetLabel}</strong>
                               <small>
-                                {meta.short} · ปี {toThaiYear(item.year)} · รอบ {sourceRoundLabel} · เลขประจำตัวสอบ {item.candidateNo}
+                                {meta.short} · ปี {formatGregorianCompetitionYear(item.year)} · รอบ {sourceRoundLabel} · เลขประจำตัวสอบ {item.candidateNo}
                               </small>
                             </div>
                             <button
