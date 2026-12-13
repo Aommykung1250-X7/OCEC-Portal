@@ -10,6 +10,14 @@ export async function clearMockHeatRegistrationDrafts() {
       AND d.draft_key LIKE 'heat:%'`);
 }
 
+export async function completeMockSubmissionEmails(applicationIds) {
+  const result = await pool.query(
+    "UPDATE integration_jobs SET status='completed', completed_at=now() WHERE kind='gmail.send' AND dedupe_key=ANY($1::text[])",
+    [applicationIds.map((id) => `application-submitted:${id}`)],
+  );
+  return result.rowCount;
+}
+
 export async function withExamDates(changes, run) {
   const rows = await pool.query('SELECT id, exam_date FROM exam_rounds WHERE round_type=$1', ['HEAT']);
   try {

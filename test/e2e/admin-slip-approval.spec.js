@@ -4,34 +4,18 @@ import { closeFixtures, createReviewFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
-test('admin opens slip, explicitly confirms inspection, and approves application end-to-end against real API and PostgreSQL', async ({ page }) => {
+test('admin approves directly after previewing an image slip end-to-end against real API and PostgreSQL', async ({ page }) => {
   const fixture = await createReviewFixture();
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(`/portal-admin/applications/${fixture.id}`)}&testPersona=admin`);
   await expect(page).toHaveURL(new RegExp(`/portal-admin/applications/${fixture.id}`));
   await expect(page.locator('.review-detail')).toBeVisible();
 
-  // 1) Slip preview loads automatically, but approval MUST remain disabled until explicit confirmation
   await expect(page.locator('.review-slip-image')).toBeVisible();
   const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
-  await expect(approveButton).toBeDisabled();
-
-  // 2) Open enlarged slip dialog and confirm inspection through the real confirm-inspection API
-  await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
-  const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
-  await expect(slipDialog).toBeVisible();
-
-  const [confirmResponse] = await Promise.all([
-    page.waitForResponse((response) => response.url().includes(`/api/admin/payment-slips/${fixture.slipId}/confirm-inspection`) && response.request().method() === 'POST'),
-    slipDialog.getByRole('button', { name: 'ยืนยันว่าตรวจสลิปแล้ว' }).click(),
-  ]);
-  expect(confirmResponse.status()).toBe(200);
-  await expect(slipDialog).not.toBeVisible();
-
-  // 3) Confirmed badge is visible and approve button is now enabled
-  await expect(page.locator('.review-slip-confirmed-badge')).toHaveText('ตรวจสลิปแล้ว');
   await expect(approveButton).toBeEnabled();
+  await expect(page.getByRole('button', { name: /ยืนยันว่าตรวจ/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true })).toBeEnabled();
 
-  // 4) Click approve -> real PATCH /api/admin/applications/:id/review hits API and PostgreSQL
   const [approveResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/applications/${fixture.id}/review`) && response.request().method() === 'PATCH'),
     approveButton.click(),
@@ -78,13 +62,13 @@ test('admin opens slip, explicitly confirms inspection, and approves application
   }
 });
 
-test('admin must open PDF slip document viewer before confirming inspection and approving against real API and PostgreSQL', async ({ page }) => {
+test('admin must open PDF slip document viewer before approving against real API and PostgreSQL', async ({ page }) => {
   const fixture = await createReviewFixture({ mimeType: 'application/pdf' });
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(`/portal-admin/applications/${fixture.id}`)}&testPersona=admin`);
   await expect(page).toHaveURL(new RegExp(`/portal-admin/applications/${fixture.id}`));
   await expect(page.locator('.review-detail')).toBeVisible();
 
-  // 1) Showing only the PDF icon card MUST NOT enable confirmation or approval, and MUST NOT record server inspection
+  // 1) Showing only the PDF icon card MUST NOT enable approval, and MUST NOT record server inspection
   await expect(page.locator('.review-slip-pdf-card')).toBeVisible();
   const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
   await expect(approveButton).toBeDisabled();
@@ -100,10 +84,10 @@ test('admin must open PDF slip document viewer before confirming inspection and 
   });
   expect(prematureApprove.status()).toBe(409);
 
-  // 2) Open the PDF document viewer -> fetches real PDF from API, renders iframe, and enables confirmation inside the viewer
+  // 2) Open the PDF document viewer -> fetches real PDF from API, renders iframe, and enables approval after preview
   const [pdfLoadResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/payment-slips/${fixture.slipId}`) && response.request().method() === 'GET'),
-    page.getByRole('button', { name: 'เปิดดูไฟล์ PDF เพื่อยืนยันการตรวจ' }).click(),
+    page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click(),
   ]);
   expect(pdfLoadResponse.status()).toBe(200);
   expect(pdfLoadResponse.headers()['content-type']).toContain('application/pdf');
@@ -112,17 +96,9 @@ test('admin must open PDF slip document viewer before confirming inspection and 
   await expect(slipDialog).toBeVisible();
   await expect(slipDialog.locator('iframe.review-slip-dialog-pdf')).toBeVisible();
 
-  const dialogConfirmButton = slipDialog.getByRole('button', { name: 'ยืนยันว่าตรวจสลิปแล้ว' });
-  await expect(dialogConfirmButton).toBeEnabled();
-  const [confirmResponse] = await Promise.all([
-    page.waitForResponse((response) => response.url().includes(`/api/admin/payment-slips/${fixture.slipId}/confirm-inspection`) && response.request().method() === 'POST'),
-    dialogConfirmButton.click(),
-  ]);
-  expect(confirmResponse.status()).toBe(200);
+  await expect(slipDialog.getByRole('button', { name: /ยืนยันว่าตรวจ/ })).toHaveCount(0);
+  await slipDialog.getByRole('button', { name: 'ปิดภาพหลักฐานการชำระเงิน' }).click();
   await expect(slipDialog).not.toBeVisible();
-
-  // 3) Approve succeeds against real API and PostgreSQL
-  await expect(page.locator('.review-slip-confirmed-badge')).toHaveText('ตรวจสลิปแล้ว');
   await expect(approveButton).toBeEnabled();
   const [approveResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/applications/${fixture.id}/review`) && response.request().method() === 'PATCH'),

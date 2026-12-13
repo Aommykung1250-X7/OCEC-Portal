@@ -2,7 +2,7 @@ import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } fro
 import { FinalPackageFields } from './features/applications/FinalPackageFields.jsx';
 import { FINAL_ONSITE_CENTER,getFinalPackageOptions,resolveFinalPackageSelection } from '../shared/finalPackages.js';
 import { nextExamRoundType } from '../shared/examProgression.js';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "./centers.js";
 import { downloadWorkbook, readWorkbook, worksheetRows } from "./excel.js";
 import { getApplicationHeatResultState } from "./application-results.js";
@@ -169,6 +169,7 @@ function SlipReplacementPage() {
   const token = tokenParams.get("token") || tokenParams.get("slipReplacement") || "";
   const [linkStatus, setLinkStatus] = useState("loading");
   const [details, setDetails] = useState(null);
+  const slipSelection = useRef(0);
   const [slipFile, setSlipFile] = useState(null);
   const [fileError, setFileError] = useState("");
   const [error, setError] = useState("");
@@ -190,12 +191,18 @@ function SlipReplacementPage() {
 
   async function selectSlip(file) {
     if (!file) return;
-    const mimeType = getSlipMimeType(file);
-    if (!mimeType) { setSlipFile(null); setFileError("รองรับไฟล์ JPG, PNG หรือ PDF เท่านั้น"); return; }
-    if (file.size > 10 * 1024 * 1024) { setSlipFile(null); setFileError("ไฟล์มีขนาดเกิน 10 MB"); return; }
+    const selection = ++slipSelection.current;
+    setSlipFile(null);
     setFileError(""); setError("");
-    try { setSlipFile({ fileName: file.name, mimeType, dataBase64: await readFileAsDataUrl(file) }); }
-    catch (reason) { setSlipFile(null); setFileError(reason.message || "อ่านไฟล์หลักฐานการชำระเงินไม่สำเร็จ"); }
+    const mimeType = getSlipMimeType(file);
+    if (!mimeType) { setFileError("รองรับไฟล์ JPG, PNG หรือ PDF เท่านั้น"); return; }
+    if (file.size > 10 * 1024 * 1024) { setFileError("ไฟล์มีขนาดเกิน 10 MB"); return; }
+    try {
+      const dataBase64 = await readFileAsDataUrl(file);
+      if (selection === slipSelection.current) setSlipFile({ fileName: file.name, mimeType, dataBase64 });
+    } catch (reason) {
+      if (selection === slipSelection.current) setFileError(reason.message || "อ่านไฟล์หลักฐานการชำระเงินไม่สำเร็จ");
+    }
   }
 
   async function uploadSlip() {
@@ -219,12 +226,19 @@ function SlipReplacementPage() {
       {linkStatus === "invalid" ? <div className="notice notice-amber"><Icon name="info" /><div><strong>ไม่สามารถใช้ลิงก์นี้ได้</strong><p>{error || "ลิงก์อาจหมดอายุ ถูกใช้งานแล้ว หรือระบบหลังบ้านยังไม่ได้เปิดใช้งาน"}</p></div></div> : null}
       {linkStatus === "valid" && !uploaded ? <>
         <div className="upload-token"><span className="upload-token-icon"><Icon name="upload" /></span><div><strong>{details?.schoolName ? `ชุดใบสมัครของโรงเรียน ${details.schoolName}` : "หลักฐานการชำระเงินของใบสมัคร"}</strong><small>{details?.applicationCount || 1} ใบสมัครที่อยู่ระหว่างตรวจสอบหลักฐานการชำระเงิน · ลิงก์นี้ใช้ได้ครั้งเดียว</small></div></div>
-        <label className="file-drop"><input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} /><span className="file-drop-icon"><Icon name="upload" size={22} /></span><strong>{slipFile?.fileName || "เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่"}</strong><small>รองรับ JPG, PNG หรือ PDF · ขนาดไม่เกิน 10 MB</small></label>
+        <label className="file-drop">
+          <input type="file" aria-label="เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่" accept="image/jpeg,image/png,application/pdf,.pdf" disabled={busy} onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} />
+          <span className={`file-drop-icon${slipFile ? " slip-file-ready-icon" : ""}`}><Icon name={slipFile ? "check" : "upload"} size={22} /></span>
+          {slipFile ? <span role="status" className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+            <strong>แนบไฟล์แล้ว</strong>
+            <small>{slipFile.fileName} · แตะเพื่อเปลี่ยนไฟล์</small>
+          </span> : <><strong>เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่</strong><small>รองรับ JPG, PNG หรือ PDF · ขนาดไม่เกิน 10 MB</small></>}
+        </label>
         {fileError || error ? <p className="inline-error" role="alert"><Icon name="info" size={15} />{fileError || error}</p> : null}
         <div className="notice notice-blue"><Icon name="lock" /><div><strong>ลิงก์นี้ใช้สำหรับเปลี่ยนหลักฐานการชำระเงินเท่านั้น</strong><p>กรณีสมัครเป็นชุดผ่านโรงเรียน การอัปโหลดครั้งนี้จะแทนหลักฐานการชำระเงินของทั้งชุด โดยใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม</p></div></div>
         <Button className="button-full" icon="upload" disabled={!slipFile || busy} onClick={uploadSlip}>{busy ? "กำลังส่งหลักฐานการชำระเงิน…" : "ส่งหลักฐานฉบับใหม่"}</Button>
       </> : null}
-      {uploaded ? <div className="upload-success"><p>ระบบได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว ใบสมัครที่อยู่ระหว่างตรวจสอบกลับเข้าสู่คิวตรวจสอบ และลิงก์นี้ถูกปิดใช้งานแล้ว</p></div> : null}
+      {uploaded ? <div className="upload-success flex items-start gap-2" role="status"><Icon name="check" className="shrink-0 text-green-700" /><p>ระบบได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว ใบสมัครที่อยู่ระหว่างตรวจสอบกลับเข้าสู่คิวตรวจสอบ และลิงก์นี้ถูกปิดใช้งานแล้ว</p></div> : null}
     </section>
     <div className="privacy-note"><Icon name="lock" size={14} />ลิงก์หมดอายุภายใน 3 วันและใช้งานได้ครั้งเดียว</div>
   </div>;
@@ -1124,6 +1138,11 @@ function App() {
   }, [catalogPage, catalogDirty]);
   const activeApplication = applications.find((item) => item.id === activeApplicationId) || applications[0];
   const adminEditApplication = applications.find((item) => item.id === activeApplicationId);
+  const detailBatchId = page === "application-detail" && adminEditApplication?.source === "school" ? adminEditApplication.batchId : "";
+  const detailSchoolApplicants = detailBatchId
+    ? applications.filter((item) => item.batchId === detailBatchId).sort((left, right) => left.candidate.localeCompare(right.candidate))
+    : [];
+  const hasPendingSchoolEmail = detailSchoolApplicants.some((item) => ["pending", "running"].includes(item.submissionEmail?.status));
   const activeEditableApplication = publicEditApplication?.id === activeApplicationId
     ? publicEditApplication
     : applications.find((item) => item.id === activeApplicationId);
@@ -1232,7 +1251,7 @@ function App() {
     setAdminPortalPath(isAdminTarget);
     const currentUrl = `${window.location.pathname}${window.location.search}`;
     if (currentUrl !== targetUrl) window.history.pushState(null, "", targetUrl);
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    if (!options.preserveScroll) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
 
   function startApplication() {
@@ -1825,17 +1844,32 @@ function App() {
     setExamCatalog((current) => current.filter((exam) => exam.id !== id));
   }
 
-  async function refreshApplicationData() {
+  const refreshApplicationData = useCallback(async (signal) => {
     if (!BACKEND_ENABLED || !authProfile) return [];
     const endpoint = authProfile.isAdmin ? '/api/admin/applications' : '/api/applications/mine';
-    const response = await fetch(endpoint, { credentials: 'same-origin' });
+    const response = await fetch(endpoint, { credentials: 'same-origin', signal });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || 'ไม่สามารถโหลดใบสมัครจากฐานข้อมูลได้');
     const savedApplications = body.applications || [];
+    if (signal?.aborted) return savedApplications;
     setApplications(savedApplications);
     setSchoolBatches(schoolBatchesFromApplications(savedApplications));
     return savedApplications;
-  }
+  }, [authProfile]);
+
+  useEffect(() => {
+    if (!detailBatchId || !hasPendingSchoolEmail) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshApplicationData(controller.signal).catch(() => {});
+    }, 5000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 60_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
+  }, [detailBatchId, hasPendingSchoolEmail, refreshApplicationData]);
 
   async function refreshApplicationsAfterAdminMutation() {
     try {
@@ -2391,7 +2425,7 @@ function App() {
       case "school-application-group":
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
       case "application-detail":
-        return <ApplicationDetailPage application={applications.find((item) => item.id === activeApplicationId)} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
+        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
         return <StatusLookupPage applications={applications} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;

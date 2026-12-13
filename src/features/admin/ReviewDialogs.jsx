@@ -31,10 +31,9 @@ export function DemoTransferSlip({ application, amount, className = "" }) {
   );
 }
 
-export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileType, backendEnabled, loading = false, loadError = "", slipConfirmed = false, confirmingSlip = false, onConfirmSlip = null, onClose }) {
+export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileType, backendEnabled, loading = false, loadError = "", onClose }) {
   const dialogRef = useRef(null);
   const title = `หลักฐานการชำระเงินของ ${application.candidate}`;
-  const documentLoaded = !backendEnabled || (!loading && !loadError && Boolean(dataUrl));
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -50,17 +49,6 @@ export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileT
       <div className="review-slip-dialog-head flex items-center justify-between gap-3 border-b border-[#e8ebf1] pb-[10px]">
         <div className="grid min-w-0 gap-[3px]"><strong className="text-[15px]">หลักฐานการชำระเงิน</strong><small className="truncate text-[12px] text-[#77869b]">{fileName}</small></div>
         <div className="flex items-center gap-2">
-          {onConfirmSlip ? (
-            slipConfirmed ? (
-              <span className="inline-flex items-center gap-1 rounded-lg border border-[#b9e4c9] bg-[#eefaf2] px-2.5 py-1.5 text-xs font-semibold text-[#1f6b3b]">
-                <Icon name="check" size={14} />ยืนยันการตรวจแล้ว
-              </span>
-            ) : (
-              <Button type="button" className="min-h-10 px-3 text-xs" icon="check" disabled={confirmingSlip || !documentLoaded} onClick={async () => { if (await onConfirmSlip()) closeDialog(); }}>
-                {confirmingSlip ? "กำลังยืนยัน…" : "ยืนยันว่าตรวจสลิปแล้ว"}
-              </Button>
-            )
-          ) : null}
           <button type="button" className="review-slip-dialog-close grid h-11 w-11 flex-none place-items-center rounded-[9px] border border-[#d7e2f6] bg-white text-[#455675] hover:border-[#1d39a8] hover:bg-[#eef3fc] hover:text-[#1d39a8] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8]" aria-label="ปิดภาพหลักฐานการชำระเงิน" onClick={closeDialog}><Icon name="close" size={17} /></button>
         </div>
       </div>

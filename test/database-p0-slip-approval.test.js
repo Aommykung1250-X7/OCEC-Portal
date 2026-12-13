@@ -91,7 +91,7 @@ if (!testUrl) {
     await getPool().end();
   });
 
-  test('rejects approval when slip is only preview-loaded, missing after preview, timed out in Drive, replaced mid-review, or repeated', async () => {
+  test('rejects approval when slip is missing after preview, timed out in Drive, replaced mid-review, or repeated', async () => {
     const submitted = await submitIndividualApplication({
       applicant: applicantInput('Main'),
       items: [{ roundId: 'bbb-heat-2569', gradeId, format: 'paper', centerId }],
@@ -111,26 +111,13 @@ if (!testUrl) {
 
     assert.equal((await confirmInspection(v1.id, submitted.paymentId, v1.version, adminACookie)).statusCode, 409);
 
-    // 2) Auto-loading preview alone (GET) is NOT confirmation -> approval must still fail (409)
+    // Opening the latest slip records the reviewer.
     const viewV1 = await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${v1.id}`, headers: { cookie: adminACookie } });
     assert.equal(viewV1.statusCode, 200);
     assert.equal(viewV1.headers['x-payment-slip-id'], v1.id);
     assert.equal(viewV1.headers['x-payment-slip-version'], '1');
 
-    const previewOnlyApprove = await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/applications/${submitted.id}/review`,
-      headers: { cookie: adminACookie },
-      payload: { decision: 'approve', paymentId: submitted.paymentId, slipId: v1.id, slipVersion: v1.version },
-    });
-    assert.equal(previewOnlyApprove.statusCode, 409, 'auto-loading preview must not authorize approval without explicit confirmation');
-
-    // 3) Admin A explicitly confirms inspection of v1
-    const confirmV1 = await confirmInspection(v1.id, submitted.paymentId, v1.version, adminACookie);
-    assert.equal(confirmV1.statusCode, 200, confirmV1.body);
-    assert.equal(confirmV1.json().confirmed, true);
-
-    // 4) Admin B (different account) cannot approve using Admin A's confirmation -> 409
+    // Another admin must open the same slip under their own account.
     assert.equal((await app.inject({
       method: 'PATCH',
       url: `/api/admin/applications/${submitted.id}/review`,
@@ -138,7 +125,7 @@ if (!testUrl) {
       payload: { decision: 'approve', paymentId: submitted.paymentId, slipId: v1.id, slipVersion: v1.version },
     })).statusCode, 409);
 
-    // 5) File disappears from Google Drive AFTER Admin A opened and confirmed -> approval must fail (409)
+    // 5) File disappears from Google Drive AFTER Admin A opened -> approval must fail (409)
     const mockFetch = globalThis.fetch;
     globalThis.fetch = async (url, options = {}) => {
       if (String(url).includes(`/drive/v3/files/${v1.drive_file_id}`)) return new Response(null, { status: 404 });
@@ -188,7 +175,7 @@ if (!testUrl) {
       if (previousDriveTimeout === undefined) delete process.env.GOOGLE_DRIVE_TIMEOUT_MS; else process.env.GOOGLE_DRIVE_TIMEOUT_MS = previousDriveTimeout;
     }
 
-    // 7) Slip is replaced with v2 mid-review -> stale v1 approval gets 409; v2 requires preview + explicit confirm
+    // 7) Slip is replaced with v2 mid-review -> stale v1 approval gets 409; v2 requires a fresh preview
     await reviewApplication(submitted.id, { decision: 'slip_issue', reason: 'สลิปไม่ชัด', paymentId: submitted.paymentId }, adminAId);
     const emailRow = (await getPool().query("SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1 ORDER BY id DESC LIMIT 1", [`slip-replacement:${submitted.paymentId}:%`])).rows[0];
     const slipIssueText = decryptQueuedEmailText(emailRow.payload.encryptedText);
@@ -215,16 +202,6 @@ if (!testUrl) {
     const viewV2 = await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${v2.id}`, headers: { cookie: adminACookie } });
     assert.equal(viewV2.statusCode, 200);
     assert.equal(viewV2.headers['x-payment-slip-version'], '2');
-
-    // Preview of v2 alone is still blocked (409) until confirmed
-    assert.equal((await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/applications/${submitted.id}/review`,
-      headers: { cookie: adminACookie },
-      payload: { decision: 'approve', paymentId: submitted.paymentId, slipId: v2.id, slipVersion: v2.version },
-    })).statusCode, 409);
-
-    assert.equal((await confirmInspection(v2.id, submitted.paymentId, v2.version, adminACookie)).statusCode, 200);
 
     const approved = await app.inject({
       method: 'PATCH',
@@ -260,7 +237,7 @@ if (!testUrl) {
     })).statusCode, 409);
   });
 
-  test('enforces explicit per-reviewer slip confirmation on shared school bills and additional payments', async () => {
+  test('records slip inspection on direct approval on shared school bills and additional payments', async () => {
     const batch = await submitSchoolBatch({
       schoolName: `Slip School ${suffix}`,
       source: 'manual',
@@ -272,9 +249,8 @@ if (!testUrl) {
     }, ownerId, `coord-${suffix}@example.test`);
     const sharedSlip = (await getPool().query('SELECT id,version FROM payment_slips WHERE payment_id=$1 ORDER BY version DESC LIMIT 1', [batch.paymentId])).rows[0];
 
-    // Admin A previews + confirms shared slip -> approves applicant 1
+    // Admin A opens shared slip -> approves applicant 1
     assert.equal((await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${sharedSlip.id}`, headers: { cookie: adminACookie } })).statusCode, 200);
-    assert.equal((await confirmInspection(sharedSlip.id, batch.paymentId, sharedSlip.version, adminACookie)).statusCode, 200);
     const app1Ok = await app.inject({
       method: 'PATCH',
       url: `/api/admin/applications/${batch.applicationIds[0]}/review`,
@@ -283,7 +259,7 @@ if (!testUrl) {
     });
     assert.equal(app1Ok.statusCode, 200, app1Ok.body);
 
-    // Admin B cannot approve applicant 2 without viewing AND confirming the shared slip themselves
+    // Admin B cannot approve applicant 2 without opening the shared slip themselves
     assert.equal((await app.inject({
       method: 'PATCH',
       url: `/api/admin/applications/${batch.applicationIds[1]}/review`,
@@ -292,14 +268,6 @@ if (!testUrl) {
     })).statusCode, 409);
 
     assert.equal((await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${sharedSlip.id}`, headers: { cookie: adminBCookie } })).statusCode, 200);
-    assert.equal((await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/applications/${batch.applicationIds[1]}/review`,
-      headers: { cookie: adminBCookie },
-      payload: { decision: 'approve', paymentId: batch.paymentId, slipId: sharedSlip.id, slipVersion: sharedSlip.version },
-    })).statusCode, 409);
-
-    assert.equal((await confirmInspection(sharedSlip.id, batch.paymentId, sharedSlip.version, adminBCookie)).statusCode, 200);
     const app2Ok = await app.inject({
       method: 'PATCH',
       url: `/api/admin/applications/${batch.applicationIds[1]}/review`,
@@ -313,7 +281,7 @@ if (!testUrl) {
     assert.equal(batchAudit.after_data.slipVersion, sharedSlip.version);
     assert.ok(batchAudit.after_data.confirmedAt);
 
-    // Additional payment after upgrading online -> paper requires preview + confirm of the additional slip
+    // Additional payment after upgrading online -> paper requires opening the additional slip
     const onlineApp = await submitIndividualApplication({
       applicant: applicantInput('Upgrade'),
       items: [{ roundId: 'bbb-heat-2569', gradeId, format: 'online', centerId: 'center-500', examEmail: `up-${suffix}@example.test` }],
@@ -340,15 +308,6 @@ if (!testUrl) {
 
     const extraPay = (await getPool().query("SELECT p.id AS payment_id, ps.id AS slip_id, ps.version FROM payments p JOIN payment_slips ps ON ps.payment_id=p.id WHERE p.application_id=$1 AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1", [onlineApp.id])).rows[0];
     assert.equal((await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${extraPay.slip_id}`, headers: { cookie: adminACookie } })).statusCode, 200);
-    // Preview alone on additional slip -> still 409
-    assert.equal((await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/applications/${onlineApp.id}/review`,
-      headers: { cookie: adminACookie },
-      payload: { decision: 'approve', paymentId: extraPay.payment_id, slipId: extraPay.slip_id, slipVersion: extraPay.version },
-    })).statusCode, 409);
-
-    assert.equal((await confirmInspection(extraPay.slip_id, extraPay.payment_id, extraPay.version, adminACookie)).statusCode, 200);
     const confirmExtra = await app.inject({
       method: 'PATCH',
       url: `/api/admin/applications/${onlineApp.id}/review`,

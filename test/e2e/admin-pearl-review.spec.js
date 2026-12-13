@@ -259,10 +259,9 @@ test('admin sidebar 3-level review menu starts collapsed, expands independently 
   await expect(reviewList).not.toContainText(selfConfirmed.name);
   await searchInput.fill('');
 
-  // Verify viewing detail & confirming slip + approving still works on filtered item
+  // Verify viewing the detail and approving still works on filtered item
   await reviewList.locator('.review-list-item').filter({ hasText: selfPending.name }).click();
   await expect(page.locator('.review-detail')).toContainText(selfPending.name);
-  await page.getByRole('button', { name: 'ยืนยันว่าตรวจหลักฐานการชำระเงินแล้ว' }).click();
   const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
   await expect(approveButton).toBeEnabled();
   await approveButton.click();

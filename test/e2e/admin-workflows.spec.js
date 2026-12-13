@@ -173,10 +173,6 @@ test('approve action shows success only after API response', async ({ page }) =>
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
   const approve = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
-  await expect(approve).toBeDisabled();
-  await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
-  await page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` })
-    .getByRole('button', { name: 'ยืนยันว่าตรวจสลิปแล้ว' }).click();
   await expect(approve).toBeEnabled();
   await page.route(`**/api/admin/applications/${fixture.id}/review`, async (route) => {
     if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'approval blocked by test' }) });
@@ -200,7 +196,14 @@ test('replacement link uploads once and rejects replay', async ({ page }) => {
   await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
   const token = await replacementTokenFor(fixture.email);
   await page.goto(`/slip-replacement?token=${encodeURIComponent(token)}`);
-  await page.locator('.file-drop input[type="file"]').setInputFiles({ name: 'new-slip.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]) });
+  const fileInput = page.getByLabel('เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่');
+  const image = { mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]) };
+  await fileInput.setInputFiles({ ...image, name: 'first-slip.png' });
+  await expect(page.locator('.slip-file-ready-icon')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'แนบไฟล์แล้ว' })).toContainText('first-slip.png');
+  await fileInput.setInputFiles({ ...image, name: 'new-slip.png' });
+  await expect(page.getByRole('status').filter({ hasText: 'แนบไฟล์แล้ว' })).toContainText('new-slip.png');
+  await expect(page.getByText('first-slip.png')).toHaveCount(0);
   await page.getByRole('button', { name: 'ส่งหลักฐานฉบับใหม่' }).click();
   await expect(page.locator('.upload-success')).toContainText('ได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว');
   const replay = await page.request.post('/api/slip-replacements/submit', { data: { token, slip: { fileName: 'new-slip.png', mimeType: 'image/png', dataBase64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } } });

@@ -59,7 +59,7 @@ export function PublicPortalLayout({
       <main id="landing-main" className={mainClassName} tabIndex="-1">{children}</main>
       {usePearlShell ? <HomeFooter /> : <PublicPortalFooter />}
       {toast ? (
-        <div className={toast === SIGNED_OUT_NOTICE ? "toast toast-signed-out" : "toast"} role="status" aria-live="polite">
+        <div className={["toast", toast === SIGNED_OUT_NOTICE && "toast-signed-out", toast === "บันทึกฉบับร่างแล้ว" && "toast-draft-saved"].filter(Boolean).join(" ")} role="status" aria-live="polite">
           <span><Icon name="check" size={16} /></span>
           <p>{toast}</p>
           <button type="button" aria-label="ปิดการแจ้งเตือน" onClick={() => setToast("")}>

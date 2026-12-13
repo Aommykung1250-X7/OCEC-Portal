@@ -1,9 +1,68 @@
 import { expect, test } from '@playwright/test';
+import writeExcelFile from 'write-excel-file/node';
 import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
-import { clearMockHeatRegistrationDrafts, closeFixtures } from './fixtures.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, completeMockSubmissionEmails } from './fixtures.js';
 
 test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
+
+test('mobile Excel upload fits and school confirmation shows all recipients and one applicant at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=coordinator');
+  const names = ['Arin', 'Bodin', 'Chana', 'Dara', 'Erin', 'Fah', 'Grace', 'Hana', 'Iris', 'Jin'];
+  const emails = names.map((name) => `${name.toLowerCase()}@example.test`);
+  const headers = [
+    'ENGLISH FIRST NAME', 'ENGLISH LAST NAME', 'THAI FIRST NAME', 'THAI LAST NAME', 'GENDER',
+    'DATE OF BIRTH (YYYY-MM-DD)', 'SCHOOL NAME', 'EMAIL', 'PHONE', 'ADDRESS LINE 1', 'DISTRICT / CITY',
+    'PROVINCE', 'POSTAL CODE', 'สมัคร HKISO [hkiso]', 'ระดับชั้น HKISO [hkiso]',
+    'รูปแบบสอบ HKISO [hkiso]', 'อีเมลเข้าสอบ HKISO [hkiso]',
+  ];
+  const rows = names.map((name, index) => [
+    name, 'Example', 'ผู้สมัคร', 'ทดสอบ', 'Female', '2015-06-15', 'Bangkok Patana School', emails[index],
+    '0812345678', '123 Main Road', 'Bangkok', 'Bangkok', '10110', 'สมัคร', 'PRIMARY 2', 'Online Exam', emails[index],
+  ]);
+  const workbook = await writeExcelFile([headers, ...rows].map((row) => row.map((value) => ({ value }))), { sheet: 'Registration' }).toBuffer();
+  await page.locator('#school-batch-excel-upload').setInputFiles({
+    name: 'school-applicants.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook,
+  });
+  const apply = page.getByRole('button', { name: 'ใช้ข้อมูลจาก Excel แทนรายชื่อในแบบฟอร์ม' });
+  await expect(apply).toBeVisible();
+  const preview = await page.locator('.school-excel-preview').boundingBox();
+  const button = await apply.boundingBox();
+  expect(button.x + button.width).toBeLessThan(preview.x + preview.width);
+  await apply.click();
+  await expect(page.locator('.school-applicant-tab')).toHaveCount(10);
+  for (let step = 0; step < 3; step++) await nextApplicationStep(page);
+  await page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร').setInputFiles({
+    name: 'school-slip.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  });
+  await page.locator('.confirm-check input').first().check();
+  const submitted = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/school-batches/submit' && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'ส่งใบสมัคร 10 คน', exact: true }).click();
+  const response = await submitted;
+  expect(response.status(), await response.text()).toBe(201);
+  const recipients = page.locator('.timeline-contact');
+  for (const email of emails) await expect(recipients).toContainText(email);
+  await expect(recipients.getByText('รอส่ง', { exact: true })).toHaveCount(10);
+  await expect(page.locator('.timeline-done').first().locator('small')).toHaveText(/\d{4}.*\d{2}:\d{2}/);
+  await expect(page.locator('.timeline-done').first().locator('small')).not.toContainText(/T\d{2}:/);
+  const emailList = recipients.getByRole('list', { name: 'รายชื่อผู้รับอีเมล' });
+  expect(await emailList.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+  const picker = page.getByRole('combobox', { name: 'เลือกผู้เข้าสอบ' });
+  await expect(picker.locator('option')).toHaveCount(10);
+  await picker.selectOption({ label: 'Bodin Example' });
+  await expect(page.locator('.detail-summary h2')).toHaveText('Bodin Example');
+  await expect(page.locator('.detail-info-grid')).toContainText('bodin@example.test');
+  await expect(page.locator('.detail-info-grid')).not.toContainText('arin@example.test');
+  const notice = await page.getByText('สถานะ: บันทึกใบสมัคร', { exact: true }).boundingBox();
+  expect(notice.y).toBeLessThan((await picker.boundingBox()).y);
+  const { batch } = await response.json();
+  expect(await completeMockSubmissionEmails(batch.applicationIds)).toBe(10);
+  await expect(recipients.getByText('ส่งแล้ว', { exact: true })).toHaveCount(10, { timeout: 10000 });
+  await expect(page.locator('.detail-summary h2')).toHaveText('Bodin Example');
+});
 
 test('adding a school applicant keeps the scroll position and deletion confirms only for filled entries', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

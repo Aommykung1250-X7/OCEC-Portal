@@ -108,20 +108,12 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const selectedSlipFileName = selectedSlipFile?.name || selectedSchoolBatch?.paymentSlipFileName || selected?.slipFileName || (backendEnabled ? "ไม่พบไฟล์หลักฐานการชำระเงิน" : `payment-slip-${selected?.id || "application"}.pdf`);
   const [slipLoading, setSlipLoading] = useState(false);
   const [slipLoadError, setSlipLoadError] = useState("");
-  const [confirmedSlip, setConfirmedSlip] = useState(null);
-  const [confirmingSlip, setConfirmingSlip] = useState(false);
-  const [slipConfirmError, setSlipConfirmError] = useState("");
+  const [approving, setApproving] = useState(false);
   const verifiedSlipId = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipId : (slipMetadata?.id || null);
   const verifiedSlipVersion = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipVersion : (Number(slipMetadata?.version) || null);
   const hasLoadedSlip = !backendEnabled || Boolean(selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
-  const hasConfirmedSlip = !backendEnabled || Boolean(
-    hasLoadedSlip
-    && confirmedSlip?.key === selectedSlipKey
-    && confirmedSlip.slipId === verifiedSlipId
-    && confirmedSlip.slipVersion === verifiedSlipVersion
-  );
-  const hasReviewableSlip = hasConfirmedSlip;
   const pendingAdditionalPayment = selected?.status === "confirmed" && selectedPayment?.status === "pending";
+  const canApproveSlip = (selected?.status === "pending" || pendingAdditionalPayment) && !selected?.slipIssue && hasLoadedSlip;
   const pendingCount = applications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item)).length;
   const sourceHeading = sourceFilter === "school" ? "สมัครแบบโรงเรียน" : sourceFilter === "self" ? "สมัครแบบบุคคล" : "ใบสมัครทั้งหมด";
   const statusHeading = statusFilter === "pending" ? "รอตรวจสอบ" : statusFilter === "confirmed" ? "ยืนยันแล้ว" : "ทั้งหมด";
@@ -145,16 +137,12 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   useEffect(() => {
     setSlipPreviewOpen(false);
     setSelectedPaymentId("");
-    setConfirmedSlip(null);
-    setSlipConfirmError("");
   }, [selected?.id]);
 
   useEffect(() => {
     setLoadedSlip(null);
-    setConfirmedSlip(null);
     setSlipLoading(false);
     setSlipLoadError("");
-    setSlipConfirmError("");
   }, [selectedSlipKey]);
 
   useEffect(() => {
@@ -165,7 +153,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
       setSlipLoadError("");
       return undefined;
     }
-    // PDF slips must be explicitly opened in the document viewer before loading and confirming inspection.
+    // PDF slips must be explicitly opened in the document viewer before loading the preview.
     if (slipMetadata.type === "application/pdf" && !slipPreviewOpen) {
       setSlipLoading(false);
       return undefined;
@@ -198,34 +186,13 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
 
 
 
-  async function confirmSlipInspection() {
-    if (!backendEnabled || !hasLoadedSlip || !selectedPayment?.id || !verifiedSlipId || !verifiedSlipVersion || confirmingSlip) return false;
-    setConfirmingSlip(true);
-    setSlipConfirmError("");
+  async function approveSelectedApplication() {
+    if (approving || !canApproveSlip) return;
+    setApproving(true);
     try {
-      const response = await fetch(`/api/admin/payment-slips/${encodeURIComponent(verifiedSlipId)}/confirm-inspection`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ paymentId: selectedPayment.id, slipVersion: verifiedSlipVersion }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "ยืนยันการตรวจหลักฐานการชำระเงินไม่สำเร็จ");
-      setConfirmedSlip({
-        key: selectedSlipKey,
-        slipId: result.slipId || verifiedSlipId,
-        slipVersion: Number(result.slipVersion || verifiedSlipVersion),
-        confirmedAt: result.confirmedAt || new Date().toISOString(),
-      });
-      notify("ยืนยันการตรวจหลักฐานการชำระเงินฉบับล่าสุดแล้ว");
-      return true;
-    } catch (error) {
-      const message = error?.message || "ยืนยันการตรวจหลักฐานการชำระเงินไม่สำเร็จ";
-      setSlipConfirmError(message);
-      notify(message);
-      return false;
+      await onApprove(selected.id, selectedPayment?.id, verifiedSlipId, verifiedSlipVersion);
     } finally {
-      setConfirmingSlip(false);
+      setApproving(false);
     }
   }
 
@@ -384,49 +351,18 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                           : backendEnabled ? <span className="review-slip-empty"><Icon name="info" /><strong>ไม่พบไฟล์หลักฐานการชำระเงินใน Portal</strong><small>ตรวจสอบไฟล์บน Google Drive</small></span> : <DemoTransferSlip application={selected} amount={expectedTransferAmount} />}
                     </button>
                     {slipLoadError ? <small className="review-slip-load-error">{slipLoadError}</small> : null}
-                    {backendEnabled && (hasLoadedSlip || canOpenPdfDialog) && selected.status !== "rejected" && (selected.status !== "confirmed" || pendingAdditionalPayment) && !selected.slipIssue ? (
-                      <div className="review-slip-confirm mt-2 grid gap-1.5">
-                        {hasConfirmedSlip ? (
-                          <div className="review-slip-confirmed-badge flex items-center gap-1.5 rounded-lg border border-[#b9e4c9] bg-[#eefaf2] px-2.5 py-2 text-xs font-semibold text-[#1f6b3b]">
-                            <Icon name="check" size={14} />
-                            <span>ตรวจสลิปแล้ว</span>
-                          </div>
-                        ) : isPdfSlip ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="min-h-10 w-full px-2.5 py-1.5 text-xs"
-                            icon="file"
-                            onClick={() => setSlipPreviewOpen(true)}
-                          >
-                            เปิดดูไฟล์ PDF เพื่อยืนยันการตรวจ
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="min-h-10 w-full px-2.5 py-1.5 text-xs"
-                            icon="check"
-                            disabled={confirmingSlip}
-                            onClick={confirmSlipInspection}
-                          >
-                            {confirmingSlip ? "กำลังยืนยันการตรวจ…" : "ยืนยันว่าตรวจหลักฐานการชำระเงินแล้ว"}
-                          </Button>
-                        )}
-                        {slipConfirmError ? <small className="review-slip-load-error">{slipConfirmError}</small> : null}
-                      </div>
-                    ) : null}
+
                   </div>
                 </div>
               </section>
             </div>
             <details className="review-history-collapsible"><summary>ประวัติการแก้ไข · {(selected.changeHistory || []).length} ครั้ง</summary>{selected.changeHistory?.length ? <div className="review-history-list">{selected.changeHistory.map((entry) => <article className="review-history-entry" key={entry.id}><div className="review-history-meta"><strong>{entry.editor}</strong><time>{entry.at}</time></div><div className="review-history-changes">{entry.changes.map((change, index) => <div key={`${entry.id}-${index}`}><span>{change.label}</span><div><del>{change.oldValue || "—"}</del><Icon name="arrow" size={13} /><strong>{change.newValue || "—"}</strong></div></div>)}</div></article>)}</div> : <p className="review-history-empty">ยังไม่มีประวัติการแก้ไข</p>}</details>
             <div className="review-actions mt-[9px] flex items-center justify-between gap-3 border-t border-[#e8eef8] pt-[9px] max-[800px]:items-stretch max-[800px]:flex-col">
-              <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasConfirmedSlip ? "พร้อมยืนยันยอดชำระเพิ่ม" : isPdfSlip ? "เปิด PDF แล้วกดยืนยันการตรวจ" : "ยืนยันการตรวจสลิปยอดชำระเพิ่ม") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "เปิดสลิปไม่ได้" : !hasConfirmedSlip ? (isPdfSlip ? "เปิด PDF แล้วกดยืนยันการตรวจ" : "ยืนยันการตรวจสลิปก่อนอนุมัติ") : "พร้อมอนุมัติใบสมัคร"}</small></div>
+              <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasLoadedSlip ? "พร้อมยืนยันยอดชำระเพิ่ม" : "เปิดดูสลิปยอดชำระเพิ่ม") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "เปิดสลิปไม่ได้" : !hasLoadedSlip ? "เปิดดู PDF ก่อนอนุมัติ" : "พร้อมอนุมัติใบสมัคร"}</small></div>
               <div className="review-action-buttons flex flex-col items-end gap-2 max-[800px]:items-stretch">
                 {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>แจ้งปัญหาสลิป</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
                 <div className="review-decision-buttons grid w-full max-w-[360px] grid-cols-2 gap-2 max-[800px]:max-w-full">
-                  <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" || selected.status === "rejected" ? "col-start-2" : ""}`} icon="check" disabled={(selected.status === "confirmed" && !pendingAdditionalPayment) || Boolean(selected.slipIssue) || !hasReviewableSlip} onClick={() => onApprove(selected.id, selectedPayment?.id, verifiedSlipId, verifiedSlipVersion)} title={!hasReviewableSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
+                  <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" || selected.status === "rejected" ? "col-start-2" : ""}`} icon="check" disabled={!canApproveSlip || approving} onClick={approveSelectedApplication} title={!hasLoadedSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{approving ? "กำลังอนุมัติ…" : pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
                   {selected.status !== "confirmed" && selected.status !== "rejected" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={() => setRejectApplicationId(selected.id)}>ไม่อนุมัติใบสมัคร</Button> : null}
                 </div>
               </div>
@@ -434,7 +370,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
           </section>
         ) : <div className="surface empty-state">เลือกใบสมัครเพื่อดูรายละเอียด</div>}
       </div>
-      {slipPreviewOpen && selected ? <ReviewSlipDialog key={selected.id} backendEnabled={backendEnabled} application={selected} amount={expectedTransferAmount} fileName={selectedSlipFileName} dataUrl={selectedSlipDataUrl} fileType={selectedSlipType} loading={slipLoading} loadError={slipLoadError} slipConfirmed={hasConfirmedSlip} confirmingSlip={confirmingSlip} onConfirmSlip={backendEnabled && selected.status !== "rejected" && (selected.status !== "confirmed" || pendingAdditionalPayment) && !selected.slipIssue ? confirmSlipInspection : null} onClose={() => setSlipPreviewOpen(false)} /> : null}
+      {slipPreviewOpen && selected ? <ReviewSlipDialog key={selected.id} backendEnabled={backendEnabled} application={selected} amount={expectedTransferAmount} fileName={selectedSlipFileName} dataUrl={selectedSlipDataUrl} fileType={selectedSlipType} loading={slipLoading} loadError={slipLoadError} onClose={() => setSlipPreviewOpen(false)} /> : null}
       {rejectTarget ? <ReviewRejectDialog key={rejectTarget.id} application={rejectTarget} onReject={onReject} onClose={() => setRejectApplicationId("")} /> : null}
       {deleteTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-label="ยืนยันการลบใบสมัคร">

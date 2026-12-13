@@ -120,6 +120,74 @@ textarea::placeholder {
   font-size: 11px;
 }
 
+.school-excel-preview {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.school-excel-preview > .school-excel-apply {
+  max-width: 100%;
+  padding-block: 0.625rem;
+  white-space: normal;
+}
+
+.school-excel-apply > svg {
+  flex-shrink: 0;
+}
+
+.file-drop .slip-file-ready-icon {
+  color: #166534;
+  background: #dcfce7;
+}
+
+@media (max-width: 600px) {
+  .public-landing .toast.toast-draft-saved {
+    inset: calc(68px + env(safe-area-inset-top, 0px)) 10px auto auto;
+    max-width: calc(100% - 20px);
+    gap: 5px;
+    padding: 2px 3px 2px 7px;
+  }
+
+  .public-landing .toast.toast-draft-saved p {
+    font-size: 12px;
+  }
+
+  .public-landing .toast.toast-draft-saved > span {
+    width: 20px;
+    height: 20px;
+    flex-basis: 20px;
+  }
+
+  .public-landing .toast.toast-draft-saved button {
+    margin-left: 0;
+  }
+
+  .application-card-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 7px;
+  }
+
+  .application-card-title > :is(p, h3) {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .application-card-header .application-card-status-group {
+    grid-column: 2;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .application-meta-grid strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 select:not([multiple], [size]:not([size="1"])) {
   appearance: none;
   padding-right: 2.5rem;

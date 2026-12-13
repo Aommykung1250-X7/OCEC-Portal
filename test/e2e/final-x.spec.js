@@ -24,7 +24,11 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   } finally { await db.end(); }
 
   await page.goto('/applications');
+  await page.setViewportSize({ width: 390, height: 844 });
   const card = page.locator('.application-card').filter({ hasText: fixture.name });
+  const title = await card.locator('.application-card-title').boundingBox();
+  const status = await card.locator('.application-card-status-group').boundingBox();
+  expect(title.x).toBeCloseTo(status.x, 0);
   await expect(card.getByText('ได้รับสิทธิ์สมัครรอบ Final X แล้ว')).toBeVisible();
   await card.getByRole('button', { name: 'ยืนยัน', exact: true }).click();
 
@@ -55,6 +59,10 @@ test('BBB Final medal holder sees the Final X invitation and opens the correct p
   await expect(page.locator('.competition-card-selected .final-original-grade-box')).toContainText('PRIMARY 1');
   await expect(page.locator('.competition-card-selected .competition-grade select')).toHaveValue('PRIMARY 1');
   await expect(draftToast).toBeVisible();
+  const toastBounds = await draftToast.boundingBox();
+  expect(390 - toastBounds.x - toastBounds.width).toBeCloseTo(10, 0);
+  expect(toastBounds.y).toBeLessThan(120);
+  expect(toastBounds.width).toBeLessThan(210);
   await expect(draftToast).toBeHidden({ timeout: 6500 });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'สมัครสอบ Final X', exact: true })).toBeVisible();

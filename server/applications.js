@@ -945,14 +945,14 @@ export async function reviewApplication(applicationId, review, adminUserId) {
   let verifiedSlipSnapshot = null;
   if (review.decision === 'approve') {
     if (!review.paymentId || !review.slipId || !Number.isInteger(review.slipVersion) || review.slipVersion < 1) {
-      throw invalid('โปรดเปิดดูและกดยืนยันการตรวจหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
+      throw invalid('โปรดเปิดดูหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
     }
-    // Phase 1 (outside DB lock): validate explicit inspection confirmation & verify the file is still readable from Drive with deadline.
+    // Phase 1 (outside DB lock): verify the preview and check the file is still readable from Drive with deadline.
     const precheck = await getPool().query(`SELECT a.status AS application_status,a.school_batch_id,
         p.id AS payment_id,p.status AS payment_status,
         latest.id AS latest_slip_id,latest.version AS latest_slip_version,
         latest.drive_file_id,latest.content_bytes IS NOT NULL AS has_content_bytes,
-        ins.inspected_at,ins.confirmed_at
+        ins.inspected_at
       FROM applications a
       LEFT JOIN payments p ON p.id=$2 AND (p.application_id=a.id OR (a.school_batch_id IS NOT NULL AND p.school_batch_id=a.school_batch_id))
       LEFT JOIN LATERAL (
@@ -978,10 +978,10 @@ export async function reviewApplication(applicationId, review, adminUserId) {
     }
     if (!row.latest_slip_id) throw invalid('Payment slip not found', 409);
     if (row.latest_slip_id !== review.slipId || Number(row.latest_slip_version) !== Number(review.slipVersion)) {
-      throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดโหลดและยืนยันการตรวจสลิปฉบับล่าสุดก่อนอนุมัติ', 409);
+      throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดเปิดดูสลิปฉบับล่าสุดก่อนอนุมัติ', 409);
     }
-    if (!row.inspected_at || !row.confirmed_at) {
-      throw invalid('โปรดเปิดดูและกดยืนยันการตรวจหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
+    if (!row.inspected_at) {
+      throw invalid('โปรดเปิดดูหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
     }
     await verifySlipStorageReadable(row, 'ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุดใน Google Drive จึงไม่สามารถอนุมัติได้');
     verifiedSlipSnapshot = {
@@ -1079,17 +1079,18 @@ export async function reviewApplication(applicationId, review, adminUserId) {
     const latestSlip = slipResult.rows[0];
     if (latestSlip.id !== review.slipId || Number(latestSlip.version) !== Number(review.slipVersion)
       || (latestSlip.drive_file_id || null) !== verifiedSlipSnapshot.driveFileId) {
-      throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดโหลดและยืนยันการตรวจสลิปฉบับล่าสุดก่อนอนุมัติ', 409);
+      throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดเปิดดูสลิปฉบับล่าสุดก่อนอนุมัติ', 409);
     }
     if (!latestSlip.drive_file_id && !latestSlip.has_content_bytes) {
       throw invalid('ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุด จึงยังไม่สามารถอนุมัติได้', 409);
     }
-    const inspectionResult = await client.query(`SELECT inspected_at,confirmed_at FROM payment_slip_inspections
-      WHERE payment_slip_id=$1 AND payment_id=$2 AND slip_version=$3 AND inspector_user_id=$4 AND confirmed_at IS NOT NULL`, [
+    const inspectionResult = await client.query(`UPDATE payment_slip_inspections SET confirmed_at=COALESCE(confirmed_at,now())
+      WHERE payment_slip_id=$1 AND payment_id=$2 AND slip_version=$3 AND inspector_user_id=$4
+      RETURNING inspected_at,confirmed_at`, [
       latestSlip.id, payment.id, latestSlip.version, adminUserId,
     ]);
     if (!inspectionResult.rowCount) {
-      throw invalid('โปรดเปิดดูและกดยืนยันการตรวจหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
+      throw invalid('โปรดเปิดดูหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
     }
     const slipAudit = {
       paymentId: payment.id,
@@ -1898,6 +1899,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.school_name, ap.contact_email,
       ap.contact_phone, ap.address,
       sb.total_satang AS batch_total_satang, sb.coordinator_email, sb.source AS batch_source,
+      submission_email.payload->>'to' AS submission_email_recipient, submission_email.status AS submission_email_status,
       ai.id AS application_item_id, ai.exam_round_id, ai.grade_id, ai.format, ai.center_id,
       ai.online_exam_email, ai.fee_satang, ai.snapshot, ai.exam_number, ai.shirt_size,
       ai.final_package_code,ai.final_package_price_satang,ai.final_guest_price_satang,ai.final_guests,
@@ -1923,6 +1925,8 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
     FROM applications a
     JOIN applicants ap ON ap.id=a.applicant_id
     LEFT JOIN school_batches sb ON sb.id=a.school_batch_id
+    LEFT JOIN integration_jobs submission_email ON a.school_batch_id IS NOT NULL
+      AND submission_email.kind='gmail.send' AND submission_email.dedupe_key='application-submitted:'||a.id::text
     JOIN application_items ai ON ai.application_id=a.id
     JOIN exam_rounds r ON r.id=ai.exam_round_id
     JOIN competitions c ON c.id=r.competition_id
@@ -1965,6 +1969,9 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
         editDeadline: row.edit_deadline?.toISOString?.().slice(0, 10) || row.edit_deadline || '',
         canEdit: row.application_status === 'approved' && Boolean(row.edit_window_open),
         batchId: row.school_batch_id || '',
+        ...(row.submission_email_recipient ? { submissionEmail: {
+          recipient: row.submission_email_recipient, status: row.submission_email_status,
+        } } : {}),
         invoiceTotal: row.batch_total_satang == null ? 0 : money(row.batch_total_satang),
         paymentId: row.payment_id || '',
         paymentStatus: row.payment_status || '',
