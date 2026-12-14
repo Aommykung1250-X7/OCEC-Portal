@@ -40,6 +40,8 @@ export const RELEASE_MIGRATIONS = Object.freeze([
   '029_staged_uploads.sql',
   '030_integration_worker_leases.sql',
   '031_staged_application_submissions.sql',
+  '032_school_draft_photo_references.sql',
+  '033_payment_slip_name_lookup.sql',
 ]);
 
 export const LATEST_RELEASE_MIGRATION = RELEASE_MIGRATIONS[RELEASE_MIGRATIONS.length - 1];

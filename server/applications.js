@@ -7,7 +7,8 @@ import { assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './appli
 import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
 import { deleteGoogleDriveFile, downloadGoogleDriveFile, EMAIL_BRAND, uploadGoogleDriveFile } from './googleWorkspace.js';
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
-import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipYear } from './paymentSlipFiles.js';
+import { paymentSlipDisplayName } from './paymentSlipFiles.js';
+import { nextPaymentSlipFileName } from './paymentSlipSequence.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
 import { computeRoundLifecycle, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
 import { isPastPaperSelectable } from '../shared/pastPapers.js';
@@ -673,36 +674,6 @@ async function createPaymentWithSlip(client, { applicationId = null, batchId = n
   return { paymentId: payment.rows[0].id, paymentAccountId, driveFileId: slipRecord.driveFileId };
 }
 
-async function nextPaymentSlipFileName(client, displayName, mimeType) {
-  const baseName = paymentSlipFileNameBase(displayName, mimeType);
-  let year = Number(paymentSlipYear(new Date()));
-  while (true) {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`payment-slip:${year}:${baseName}`]);
-    const timestampResult = await client.query('SELECT clock_timestamp() AS "uploadedAt"');
-    const uploadedAt = timestampResult.rows[0].uploadedAt;
-    const lockedYear = Number(paymentSlipYear(uploadedAt));
-    if (lockedYear !== year) {
-      year = lockedYear;
-      continue;
-    }
-    const existing = await client.query(`SELECT ps.mime_type,p.school_batch_id IS NOT NULL AS "isSchoolBatch",sb.school_name AS "schoolName",
-        ap.first_name_en AS "firstNameEn",ap.middle_name_en AS "middleNameEn",ap.last_name_en AS "lastNameEn",
-        ap.first_name_th AS "firstNameTh",ap.last_name_th AS "lastNameTh"
-      FROM payment_slips ps JOIN payments p ON p.id=ps.payment_id
-      LEFT JOIN applications a ON a.id=p.application_id LEFT JOIN applicants ap ON ap.id=a.applicant_id
-      LEFT JOIN school_batches sb ON sb.id=p.school_batch_id
-      WHERE extract(year FROM ps.uploaded_at AT TIME ZONE 'Asia/Bangkok')=$1::integer`, [year]);
-    const sequence = existing.rows.reduce((count, row) => {
-      try {
-        return count + (paymentSlipFileNameBase(paymentSlipDisplayName(row), row.mime_type) === baseName ? 1 : 0);
-      } catch {
-        return count;
-      }
-    }, 0);
-    return { fileName: paymentSlipFileName(displayName, mimeType, sequence), uploadedAt };
-  }
-}
-
 async function createAndUploadPaymentSlip(client, { paymentId, slip, owner, uploadedBy = null, version = 1 }) {
   const displayName = paymentSlipDisplayName(owner);
   const { fileName, uploadedAt } = await nextPaymentSlipFileName(client, displayName, slip.mimeType);
@@ -785,7 +756,11 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, reques
   const uploadedPhotoIds = [];
   try {
     return await submitWithReceipt(`school:${ownerId}`, requestId, batch,
-      () => prepareApplicationAssets(batch.slip, batch.applicants, { ownerId }), async (client, { slip, photos }) => {
+      () => prepareApplicationAssets(batch.slip, batch.applicants, { ownerId, draftKey: batch.registrationDraftKey }), async (client, { slip, photos }) => {
+      if (batch.registrationDraftKey) {
+        await client.query('SELECT 1 FROM registration_drafts WHERE owner_id=$1 AND draft_key=$2 FOR UPDATE',
+          [ownerId, batch.registrationDraftKey]);
+      }
       const schoolBatch = await client.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
         VALUES($1,$2,$3,$4,0,'pending') RETURNING id`, [ownerId, coordinatorEmail, batch.schoolName.trim(), batch.source]);
       const applicationIds = [];

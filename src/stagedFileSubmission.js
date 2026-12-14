@@ -5,8 +5,9 @@ async function jsonResponse(response, fallback) {
 }
 
 async function uploadFile(file, replacementToken) {
-  const decoded = atob(file.dataBase64.replace(/^data:[^,]+,/, ""));
-  const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+  const bytes = file.blob
+    ? new Uint8Array(await file.blob.arrayBuffer())
+    : Uint8Array.from(atob(file.dataBase64.replace(/^data:[^,]+,/, "")), (character) => character.charCodeAt(0));
   const checksum = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(checksum), (value) => value.toString(16).padStart(2, "0")).join("");
   const purpose = replacementToken ? "slip-replacement" : "registration";
@@ -23,10 +24,36 @@ async function uploadFile(file, replacementToken) {
   return { uploadId: grant.id };
 }
 
+let stagedAvailability;
+async function stagedUploadsAvailable() {
+  stagedAvailability ??= fetch("/api/uploads/staged/config", { cache: "no-store" })
+    .then(async (response) => response.status === 404 ? false : (await jsonResponse(response, "ตรวจสอบระบบอัปโหลดไม่สำเร็จ")).enabled === true)
+    .catch((error) => {
+      stagedAvailability = undefined;
+      throw error;
+    });
+  return stagedAvailability;
+}
+
+export function schoolDraftPhotoUrl(draftKey, uploadId) {
+  return `/api/registration-drafts/${encodeURIComponent(draftKey)}/photos${uploadId ? `/${encodeURIComponent(uploadId)}` : ""}`;
+}
+
+export async function stageSchoolDraftPhoto(draftKey, photo) {
+  if (!draftKey || !await stagedUploadsAvailable()) return null;
+  const { uploadId } = await uploadFile({ ...photo, kind: "photo" });
+  const { photo: reference } = await jsonResponse(await fetch(schoolDraftPhotoUrl(draftKey), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ uploadId }),
+  }), "บันทึกรูปนักเรียนในฉบับร่างไม่สำเร็จ");
+  return reference;
+}
+
 function sameFiles(before, after) {
   return before.length === after.length && before.every((file, index) => (
     file?.fileName === after[index]?.fileName && file?.mimeType === after[index]?.mimeType
-    && file?.dataBase64 === after[index]?.dataBase64
+    && file?.dataBase64 === after[index]?.dataBase64 && file?.uploadId === after[index]?.uploadId
   ));
 }
 
@@ -36,11 +63,9 @@ export async function prepareFileSubmission(ref, fields, files, replacementToken
     ref.current = { signature, files, key: crypto.randomUUID(), uploads: new Map() };
   }
   const attempt = ref.current;
-  if (attempt.enabled === undefined) {
-    const response = await fetch("/api/uploads/staged/config", { cache: "no-store" });
-    attempt.enabled = response.status === 404 ? false : (await jsonResponse(response, "ตรวจสอบระบบอัปโหลดไม่สำเร็จ")).enabled === true;
-  }
+  if (attempt.enabled === undefined) attempt.enabled = await stagedUploadsAvailable();
   if (!attempt.enabled) {
+    if (files.some((file) => file?.uploadId)) throw new Error("ระบบจัดเก็บรูปฉบับร่างอยู่ระหว่างปรับปรุง กรุณาลองส่งอีกครั้งภายหลัง");
     return { key: attempt.key, files: files.map((file) => file && { fileName: file.fileName, mimeType: file.mimeType, dataBase64: file.dataBase64 }) };
   }
   const references = [];
@@ -49,6 +74,7 @@ export async function prepareFileSubmission(ref, fields, files, replacementToken
     const chunk = files.slice(start, start + 3);
     references.push(...await Promise.all(chunk.map((file, offset) => {
       if (!file) return null;
+      if (file.uploadId) return { uploadId: file.uploadId };
       const index = start + offset;
       if (!attempt.uploads.has(index)) {
         attempt.uploads.set(index, uploadFile(file, replacementToken).catch((error) => {

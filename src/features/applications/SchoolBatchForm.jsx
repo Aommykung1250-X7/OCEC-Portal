@@ -17,11 +17,13 @@ import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitio
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
+import { schoolDraftPhotoUrl, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
-export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
+export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, draftKey, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, schools, centerPosterVersion = null, backendEnabled = false }) {
   const confirmAction = useConfirm();
   const review = useApplicationReview(step, setStep);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [photoUploads, setPhotoUploads] = useState(0);
   const [formError, setFormError] = useState("");
   const [errorSection, setErrorSection] = useState("");
   const [excelPreview, setExcelPreview] = useState(null);
@@ -34,6 +36,15 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const activeApplicant = batch.applicants.find((applicant) => applicant.id === batch.activeId) || batch.applicants[0];
   const activeIndex = Math.max(0, batch.applicants.findIndex((applicant) => applicant.id === activeApplicant.id));
+  async function storeDraftPhoto(file) {
+    if (!backendEnabled || !draftKey) return null;
+    setPhotoUploads((count) => count + 1);
+    try {
+      return await stageSchoolDraftPhoto(draftKey, { fileName: file.name, mimeType: file.type, blob: file });
+    } finally {
+      setPhotoUploads((count) => count - 1);
+    }
+  }
   const centersForCompetition = (competitionId) => getCommonCenters([competitionId], examCatalog, activeCenterCatalog, {
     year: activeExamYear,
     roundType: "HEAT",
@@ -249,7 +260,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || photoUploads > 0) return;
     const studentStep = step === APPLICATION_STEPS.student;
     const examStep = step === APPLICATION_STEPS.competition;
     const paymentStep = step === APPLICATION_STEPS.payment;
@@ -561,6 +572,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
               <CertificatePhotoForm
                 value={activeApplicant.certificatePhoto || null}
                 onChange={(photo) => updateApplicant(activeApplicant.id, "certificatePhoto", photo)}
+                storePhoto={storeDraftPhoto}
+                previewUrl={activeApplicant.certificatePhoto?.uploadId ? schoolDraftPhotoUrl(draftKey, activeApplicant.certificatePhoto.uploadId) : ""}
                 required={false}
                 isFinal={false}
                 applicantLabel={fullName || `ผู้เข้าสอบคนที่ ${activeIndex + 1}`}
@@ -582,6 +595,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             } : undefined}
             last={step === APPLICATION_STEPS.payment}
             submitLabel={`ส่งใบสมัคร ${batch.applicants.length} คน`}
+            disabled={photoUploads > 0}
             submitting={isSubmitting}
             editing={review.editing}
           >

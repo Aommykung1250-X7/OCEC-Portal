@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { getPool } from './db.js';
+import { getPool, transaction } from './db.js';
+import { prepareStagedFile } from './stagedUploads.js';
+import { readBucketObject } from './objectBucket.js';
 
 export const registrationDraftKey = { type: 'string', maxLength: 220, pattern: '^(heat|final|invite):[a-zA-Z0-9:_-]+$' };
 
@@ -17,8 +19,9 @@ const studentFields = {
   competitionIds: fieldList, pastPaperIds: fieldList,
 };
 
-export function registrationDraftBody(photoSchema) {
+export function registrationDraftBody(photoSchema, schoolPhotoSchema = photoSchema) {
   const photo = { anyOf: [photoSchema, { type: 'null' }] };
+  const schoolPhoto = { anyOf: [schoolPhotoSchema, { type: 'null' }] };
   return { ...object({
     revision: { type: ['string', 'null'], format: 'uuid' },
     snapshot: {
@@ -35,13 +38,36 @@ export function registrationDraftBody(photoSchema) {
           }),
         },
         schoolBatch: object({
-          applicants: { type: 'array', minItems: 1, maxItems: 100, items: { ...object({ ...studentFields, id: fieldText, certificatePhoto: photo }), required: ['id'] } },
+          applicants: { type: 'array', minItems: 1, maxItems: 100, items: { ...object({ ...studentFields, id: fieldText, certificatePhoto: schoolPhoto }), required: ['id'] } },
           activeId: fieldText, source: { type: 'string', enum: ['manual', 'excel'] }, marketingConsent: { type: 'boolean' },
         }),
       }),
       required: ['step', 'applicationSource', 'form', 'certificatePhoto', 'finalSelections', 'schoolBatch'],
     },
   }), required: ['revision', 'snapshot'] };
+}
+
+function unavailablePhoto(statusCode = 404) {
+  return Object.assign(new Error('ไม่พบรูปนักเรียนในฉบับร่างนี้ กรุณาแนบรูปใหม่'), { statusCode });
+}
+
+export async function pinSchoolDraftPhoto(ownerId, key, uploadId) {
+  const photo = await prepareStagedFile({ ownerId, uploadId, kind: 'photo', draftKey: key });
+  const { rowCount } = await getPool().query(`UPDATE staged_uploads SET registration_draft_key=$3,
+      expires_at=greatest(expires_at,now()+interval '7 days')
+    WHERE id=$1 AND owner_scope=$2 AND kind='photo' AND purpose='registration'
+      AND prepared_at IS NOT NULL AND consumed_at IS NULL AND expires_at>now()
+      AND (registration_draft_key IS NULL OR registration_draft_key=$3)`, [uploadId, photo.ownerScope, key]);
+  if (!rowCount) throw unavailablePhoto();
+  return { uploadId, fileName: photo.fileName, mimeType: photo.mimeType };
+}
+
+export async function readSchoolDraftPhoto(ownerId, key, uploadId) {
+  const { rows: [photo] } = await getPool().query(`SELECT object_key, byte_length, mime_type FROM staged_uploads
+    WHERE id=$1 AND owner_scope=$2 AND registration_draft_key=$3 AND consumed_at IS NULL AND expires_at>now()`,
+  [uploadId, `user:${ownerId}`, key]);
+  if (!photo) throw unavailablePhoto();
+  return { mimeType: photo.mime_type, bytes: await readBucketObject(photo.object_key, photo.byte_length) };
 }
 
 export async function loadRegistrationDraft(ownerId, key) {
@@ -53,17 +79,29 @@ export async function loadRegistrationDraft(ownerId, key) {
 export async function saveRegistrationDraft(ownerId, key, { revision = null, snapshot }) {
   const nextRevision = randomUUID();
   const values = [ownerId, key, nextRevision, JSON.stringify(snapshot)];
-  const result = revision
-    ? await getPool().query(`UPDATE registration_drafts SET revision=$3, snapshot=$4, expires_at=now()+interval '7 days'
+  const uploadIds = (snapshot.schoolBatch.applicants || [])
+    .map((applicant) => applicant.certificatePhoto?.uploadId).filter(Boolean);
+  if (new Set(uploadIds).size !== uploadIds.length) throw unavailablePhoto(400);
+  return transaction(async (client) => {
+    const result = revision
+      ? await client.query(`UPDATE registration_drafts SET revision=$3, snapshot=$4, expires_at=now()+interval '7 days'
         WHERE owner_id=$1 AND draft_key=$2 AND revision=$5 AND expires_at > now()
         RETURNING revision, expires_at AS "expiresAt"`, [...values, revision])
-    : await getPool().query(`INSERT INTO registration_drafts(owner_id, draft_key, revision, snapshot, expires_at)
+      : await client.query(`INSERT INTO registration_drafts(owner_id, draft_key, revision, snapshot, expires_at)
         VALUES ($1,$2,$3,$4,now()+interval '7 days')
         ON CONFLICT (owner_id, draft_key) DO UPDATE
         SET revision=excluded.revision, snapshot=excluded.snapshot, expires_at=excluded.expires_at
         WHERE registration_drafts.expires_at <= now()
         RETURNING revision, expires_at AS "expiresAt"`, values);
-  return result.rows[0] || null;
+    const draft = result.rows[0] || null;
+    if (draft && uploadIds.length) {
+      const { rowCount } = await client.query(`UPDATE staged_uploads SET expires_at=greatest(expires_at,$4)
+        WHERE id=ANY($1::uuid[]) AND owner_scope=$2 AND registration_draft_key=$3
+          AND consumed_at IS NULL AND expires_at>now()`, [uploadIds, `user:${ownerId}`, key, draft.expiresAt]);
+      if (rowCount !== uploadIds.length) throw unavailablePhoto(400);
+    }
+    return draft;
+  });
 }
 
 export async function deleteRegistrationDraft(client, ownerId, key) {

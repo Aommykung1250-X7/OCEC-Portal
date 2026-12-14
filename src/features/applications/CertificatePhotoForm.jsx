@@ -14,6 +14,8 @@ export function CertificatePhotoForm({
   applicantLabel = '',
   shirtItems = [],
   onChangeShirtSize = null,
+  storePhoto = null,
+  previewUrl = "",
 }) {
   const uploadHintId = useId();
   const [error, setError] = useState('');
@@ -32,10 +34,15 @@ export function CertificatePhotoForm({
     }
     setBusy(true);
     try {
+      const stored = await storePhoto?.(file);
+      if (stored) {
+        onChange(stored);
+        return;
+      }
       const data = await readFileAsDataUrl(file);
       onChange({ fileName: file.name, mimeType: file.type, dataBase64: data.split(',')[1] });
-    } catch {
-      setError('อ่านรูปภาพไม่สำเร็จ กรุณาเลือกไฟล์ใหม่');
+    } catch (error) {
+      setError(error.message || 'อ่านรูปภาพไม่สำเร็จ กรุณาเลือกไฟล์ใหม่');
     } finally {
       setBusy(false);
     }
@@ -63,7 +70,7 @@ export function CertificatePhotoForm({
         {value ? (
           <div className="mb-3 flex min-w-0 items-center gap-3">
             <img
-              src={`data:${value.mimeType};base64,${value.dataBase64}`}
+              src={previewUrl || `data:${value.mimeType};base64,${value.dataBase64}`}
               alt="รูปนักเรียนที่เลือก"
               className="h-20 w-16 shrink-0 rounded-lg border border-ocec-border bg-white object-contain"
             />

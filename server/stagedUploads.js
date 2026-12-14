@@ -122,6 +122,7 @@ function preparedUpload(record) {
     ownerScope: record.owner_scope,
     kind: record.kind,
     purpose: record.purpose,
+    draftKey: record.registration_draft_key,
   };
 }
 
@@ -177,27 +178,27 @@ async function verifyStagedFile(scope) {
   });
 }
 
-export async function prepareStagedFile({ uploadId, ownerId, replacementToken, kind }) {
+export async function prepareStagedFile({ uploadId, ownerId, replacementToken, kind, draftKey }) {
   if (!uploadIdPattern.test(uploadId) || !Object.hasOwn(mimeTypes, kind)) throw invalid('รหัสไฟล์อัปโหลดไม่ถูกต้อง');
   const { ownerScope, purpose } = uploadScope({ ownerId, replacementToken });
   const scope = [uploadId, ownerScope, kind, purpose];
   const key = JSON.stringify(scope);
   const pending = preparations.get(key);
-  if (pending) return pending;
-  const work = verifyStagedFile(scope);
-  preparations.set(key, work);
-  try {
-    return await work;
-  } finally {
-    preparations.delete(key);
+  const work = pending || verifyStagedFile(scope).finally(() => preparations.delete(key));
+  if (!pending) preparations.set(key, work);
+  const prepared = await work;
+  if (prepared.draftKey && prepared.draftKey !== draftKey) {
+    throw invalid('ไฟล์นี้ใช้ได้กับฉบับร่างที่แนบไว้เท่านั้น', 400, 'STAGED_UPLOAD_EXPIRED');
   }
+  return prepared;
 }
 
 export async function consumeStagedFile(client, prepared) {
   const consumed = await client.query(`UPDATE staged_uploads SET consumed_at=clock_timestamp()
     WHERE id=$1 AND owner_scope=$2 AND kind=$3 AND purpose=$4
       AND prepared_at IS NOT NULL AND consumed_at IS NULL AND expires_at>clock_timestamp()
-    RETURNING id`, [prepared.uploadId, prepared.ownerScope, prepared.kind, prepared.purpose]);
+      AND registration_draft_key IS NOT DISTINCT FROM $5
+    RETURNING id`, [prepared.uploadId, prepared.ownerScope, prepared.kind, prepared.purpose, prepared.draftKey ?? null]);
   if (!consumed.rowCount) throw invalid('ไฟล์นี้หมดอายุหรือใช้ส่งใบสมัครไปแล้ว', 409, 'STAGED_UPLOAD_CONSUMED');
 }
 
@@ -205,14 +206,20 @@ export async function cleanupStagedUploads() {
   const pool = getPool();
   const due = await pool.query(`WITH candidates AS (
     SELECT id FROM staged_uploads
-    WHERE expires_at<now()-interval '5 minutes' AND (verify_until IS NULL OR verify_until<now())
+    WHERE (verify_until IS NULL OR verify_until<now())
       AND (cleanup_retry_at IS NULL OR cleanup_retry_at<now())
-      AND (original_deleted_at IS NULL OR (consumed_at IS NULL AND expired_cleaned_at IS NULL))
+      AND (
+        (expires_at<now()-interval '5 minutes'
+          AND (original_deleted_at IS NULL OR (consumed_at IS NULL AND expired_cleaned_at IS NULL)))
+        OR (prepared_at IS NOT NULL AND registration_draft_key IS NOT NULL
+          AND original_deleted_at IS NULL AND created_at<now()-interval '10 minutes')
+      )
     ORDER BY expires_at LIMIT 40 FOR UPDATE SKIP LOCKED
   )
   UPDATE staged_uploads s SET cleanup_retry_at=now()+interval '20 minutes'
   FROM candidates c WHERE s.id=c.id
-  RETURNING s.id, s.upload_key, s.object_key, s.consumed_at, s.original_deleted_at, s.expired_cleaned_at`);
+  RETURNING s.id, s.upload_key, s.object_key, s.consumed_at, s.original_deleted_at, s.expired_cleaned_at,
+    s.expires_at<now()-interval '5 minutes' AS expired`);
   let failures = 0;
   for (const row of due.rows) {
     try {
@@ -221,7 +228,7 @@ export async function cleanupStagedUploads() {
         await pool.query('UPDATE staged_uploads SET original_deleted_at=now() WHERE id=$1 AND original_deleted_at IS NULL', [row.id]);
       }
       // No unconsumed, expired row can become attached after this point.
-      if (!row.consumed_at && !row.expired_cleaned_at) {
+      if (row.expired && !row.consumed_at && !row.expired_cleaned_at) {
         await deleteBucketObject(row.object_key);
         await pool.query('UPDATE staged_uploads SET expired_cleaned_at=now() WHERE id=$1 AND consumed_at IS NULL', [row.id]);
       }

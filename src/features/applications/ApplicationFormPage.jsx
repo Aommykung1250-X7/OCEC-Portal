@@ -21,6 +21,7 @@ import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
 import { formatFinalPrice, getAvailableFinalPackageOptions, getFinalPackageOptions, isConfiguredFinalPrice, resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
 import { useRegistrationDraft } from "./useRegistrationDraft.js";
 import { RegistrationDraftNotice } from "./RegistrationDraftNotice.jsx";
+import { stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
 export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
   const isFinal = kind === "Final";
@@ -129,11 +130,37 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [finalSelections,setFinalSelections]=useState({});
   const [certificatePhoto,setCertificatePhoto]=useState(null);
+  const migratedSchoolPhotos = useRef(new WeakMap());
   const draftKey = hasTempLink
     ? `invite:${tempLinkContext.draftScopeId || tempLinkContext.roundId}`
     : isFinal
       ? selectedRound && prefill?.sourceApplicationItemId ? `final:${selectedRound.id}:${prefill.sourceApplicationItemId}` : ""
       : examYear ? `heat:${examYear}` : "";
+  async function prepareDraftSnapshot(snapshot) {
+    const legacyPhotos = snapshot.schoolBatch.applicants.filter(({ certificatePhoto }) => certificatePhoto?.dataBase64);
+    if (!legacyPhotos.length) return snapshot;
+    const replacements = new Map();
+    for (let start = 0; start < legacyPhotos.length; start += 3) {
+      await Promise.all(legacyPhotos.slice(start, start + 3).map(async ({ id, certificatePhoto }) => {
+        if (!migratedSchoolPhotos.current.has(certificatePhoto)) {
+          migratedSchoolPhotos.current.set(certificatePhoto, stageSchoolDraftPhoto(draftKey, certificatePhoto).catch((error) => {
+            migratedSchoolPhotos.current.delete(certificatePhoto);
+            throw error;
+          }));
+        }
+        const reference = await migratedSchoolPhotos.current.get(certificatePhoto);
+        if (reference) replacements.set(id, { previous: certificatePhoto, reference });
+      }));
+    }
+    if (!replacements.size) return snapshot;
+    const replacePhotos = (applicants) => applicants.map((applicant) => {
+      const replacement = replacements.get(applicant.id);
+      return replacement && applicant.certificatePhoto === replacement.previous
+        ? { ...applicant, certificatePhoto: replacement.reference } : applicant;
+    });
+    setSchoolBatch((current) => ({ ...current, applicants: replacePhotos(current.applicants) }));
+    return { ...snapshot, schoolBatch: { ...snapshot.schoolBatch, applicants: replacePhotos(snapshot.schoolBatch.applicants) } };
+  }
   const draft = useRegistrationDraft(backendEnabled ? draftOwnerId : "", draftKey, {
     step, applicationSource, certificatePhoto, finalSelections, form: { ...form, confirmDetails: undefined },
     schoolBatch: {
@@ -156,7 +183,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setFileName("");
     setSlipFile(null);
     setFileError("");
-  }, () => notify?.("บันทึกฉบับร่างแล้ว"));
+  }, () => notify?.("บันทึกฉบับร่างแล้ว"), prepareDraftSnapshot);
   const submitRegistration = (values) => draft.submit(onSubmit, values);
   const draftNotice = <RegistrationDraftNotice draft={draft} />;
   const selectedCompetitions = competitions.filter((competition) => form.competitionIds.includes(competition.id));
@@ -368,7 +395,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     </section>;
   }
   if (!showSourceStep && !needsSignIn && applicationSource === "school") {
-    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
+    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
   }
   return (
     <div className="page-stack">

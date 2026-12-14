@@ -1,9 +1,36 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 import { closeFixtures, createReviewFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
+
+const slip = {
+  fileName: 'slip.png',
+  mimeType: 'image/png',
+  dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+};
+
+async function submitRegistration(request, endpoint, data, staged) {
+  if (!staged) return request.post(endpoint, { data: { ...data, slip } });
+
+  const bytes = Buffer.from(slip.dataBase64, 'base64');
+  const issued = await request.post('/api/uploads/staged', {
+    data: {
+      purpose: 'registration', kind: 'slip', fileName: slip.fileName, mimeType: slip.mimeType,
+      byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+    },
+  });
+  expect(issued.status(), await issued.text()).toBe(200);
+  const grant = await issued.json();
+  expect(grant.url).toMatch(/^\/api\/uploads\/staged\/mock\//);
+  const uploaded = await request.put(grant.url, { headers: grant.headers, data: bytes });
+  expect(uploaded.status(), await uploaded.text()).toBe(204);
+  return request.post(endpoint, {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { ...data, slip: { uploadId: grant.id } },
+  });
+}
 
 let openRoundId;
 test.afterEach(async () => {
@@ -38,24 +65,55 @@ test('new individual and school submissions update the open review list and coun
   openRoundId = roundId;
   const schoolName = `Live Review School ${randomUUID()}`;
   const fixture = await createReviewFixture({ mimeType: 'application/pdf', roundId, schoolName });
+  const slipRequests = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === `/api/admin/payment-slips/${fixture.slipId}`) slipRequests.push(request);
+  });
   const eventResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/admin/applications/events');
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/review&testPersona=admin');
   expect((await eventResponse).headers()['content-type']).toContain('text/event-stream');
   const queue = page.locator('.review-queue');
+  const rows = queue.locator('.review-list-item');
   const pending = page.locator('.queue-indicator');
   const selected = page.locator('.review-detail h2');
+  const search = queue.getByRole('textbox');
+  const round = queue.getByLabel('รายการสอบและรอบสอบ');
+  await search.fill(schoolName);
+  await round.selectOption({ label: 'BBB HEAT ROUND 2096' });
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(fixture.name);
   await expect(selected).toHaveText(fixture.name);
   const initialCount = Number((await pending.innerText()).match(/\d+/)[0]);
-  const search = queue.getByRole('textbox');
-  await search.fill(schoolName);
-  await queue.getByLabel('รายการสอบและรอบสอบ').selectOption({ label: 'BBB HEAT ROUND 2096' });
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
-  await expect(slipDialog.locator('iframe')).toBeVisible();
+  const slipViewer = slipDialog.locator('iframe');
+  await expect(slipViewer).toBeVisible();
+  const slipContents = await slipViewer.getAttribute('src');
+  expect(slipContents).toMatch(/^data:application\/pdf;base64,/);
+
+  async function expectReviewState(newCandidates) {
+    const names = [fixture.name, ...newCandidates.map(({ applicant }) => `${applicant.firstNameEn} ${applicant.lastNameEn}`)];
+    await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + newCandidates.length} ใบ`);
+    await expect(queue.locator('.queue-pill')).toHaveText(String(names.length));
+    await expect(rows).toHaveCount(names.length);
+    for (const name of names) {
+      await expect(rows.getByText(name, { exact: true })).toBeVisible();
+    }
+    await expect(selected).toHaveText(fixture.name);
+    await expect(slipViewer).toBeVisible();
+    await expect(slipViewer).toHaveAttribute('src', slipContents);
+    expect(slipRequests).toHaveLength(1);
+    await expect(search).toHaveValue(schoolName);
+    await expect(round.locator('option:checked')).toHaveText('BBB HEAT ROUND 2096');
+  }
+  await expectReviewState([]);
 
   const signedIn = await request.get('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   expect(signedIn.ok()).toBeTruthy();
   expect((await request.get('/api/admin/applications/events')).status()).toBe(403);
+  const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
+  const configuration = await request.get('/api/uploads/staged/config');
+  expect(await configuration.json()).toEqual({ enabled: staged });
   const catalog = await (await request.get('/api/catalog')).json();
   const items = [{
     roundId,
@@ -63,11 +121,6 @@ test('new individual and school submissions update the open review list and coun
     centerId: catalog.centers.find(({ code }) => code === '554').id,
     format: 'paper',
   }];
-  const slip = {
-    fileName: 'slip.png',
-    mimeType: 'image/png',
-    dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  };
   const suffix = randomUUID().slice(0, 8);
   function candidate(firstName) {
     return {
@@ -83,25 +136,15 @@ test('new individual and school submissions update the open review list and coun
     };
   }
   const individual = candidate(`LiveIndividual${suffix}`);
-  const individualResponse = await request.post('/api/applications/submit', { data: { ...individual, slip } });
+  const individualResponse = await submitRegistration(request, '/api/applications/submit', individual, staged);
   expect(individualResponse.status(), await individualResponse.text()).toBe(201);
-  await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + 1} ใบ`);
-  await expect(queue.getByRole('button', { name: new RegExp(`${individual.applicant.firstNameEn} Student`) })).toBeVisible();
+  await expectReviewState([individual]);
 
   const applicants = [candidate(`LiveSchoolA${suffix}`), candidate(`LiveSchoolB${suffix}`)];
-  const schoolResponse = await request.post('/api/school-batches/submit', {
-    data: { schoolName, source: 'manual', applicants, slip },
-  });
+  const schoolResponse = await submitRegistration(request, '/api/school-batches/submit',
+    { schoolName, source: 'manual', applicants }, staged);
   expect(schoolResponse.status(), await schoolResponse.text()).toBe(201);
-  await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + 3} ใบ`);
-  for (const { applicant } of applicants) {
-    await expect(queue.getByRole('button', { name: new RegExp(`${applicant.firstNameEn} Student`) })).toBeVisible();
-  }
-
-  await expect(slipDialog.locator('iframe')).toBeVisible();
-  await expect(selected).toHaveText(fixture.name);
-  await expect(search).toHaveValue(schoolName);
-  await expect(queue.getByLabel('รายการสอบและรอบสอบ').locator('option:checked')).toHaveText('BBB HEAT ROUND 2096');
+  await expectReviewState([individual, ...applicants]);
 });
 
 test('admin queue searches past page one and refreshes only the current page while a slip stays open', async ({ page }) => {

@@ -77,6 +77,8 @@ jobs:
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
       - name: Run browser smoke tests
+        env:
+          PORTAL_STAGED_UPLOADS_ENABLED: 'false'
         run: >-
           npm run test:e2e --
           test/e2e/portal-smoke.spec.js
@@ -85,3 +87,11 @@ jobs:
           test/e2e/final-x.spec.js
           test/e2e/admin-slip-approval.spec.js
           test/e2e/admin-catalog-conflict.spec.js
+          test/e2e/admin-review-updates.spec.js
+      - name: Run staged-upload review updates and school drafts in isolation
+        env:
+          PORTAL_STAGED_UPLOADS_ENABLED: 'true'
+        run: |
+          bucket_dir=$(mktemp -d)
+          trap 'rm -rf -- "$bucket_dir"' EXIT
+          PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/admin-review-updates.spec.js test/e2e/school-draft-photos.spec.js

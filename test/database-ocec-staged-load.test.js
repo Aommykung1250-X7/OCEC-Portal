@@ -12,6 +12,7 @@ import { decryptQueuedEmailText } from '../server/integrationQueue.js';
 import { readBucketObject } from '../server/objectBucket.js';
 import { seed } from '../server/seed.js';
 import { installMockGoogleWorkspace } from './e2e/google-workspace-mock.js';
+import { paymentSlipDisplayName, paymentSlipFileNameBase } from '../server/paymentSlipFiles.js';
 
 const isolatedUrl = process.env.TEST_DATABASE_URL;
 const roundId = 'bbb-heat-2569';
@@ -289,5 +290,53 @@ if (!isolatedUrl) {
           JOIN applications a ON a.id=ai.application_id WHERE a.school_batch_id=$1 AND cp.staged_upload_id IS NOT NULL) AS photos`, [batch.id]);
       assert.deepEqual(counts, { payments: 1, photos: 100 });
     }, t);
+  });
+
+  test('OCEC-06/17: 24 concurrent submissions with the same name and 10,000 same-year slips', async (t) => {
+    const pool = getPool();
+    await pool.query(`WITH people AS (
+      INSERT INTO applicants(first_name_en,last_name_en,date_of_birth,school_name,contact_email,contact_phone)
+      SELECT 'Historic','QA'||n,'2016-01-01','Historic School','history'||n||'@example.test','0812345678'
+      FROM generate_series(1,10000) n RETURNING id
+    ), apps AS (
+      INSERT INTO applications(applicant_id,owner_user_id,source,registration_total_satang,status)
+      SELECT people.id,u.id,'self',75500,'approved' FROM people CROSS JOIN users u WHERE u.google_sub='load-owner' RETURNING applications.id
+    ), bills AS (
+      INSERT INTO payments(application_id,expected_satang,status) SELECT id,75500,'confirmed' FROM apps RETURNING id
+    )
+    INSERT INTO payment_slips(payment_id,drive_file_id,file_name,mime_type)
+    SELECT id,'historic-'||id::text,'Historical Slip.png','image/png' FROM bills`);
+    await pool.query('ANALYZE applicants, applications, payments, payment_slips');
+    const batch = [];
+    for (let index = 1; index <= 24; index += 1) {
+      const person = candidate(`Collision${index}`);
+      person.applicant.lastNameEn = 'SameName';
+      person.applicant.dateOfBirth = `2016-01-${String(index).padStart(2, '0')}`;
+      batch.push({ ...person, slip: await stage('slip', tinyPng) });
+    }
+    const submitted = await Promise.all(batch.map(async (body) => {
+      const start = performance.now();
+      const response = await submit(body);
+      assert.equal(response.statusCode, 201, response.body);
+      return { paymentId: response.json().application.paymentId, ms: performance.now() - start };
+    }));
+    const { rows } = await pool.query('SELECT file_name FROM payment_slips WHERE payment_id=ANY($1::uuid[])', [submitted.map(({ paymentId }) => paymentId)]);
+    const expected = Array.from({ length: 24 }, (_, index) => `QA SameName${index ? '_' + index : ''}.png`).sort();
+    assert.deepEqual(rows.map(({ file_name }) => file_name).sort(), expected);
+    const durations = submitted.map(({ ms }) => ms).sort((a, b) => a - b);
+    t.diagnostic(JSON.stringify({ history: 10000, concurrent: 24, sameNameP95Ms: durations[Math.ceil(durations.length * 0.95) - 1] }));
+  });
+
+  test('indexed name filtering agrees with existing filenames and falls back for other Unicode', async () => {
+    for (const [firstNameEn, middleNameEn, lastNameEn] of [
+      ['  QA', ' A  B ', 'Demo '], ['..A<B', 'C\\D', 'E. '], ['', '', ''], ['ชื่อ', '', 'ทดสอบ'],
+      ['A'.repeat(149), '', 'Z'], ['ＱＡ', '', 'Demo'], ['Chloé', '', 'Example'],
+    ]) {
+      const { rows: [row] } = await getPool().query(`SELECT applicant_payment_slip_name_lookup($1,$2,$3,'','') AS key`,
+        [firstNameEn, middleNameEn, lastNameEn]);
+      const base = paymentSlipFileNameBase(paymentSlipDisplayName({ firstNameEn, middleNameEn, lastNameEn }), 'image/png');
+      if (/[Ｑé]/u.test(firstNameEn)) assert.equal(row.key, null);
+      else assert.equal(row.key, base);
+    }
   });
 }

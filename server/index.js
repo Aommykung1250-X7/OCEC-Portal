@@ -22,7 +22,7 @@ import { REGISTRATION_PHONE_PATTERN } from '../shared/registrationPhone.js';
 import { getExamRoundShirtImage, getFinalShirtImage, removeExamRoundShirtImage, removeFinalShirtImage, saveExamRoundShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
 import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
 import { checkDatabaseReadiness } from './migrate.js';
-import { loadRegistrationDraft, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
+import { loadRegistrationDraft, pinSchoolDraftPhoto, readSchoolDraftPhoto, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
 import { parseCertificatePhoto } from './applications.js';
 import { getAdminApplication } from './applications.js';
 import { listEligibleFinalIdApplicationItems } from './results.js';
@@ -539,14 +539,38 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   const draftParams = { type: 'object', required: ['key'], properties: { key: registrationDraftKey } };
   app.get('/api/registration-drafts/:key', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: draftParams } },
     async (request) => ({ draft: await loadRegistrationDraft(request.user.id, request.params.key) }));
+  const draftPhotoSchema = { ...certificatePhotoSchema, required: ['uploadId', 'fileName', 'mimeType'], properties: {
+    ...fileReferenceSchema.properties,
+    fileName: certificatePhotoSchema.properties.fileName,
+    mimeType: certificatePhotoSchema.properties.mimeType,
+  } };
+  app.post('/api/registration-drafts/:key/photos', {
+    onRequest: sensitiveNoStore, preHandler: requireUser, bodyLimit: 4096,
+    schema: { params: draftParams, body: fileReferenceSchema },
+  }, async (request, reply) => {
+    if (!staged) return reply.code(503).send({ error: 'ระบบอัปโหลดรูปสำหรับฉบับร่างยังไม่พร้อม' });
+    const photo = await pinSchoolDraftPhoto(request.user.id, request.params.key, request.body.uploadId);
+    return reply.code(201).send({ photo });
+  });
+  const draftPhotoParams = { ...draftParams, required: ['key', 'uploadId'], properties: {
+    ...draftParams.properties, ...fileReferenceSchema.properties,
+  } };
+  app.get('/api/registration-drafts/:key/photos/:uploadId', {
+    onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: draftPhotoParams },
+  }, async (request, reply) => {
+    const { key, uploadId } = request.params;
+    const photo = await readSchoolDraftPhoto(request.user.id, key, uploadId);
+    return reply.header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff')
+      .type(photo.mimeType).send(photo.bytes);
+  });
   app.put('/api/registration-drafts/:key', {
-    onRequest: largeEditHooks, preHandler: requireUser, bodyLimit: 64 * 1024 * 1024,
-    schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema) },
+    onRequest: largeEditHooks, preHandler: requireUser, bodyLimit: (staged ? 16 : 64) * 1024 * 1024,
+    schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema, staged ? draftPhotoSchema : certificatePhotoSchema) },
   }, async (request, reply) => {
     const { snapshot } = request.body;
     if (snapshot.certificatePhoto) parseCertificatePhoto(snapshot.certificatePhoto);
     for (const applicant of snapshot.schoolBatch.applicants || []) {
-      if (applicant.certificatePhoto) parseCertificatePhoto(applicant.certificatePhoto);
+      if (applicant.certificatePhoto?.dataBase64) parseCertificatePhoto(applicant.certificatePhoto);
     }
     const draft = await saveRegistrationDraft(request.user.id, request.params.key, request.body);
     if (!draft) return reply.code(409).send({ error: 'ฉบับร่างหมดอายุหรือมีการแก้ไขจากแท็บอื่น กรุณาเปิดฟอร์มใหม่' });

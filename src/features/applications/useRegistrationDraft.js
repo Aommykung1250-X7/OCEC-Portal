@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-export function useRegistrationDraft(ownerId, key, snapshot, restore, onStepSaved) {
+export function useRegistrationDraft(ownerId, key, snapshot, restore, onStepSaved, prepareSnapshot) {
   const identity = ownerId && key ? `${ownerId}/${key}` : '';
   const endpoint = key ? `/api/registration-drafts/${encodeURIComponent(key)}` : '';
   const serialized = identity ? JSON.stringify(snapshot) : '';
@@ -9,6 +9,8 @@ export function useRegistrationDraft(ownerId, key, snapshot, restore, onStepSave
   restoreRef.current = restore;
   const onStepSavedRef = useRef(onStepSaved);
   onStepSavedRef.current = onStepSaved;
+  const prepareSnapshotRef = useRef(prepareSnapshot);
+  prepareSnapshotRef.current = prepareSnapshot;
   const [load, setLoad] = useState(null);
   const [status, setStatus] = useState('idle');
   const [attempt, setAttempt] = useState(0);
@@ -56,13 +58,15 @@ export function useRegistrationDraft(ownerId, key, snapshot, restore, onStepSave
     if (!session.pending || session.submitting || session.inFlight) return;
     session.timer = setTimeout(() => {
       let saved = false;
-      const request = fetch(endpoint, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: `{"revision":${JSON.stringify(session.revision)},"snapshot":${serialized}}`,
-      });
-      session.inFlight = request.then(async (response) => {
+      session.inFlight = (async () => {
+        const prepared = await prepareSnapshotRef.current?.(snapshot) ?? snapshot;
+        if (sessionRef.current !== session || session.submitting) return;
+        const response = await fetch(endpoint, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ revision: session.revision, snapshot: prepared }),
+        });
         if (!response.ok) {
           if (sessionRef.current === session) setStatus(response.status === 409 ? 'conflict' : 'error');
           return;
@@ -70,14 +74,14 @@ export function useRegistrationDraft(ownerId, key, snapshot, restore, onStepSave
         const { draft } = await response.json();
         const stepChanged = step !== session.savedStep;
         session.revision = draft.revision;
-        session.saved = serialized;
+        session.saved = prepared === snapshot ? serialized : JSON.stringify(prepared);
         session.savedStep = step;
         saved = true;
         if (sessionRef.current === session) {
           setStatus('idle');
           if (stepChanged && !session.submitting) onStepSavedRef.current?.();
         }
-      }).catch(() => {
+      })().catch(() => {
         if (sessionRef.current === session) setStatus('error');
       }).finally(() => {
         session.inFlight = null;
