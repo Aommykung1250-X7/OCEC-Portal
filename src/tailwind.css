@@ -176,6 +176,12 @@ textarea::placeholder {
     overflow-wrap: anywhere;
   }
 
+  .application-card-title h3,
+  .detail-ident :is(h2, p) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .application-card-header .application-card-status-group {
     grid-column: 2;
     justify-content: flex-start;
@@ -185,6 +191,64 @@ textarea::placeholder {
   .application-meta-grid strong {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  .admin-home-intro {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-home-nav {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    border-radius: 16px;
+  }
+
+  .admin-home-nav a {
+    flex: 1 0 auto;
+    justify-content: center;
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+
+  .review-slip-preview {
+    height: auto;
+    max-height: none;
+  }
+
+  .review-slip-preview:not(:has(img)) {
+    min-height: 104px;
+  }
+
+  .review-slip-image {
+    max-height: min(228px, 50dvh);
+  }
+}
+
+@media (max-width: 480px) {
+  .competition-format-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .competition-format-option strong,
+  :is(.registration-slip, .results-import-file-drop) .file-drop-copy strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .file-drop-inline:is(.registration-slip, .results-import-file-drop) {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 10px;
+  }
+
+  :is(.registration-slip, .results-import-file-drop) .file-select-label {
+    grid-column: 2;
+    justify-self: start;
+    min-height: 40px;
+    margin: 0;
+    white-space: normal;
   }
 }
 

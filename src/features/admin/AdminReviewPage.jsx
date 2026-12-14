@@ -15,11 +15,11 @@ import { DemoTransferSlip, ReviewRejectDialog, ReviewSlipDialog } from "./Review
 function getAdminReviewExamLabel(item) {
   const competitionNames = (item.competitions || []).map((competition) => competition.short || competition.name).filter(Boolean);
   const examName = competitionNames.join(" : ") || item.exam || "รายการสอบ";
-  const kind = String(item.kind || "").trim().toUpperCase();
-  const round = kind ? (kind.includes("ROUND") ? kind : `${kind} ROUND`) : "ไม่ระบุรอบ";
+  const competitionRoundType = item.competitions?.find((competition) => competition.roundType)?.roundType;
+  const title = formatCompetitionRoundTitle(examName, { roundType: competitionRoundType || item.roundType, round: item.kind });
   const format = getApplicationFormatSummary(item);
 
-  return `${examName} ${round} · ${format}`;
+  return `${title} · ${format}`;
 }
 
 function formatReviewRoundLabel(roundType, kind) {

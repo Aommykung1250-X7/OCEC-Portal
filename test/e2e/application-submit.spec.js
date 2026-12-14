@@ -18,7 +18,7 @@ test('Heat form heading and selection cards display the stored Buddhist year in 
   });
 });
 
-test('applicant can complete and submit a Heat application from the migrated form', async ({ page }) => {
+test('applicant can complete and submit a Heat application from the migrated form', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   await expect(page.getByRole('button', { name: 'ถัดไป', exact: true })).toBeDisabled();
@@ -86,7 +86,18 @@ test('applicant can complete and submit a Heat application from the migrated for
   const paymentAccount = catalog.paymentAccounts.find((item) => item.active && item.showInHeatForm);
   expect(paymentAccount).toBeDefined();
   await expect(bank.locator('.bank-payment-heading strong')).toHaveText(paymentAccount.bankName);
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  if (browserName === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  } else {
+    // WebKit does not expose clipboard-write through Playwright permissions.
+    await page.evaluate(() => {
+      let copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text) => { copiedText = text; },
+        readText: async () => copiedText,
+      } });
+    });
+  }
   await bank.getByRole('button', { name: 'คัดลอกเลขบัญชี' }).click();
   await expect(page.locator('.toast')).toHaveText('คัดลอกเลขบัญชีแล้ว');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(paymentAccount.accountNumber.replace(/\D/g, ''));

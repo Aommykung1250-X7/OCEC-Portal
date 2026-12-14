@@ -3,6 +3,31 @@ import { approveApplicationFixture, closeFixtures, createReviewFixture } from '.
 
 test.afterAll(closeFixtures);
 
+for (const { roundType, kind, label } of [
+  { roundType: 'HEAT', kind: 'Heat', label: 'BBB HEAT ROUND' },
+  { roundType: 'FINAL', kind: 'Final', label: 'BBB FINAL ROUND' },
+  { roundType: 'FINAL_X', kind: 'Final', label: 'BBB FINAL X' },
+]) {
+  test(`admin review queue labels ${roundType} from the competition round type`, async ({ page }) => {
+    const fixture = await createReviewFixture();
+    await page.route('**/api/admin/applications', async (route) => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const application = payload.applications.find(({ id }) => id === fixture.id);
+      delete application.roundType;
+      application.kind = kind;
+      application.competitions[0].roundType = roundType;
+      await route.fulfill({ response, json: payload });
+    });
+    await page.goto(`/api/auth/google/start?returnTo=/portal-admin/applications/${fixture.id}&testPersona=admin`);
+    const roundFilter = page.getByRole('combobox', { name: 'รายการสอบและรอบสอบ' });
+    await roundFilter.selectOption({ label: `${label} 2026` });
+    const row = page.locator('.review-list-item').filter({ hasText: fixture.name });
+    await expect(row.getByText(`${label} · Paper-Based`, { exact: true })).toBeVisible();
+    await expect(page.locator('.review-exam-row').getByText(`${label} 2026`, { exact: true })).toBeVisible();
+  });
+}
+
 test('admin review gives email and school equal space and uses a smaller search placeholder', async ({ page }) => {
   const fixture = await createReviewFixture({ schoolName: 'InternationalSchoolWithOneLongUnbrokenName' });
   await page.goto(`/api/auth/google/start?returnTo=/portal-admin/applications/${fixture.id}&testPersona=admin`);
