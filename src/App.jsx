@@ -860,7 +860,7 @@ function GoogleDriveConnectionCard() {
     {status?.connected ? <div className="final-id-row-actions">
       {!status.foldersInitialized ? <Button variant="outline" disabled={busy} onClick={prepareFolders}>{busy ? "กำลังเตรียม…" : "เตรียมโฟลเดอร์ Drive"}</Button> : <span className="schedule-open">Drive พร้อมใช้งาน</span>}
       <Button variant="outline" disabled={busy} onClick={organizePaymentSlips}>{busy ? "กำลังจัดระเบียบสลิป…" : "รวมสลิปเดิมตามปี"}</Button>
-      {scopeLabels.length ? <Button variant="outline" disabled={busy} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : "เชื่อมต่ออีกครั้งเพื่อเพิ่มสิทธิ์"}</Button> : null}
+      <Button variant="outline" disabled={busy} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : scopeLabels.length ? "เชื่อมต่ออีกครั้งเพื่อเพิ่มสิทธิ์" : "เชื่อมบัญชี Google ใหม่"}</Button>
       <Button variant="outline" disabled={busy} onClick={disconnectGoogle}>ยกเลิกการเชื่อมต่อ</Button>
     </div> : <Button variant="outline" disabled={busy || !status?.configured} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : "เชื่อมบัญชี Google"}</Button>}
   </section>;

@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 test('admin can cancel or confirm a Google Workspace disconnect and reconnect', async ({ page }) => {
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/integrations/sheets&testPersona=admin');
   const card = page.locator('.google-drive-connection');
+  await expect(card.getByRole('button', { name: 'เชื่อมบัญชี Google ใหม่', exact: true })).toBeEnabled();
   const disconnect = card.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ', exact: true });
   await disconnect.click();
   const dialog = page.getByRole('dialog', { name: 'ยกเลิกการเชื่อมต่อบัญชี Google?' });
