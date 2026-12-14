@@ -5,7 +5,7 @@ import { closeFixtures, createSchoolFinalFixture } from './fixtures.js';
 test.afterAll(closeFixtures);
 
 test('public results page shows the three-step guide even when no results are published', async ({ page }) => {
-  await page.route('**/api/results*', (route) => route.fulfill({
+  await page.route('**/api/results/filters', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ results: [], total: 0, filters: { targets: [], competitions: [], years: [], rounds: [], grades: [] } }),
@@ -27,6 +27,14 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   const published = await createSchoolFinalFixture({ examNumber: '00421' });
   const unpublished = await createSchoolFinalFixture({ examNumber: '00998', published: false });
 
+  const resultRequests = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/results')) resultRequests.push(url);
+  });
+  await page.goto('/');
+  await expect(page.locator('header')).toBeVisible();
+  expect(resultRequests).toHaveLength(0);
   await page.goto('/results');
   // Announcement table and table-specific tabs/controls must not be rendered
   await expect(page.locator('table')).toHaveCount(0);
@@ -35,6 +43,7 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
 
   const input = page.getByLabel('เลขประจำตัวสอบ');
   await page.getByLabel('รายการสอบ', { exact: true }).selectOption('bbb-heat-2569');
+  expect([...new Set(resultRequests.map(({ pathname }) => pathname))]).toEqual(['/api/results/filters']);
 
   // Exact match with leading zeros via Enter key
   await input.fill(published.examNumber);
@@ -49,6 +58,9 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   await expect(card.getByText('2026', { exact: true })).toBeVisible();
   await expect(card).not.toContainText(/ปี\s+2569/);
   await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toBeVisible();
+  const lookup = resultRequests.find(({ pathname }) => pathname === '/api/results');
+  expect(lookup.searchParams.get('candidateNo')).toBe(published.examNumber);
+  expect(lookup.searchParams.get('examRoundId')).toBe('bbb-heat-2569');
 
   // Stripping leading zeros MUST NOT match
   await input.fill('421');

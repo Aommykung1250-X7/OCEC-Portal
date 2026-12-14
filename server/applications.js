@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
+import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
 import { assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
 import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
@@ -14,6 +15,9 @@ import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './ce
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
 import { formatCompetitionRoundTitle } from '../shared/competitionDisplay.js';
+import { consumeStagedFile, prepareStagedFile, stagedStorageEnabled } from './stagedUploads.js';
+import { readBucketObject } from './objectBucket.js';
+import { submitWithReceipt } from './applicationSubmissionReceipts.js';
 
 const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const duplicateKey = (applicant, roundId) => createHash('sha256').update([
@@ -622,6 +626,28 @@ function parsePaymentSlip(slip) {
   return { buffer, fileName, mimeType, sha256: createHash('sha256').update(buffer).digest('hex') };
 }
 
+function prepareSubmissionFile(input, scope, kind) {
+  if (input?.uploadId) return prepareStagedFile({ ...scope, uploadId: input.uploadId, kind });
+  if (stagedStorageEnabled()) throw invalid('โปรดอัปโหลดไฟล์อีกครั้งก่อนส่ง');
+  return kind === 'photo' ? parseCertificatePhoto(input) : parsePaymentSlip(input);
+}
+
+async function prepareApplicationAssets(slip, candidates, scope) {
+  const preparedSlip = await prepareSubmissionFile(slip, scope, 'slip');
+  const photos = [];
+  for (let offset = 0; offset < candidates.length; offset += 3) {
+    photos.push(...await Promise.all(candidates.slice(offset, offset + 3).map(({ certificatePhoto }) => (
+      certificatePhoto ? prepareSubmissionFile(certificatePhoto, scope, 'photo') : null
+    ))));
+  }
+  return { slip: preparedSlip, photos };
+}
+
+function enqueueDriveUpload(client, uploadId, targetType, targetId) {
+  return enqueueIntegrationJob(client, 'drive.transfer_upload', { uploadId, targetType, targetId },
+    `drive-transfer:${uploadId}:${targetType}:${targetId}`);
+}
+
 async function activePaymentAccountIdForGroup(client, formGroup = 'heat') {
   const column = formGroup === 'final' ? 'show_in_final_form' : 'show_in_heat_form';
   const res = await client.query(
@@ -680,8 +706,14 @@ async function nextPaymentSlipFileName(client, displayName, mimeType) {
 async function createAndUploadPaymentSlip(client, { paymentId, slip, owner, uploadedBy = null, version = 1 }) {
   const displayName = paymentSlipDisplayName(owner);
   const { fileName, uploadedAt } = await nextPaymentSlipFileName(client, displayName, slip.mimeType);
-  const slipRecord = await client.query(`INSERT INTO payment_slips(payment_id,file_name,mime_type,sha256,version,uploaded_by,uploaded_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [paymentId, fileName, slip.mimeType, slip.sha256, version, uploadedBy, uploadedAt]);
+  if (slip.uploadId) await consumeStagedFile(client, slip);
+  const slipRecord = await client.query(`INSERT INTO payment_slips(payment_id,file_name,mime_type,sha256,version,uploaded_by,uploaded_at,staged_upload_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [paymentId, fileName, slip.mimeType, slip.sha256, version, uploadedBy, uploadedAt, slip.uploadId || null]);
+  if (slip.uploadId) {
+    await enqueueDriveUpload(client, slip.uploadId, 'slip', slipRecord.rows[0].id);
+    return { ...slipRecord.rows[0], fileName, uploadedAt };
+  }
   let driveFileId = '';
   try {
     const driveFile = await uploadGoogleDriveFile({ category: 'slips', uploadedAt, name: fileName,
@@ -697,12 +729,11 @@ async function createAndUploadPaymentSlip(client, { paymentId, slip, owner, uplo
 }
 
 export async function submitIndividualApplication(candidate, ownerId, finalGrantToken = null, options = {}) {
-  const slip = parsePaymentSlip(candidate.slip);
-  const photo = candidate.certificatePhoto ? parseCertificatePhoto(candidate.certificatePhoto) : null;
   let uploadedFileId = '';
   const uploadedPhotoIds = [];
   try {
-    return await transaction(async (client) => {
+    return await submitWithReceipt(`individual:${ownerId}`, options.requestId, candidate,
+      () => prepareApplicationAssets(candidate.slip, [candidate], { ownerId }), async (client, { slip, photos: [photo] }) => {
       let tempLink = null;
       if (candidate.tempLinkToken) {
         let userEmail = options.userEmail || '';
@@ -739,6 +770,7 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
         ...email,
       }, `application-submitted:${application.id}`, { sensitive: true });
       await deleteRegistrationDraft(client, ownerId, candidate.registrationDraftKey);
+      await notifyApplicationSubmitted(client);
       return { id: application.id, paymentId: payment.paymentId, total: application.total };
     });
   } catch (error) {
@@ -748,15 +780,12 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
   }
 }
 
-export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
-  const slip = parsePaymentSlip(batch.slip);
-  const parsedPhotos = (batch.applicants || []).map((candidate) => (
-    candidate.certificatePhoto ? parseCertificatePhoto(candidate.certificatePhoto) : null
-  ));
+export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, requestId) {
   let uploadedFileId = '';
   const uploadedPhotoIds = [];
   try {
-    return await transaction(async (client) => {
+    return await submitWithReceipt(`school:${ownerId}`, requestId, batch,
+      () => prepareApplicationAssets(batch.slip, batch.applicants, { ownerId }), async (client, { slip, photos }) => {
       const schoolBatch = await client.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
         VALUES($1,$2,$3,$4,0,'pending') RETURNING id`, [ownerId, coordinatorEmail, batch.schoolName.trim(), batch.source]);
       const applicationIds = [];
@@ -766,8 +795,8 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
         const application = await insertDraft(client, candidate, ownerId, 'school', schoolBatch.rows[0].id, 'pending');
         applicationIds.push(application.id);
         totalSatang += Math.round(application.total * 100);
-        if (parsedPhotos[index]) {
-          await uploadInitialCertificatePhoto(client, application.id, parsedPhotos[index], ownerId, uploadedPhotoIds);
+        if (photos[index]) {
+          await uploadInitialCertificatePhoto(client, application.id, photos[index], ownerId, uploadedPhotoIds);
         }
         const email = registrationEmail(application.emailSummary, { schoolBatchName: batch.schoolName.trim() });
         await queueEmail(client, {
@@ -788,6 +817,7 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail) {
       uploadedFileId = payment.driveFileId;
       await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'school_batch', schoolBatch.rows[0].id, 'submit', { applicationIds, total: money(totalSatang), paymentId: payment.paymentId }]);
       await deleteRegistrationDraft(client, ownerId, batch.registrationDraftKey);
+      await notifyApplicationSubmitted(client);
       return { id: schoolBatch.rows[0].id, applicationIds, paymentId: payment.paymentId, total: money(totalSatang) };
     });
   } catch (error) {
@@ -837,38 +867,57 @@ async function loadReviewEmailApplications(client, applicationIds, schoolBatchId
   }));
 }
 
-async function verifySlipStorageReadable(slip, missingMessage = 'ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุด จึงไม่สามารถอนุมัติได้') {
-  if (slip.drive_file_id) {
-    let bytes;
-    try {
-      bytes = await downloadGoogleDriveFile(slip.drive_file_id);
-    } catch (error) {
-      if (error?.statusCode === 404 || error?.status === 404 || error?.statusCode === 410) {
-        throw invalid(missingMessage, 409);
-      }
-      throw error;
+function missingFile(error) {
+  return [404, 410].includes(error?.statusCode || error?.status || error?.$metadata?.httpStatusCode);
+}
+
+async function readApplicationFile(file, reloadCurrentFile) {
+  if (file.drive_file_id) return downloadGoogleDriveFile(file.drive_file_id);
+  if (!file.staged_upload_id) return file.content_bytes;
+  const { rows: [upload] } = await getPool().query('SELECT object_key,byte_length FROM staged_uploads WHERE id=$1', [file.staged_upload_id]);
+  if (!upload) return null;
+  try {
+    return await readBucketObject(upload.object_key, Number(upload.byte_length));
+  } catch (error) {
+    if (!missingFile(error)) throw error;
+    const current = await reloadCurrentFile();
+    if (current?.staged_upload_id === file.staged_upload_id && current?.drive_file_id) {
+      return downloadGoogleDriveFile(current.drive_file_id);
     }
-    if (!bytes || !bytes.length) throw invalid(missingMessage, 409);
-    return;
+    return null;
   }
-  if (!slip.has_content_bytes) throw invalid(missingMessage, 409);
+}
+
+async function verifySlipStorageReadable(slip, missingMessage = 'ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุด จึงไม่สามารถอนุมัติได้') {
+  if (slip.has_content_bytes && !slip.drive_file_id && !slip.staged_upload_id) return;
+  try {
+    const bytes = await readApplicationFile(slip, async () => (
+      await getPool().query('SELECT staged_upload_id,drive_file_id FROM payment_slips WHERE id=$1', [slip.latest_slip_id || slip.id])
+    ).rows[0]);
+    if (bytes?.length) return;
+  } catch (error) {
+    if (!missingFile(error)) throw error;
+  }
+  throw invalid(missingMessage, 409);
+}
+
+function sameSlipStorage(latest, verified) {
+  return latest.staged_upload_id
+    ? latest.staged_upload_id === verified.staged_upload_id
+    : !verified.staged_upload_id && latest.drive_file_id === verified.drive_file_id;
 }
 
 export async function loadAdminPaymentSlip(slipId, adminUserId) {
-  const result = await getPool().query(`SELECT id,payment_id,version,file_name,mime_type,content_bytes,drive_file_id
-    FROM payment_slips WHERE id=$1 ORDER BY version DESC,uploaded_at DESC LIMIT 1`, [slipId]);
-  const slip = result.rows[0];
+  const load = async () => (await getPool().query(`SELECT id,payment_id,version,file_name,mime_type,content_bytes,drive_file_id,staged_upload_id
+    FROM payment_slips WHERE id=$1`, [slipId])).rows[0];
+  const slip = await load();
   if (!slip) return null;
-  let content = null;
-  if (slip.drive_file_id) {
-    try {
-      content = await downloadGoogleDriveFile(slip.drive_file_id);
-    } catch (error) {
-      if (error?.statusCode === 404 || error?.status === 404 || error?.statusCode === 410) return null;
-      throw error;
-    }
-  } else {
-    content = slip.content_bytes;
+  let content;
+  try {
+    content = await readApplicationFile(slip, load);
+  } catch (error) {
+    if (missingFile(error)) return null;
+    throw error;
   }
   if (!content || !content.length) return null;
   if (adminUserId) {
@@ -895,7 +944,7 @@ export async function confirmAdminPaymentSlipInspection(slipId, { paymentId, sli
     throw invalid('ข้อมูลสลิปสำหรับยืนยันการตรวจไม่ครบถ้วน', 409);
   }
   // Phase 1 (outside DB lock): verify the admin already loaded this slip and the underlying file is still readable.
-  const precheck = await getPool().query(`SELECT ps.id,ps.payment_id,ps.version,ps.drive_file_id,
+  const precheck = await getPool().query(`SELECT ps.id,ps.payment_id,ps.version,ps.drive_file_id,ps.staged_upload_id,
       ps.content_bytes IS NOT NULL AS has_content_bytes,
       ins.inspected_at
     FROM payment_slips ps
@@ -908,21 +957,21 @@ export async function confirmAdminPaymentSlipInspection(slipId, { paymentId, sli
   if (!candidateSlip.inspected_at) {
     throw invalid('โปรดเปิดดูไฟล์หลักฐานการชำระเงินก่อนกดยืนยันการตรวจ', 409);
   }
-  await verifySlipStorageReadable(candidateSlip, 'ไม่พบไฟล์หลักฐานการชำระเงินใน Google Drive จึงไม่สามารถยืนยันการตรวจได้');
+  await verifySlipStorageReadable(candidateSlip, 'ไม่พบไฟล์หลักฐานการชำระเงิน จึงไม่สามารถยืนยันการตรวจได้');
 
   // Phase 2 (short atomic transaction, zero Drive I/O): verify this slip is still the latest version and record explicit confirmation.
   return transaction(async (client) => {
     const payment = await client.query('SELECT id,status FROM payments WHERE id=$1 FOR UPDATE', [paymentId]);
     if (!payment.rowCount) throw invalid('Payment record not found', 409);
-    const latest = await client.query(`SELECT id,payment_id,version,drive_file_id,
+    const latest = await client.query(`SELECT id,payment_id,version,drive_file_id,staged_upload_id,
         content_bytes IS NOT NULL AS has_content_bytes
       FROM payment_slips WHERE payment_id=$1 ORDER BY version DESC,uploaded_at DESC,id DESC LIMIT 1 FOR UPDATE`, [paymentId]);
     if (!latest.rowCount) throw invalid('Payment slip not found', 409);
     const latestSlip = latest.rows[0];
-    if (latestSlip.id !== slipId || Number(latestSlip.version) !== Number(slipVersion) || latestSlip.drive_file_id !== candidateSlip.drive_file_id) {
+    if (latestSlip.id !== slipId || Number(latestSlip.version) !== Number(slipVersion) || !sameSlipStorage(latestSlip, candidateSlip)) {
       throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดโหลดสลิปฉบับล่าสุดก่อนยืนยันการตรวจ', 409);
     }
-    if (!latestSlip.drive_file_id && !latestSlip.has_content_bytes) {
+    if (!latestSlip.drive_file_id && !latestSlip.staged_upload_id && !latestSlip.has_content_bytes) {
       throw invalid('ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุด', 409);
     }
     const confirmed = await client.query(`UPDATE payment_slip_inspections
@@ -951,12 +1000,12 @@ export async function reviewApplication(applicationId, review, adminUserId) {
     const precheck = await getPool().query(`SELECT a.status AS application_status,a.school_batch_id,
         p.id AS payment_id,p.status AS payment_status,
         latest.id AS latest_slip_id,latest.version AS latest_slip_version,
-        latest.drive_file_id,latest.content_bytes IS NOT NULL AS has_content_bytes,
+        latest.drive_file_id,latest.staged_upload_id,latest.has_content_bytes,
         ins.inspected_at
       FROM applications a
       LEFT JOIN payments p ON p.id=$2 AND (p.application_id=a.id OR (a.school_batch_id IS NOT NULL AND p.school_batch_id=a.school_batch_id))
       LEFT JOIN LATERAL (
-        SELECT ps.id,ps.version,ps.drive_file_id,ps.content_bytes
+        SELECT ps.id,ps.version,ps.drive_file_id,ps.staged_upload_id,ps.content_bytes IS NOT NULL AS has_content_bytes
         FROM payment_slips ps WHERE ps.payment_id=p.id
         ORDER BY ps.version DESC,ps.uploaded_at DESC,ps.id DESC LIMIT 1
       ) latest ON true
@@ -983,13 +1032,8 @@ export async function reviewApplication(applicationId, review, adminUserId) {
     if (!row.inspected_at) {
       throw invalid('โปรดเปิดดูหลักฐานการชำระเงินฉบับล่าสุดก่อนอนุมัติ', 409);
     }
-    await verifySlipStorageReadable(row, 'ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุดใน Google Drive จึงไม่สามารถอนุมัติได้');
-    verifiedSlipSnapshot = {
-      paymentId: row.payment_id,
-      slipId: row.latest_slip_id,
-      slipVersion: Number(row.latest_slip_version),
-      driveFileId: row.drive_file_id || null,
-    };
+    await verifySlipStorageReadable(row);
+    verifiedSlipSnapshot = row;
   }
 
   return transaction(async (client) => {
@@ -1072,16 +1116,16 @@ export async function reviewApplication(applicationId, review, adminUserId) {
       AND id=$3 FOR UPDATE`, [applicationId, prior.school_batch_id, review.paymentId]);
     if (!paymentResult.rowCount) throw invalid('Payment record not found', 409);
     const payment = paymentResult.rows[0];
-    const slipResult = await client.query(`SELECT id,payment_id,version,file_name,mime_type,drive_file_id,
+    const slipResult = await client.query(`SELECT id,payment_id,version,file_name,mime_type,drive_file_id,staged_upload_id,
         content_bytes IS NOT NULL AS has_content_bytes
       FROM payment_slips WHERE payment_id=$1 ORDER BY version DESC,uploaded_at DESC,id DESC LIMIT 1 FOR UPDATE`, [payment.id]);
     if (!slipResult.rowCount) throw invalid('Payment slip not found', 409);
     const latestSlip = slipResult.rows[0];
     if (latestSlip.id !== review.slipId || Number(latestSlip.version) !== Number(review.slipVersion)
-      || (latestSlip.drive_file_id || null) !== verifiedSlipSnapshot.driveFileId) {
+      || !sameSlipStorage(latestSlip, verifiedSlipSnapshot)) {
       throw invalid('หลักฐานการชำระเงินมีการเปลี่ยนแปลงเป็นฉบับใหม่แล้ว โปรดเปิดดูสลิปฉบับล่าสุดก่อนอนุมัติ', 409);
     }
-    if (!latestSlip.drive_file_id && !latestSlip.has_content_bytes) {
+    if (!latestSlip.drive_file_id && !latestSlip.staged_upload_id && !latestSlip.has_content_bytes) {
       throw invalid('ไม่พบไฟล์หลักฐานการชำระเงินฉบับล่าสุด จึงยังไม่สามารถอนุมัติได้', 409);
     }
     const inspectionResult = await client.query(`UPDATE payment_slip_inspections SET confirmed_at=COALESCE(confirmed_at,now())
@@ -1763,8 +1807,16 @@ async function uploadInitialCertificatePhoto(client, applicationId, photo, userI
     ap.first_name_en, ap.middle_name_en, ap.last_name_en FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
     JOIN competitions c ON c.id=r.competition_id JOIN applications a ON a.id=ai.application_id
     JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.application_id=$1 ORDER BY ai.id`, [applicationId]);
+  if (photo.uploadId) await consumeStagedFile(client, photo);
   for (const item of context.rows) {
     const fileName = certificatePhotoFileName({ ...item, id: applicationId }, item, photo.mimeType, photo.fileName);
+    if (photo.uploadId) {
+      await client.query(`INSERT INTO certificate_photos(application_item_id,staged_upload_id,file_name,uploaded_by,mime_type,sha256,file_size,uploaded_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,now(),now())`,
+      [item.application_item_id, photo.uploadId, fileName, userId, photo.mimeType, photo.sha256, photo.byteLength]);
+      await enqueueDriveUpload(client, photo.uploadId, 'photo', item.application_item_id);
+      continue;
+    }
     const roundFolder = certificatePhotoRoundFolder(item.round_type);
     const file = await uploadGoogleDriveFile({
       category: 'photos',
@@ -1805,7 +1857,7 @@ export async function uploadCertificatePhoto(applicationId, photoInput, userId, 
       const prior = await client.query('SELECT application_item_id,drive_file_id FROM certificate_photos WHERE application_item_id=ANY($1::uuid[]) FOR UPDATE', [items.map((item) => item.application_item_id)]);
       for (const upload of uploads) await client.query(`INSERT INTO certificate_photos(application_item_id,drive_file_id,file_name,uploaded_by,mime_type,sha256,file_size,uploaded_at,updated_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,now(),now()) ON CONFLICT(application_item_id) DO UPDATE SET
-        drive_file_id=excluded.drive_file_id,file_name=excluded.file_name,uploaded_by=excluded.uploaded_by,mime_type=excluded.mime_type,
+        drive_file_id=excluded.drive_file_id,staged_upload_id=NULL,file_name=excluded.file_name,uploaded_by=excluded.uploaded_by,mime_type=excluded.mime_type,
         sha256=excluded.sha256,file_size=excluded.file_size,uploaded_at=now(),replaced_at=now(),updated_at=now()`,
       [upload.application_item_id,upload.driveFileId,upload.fileName,userId,photo.mimeType,photo.sha256,photo.buffer.length]);
       await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
@@ -1836,17 +1888,19 @@ export async function removeCertificatePhoto(applicationId, userId, userEmail, i
 }
 
 export async function downloadCertificatePhoto(applicationItemId, userId, _userEmail, isAdmin = false) {
-  const result = await getPool().query(`SELECT cp.drive_file_id,cp.file_name,cp.mime_type,a.id AS application_id
+  const load = async () => (await getPool().query(`SELECT cp.drive_file_id,cp.staged_upload_id,cp.file_name,cp.mime_type,a.id AS application_id
     FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id
-    JOIN applications a ON a.id=ai.application_id WHERE ai.id=$1`, [applicationItemId]);
-  if (!result.rowCount) throw invalid('ไม่พบรูปสำหรับเกียรติบัตร',404);
-  await assertApplicationAccess(getPool(), result.rows[0].application_id, { id: userId, is_admin: isAdmin }, {
+    JOIN applications a ON a.id=ai.application_id WHERE ai.id=$1`, [applicationItemId])).rows[0];
+  const photo = await load();
+  if (!photo) throw invalid('ไม่พบรูปสำหรับเกียรติบัตร',404);
+  await assertApplicationAccess(getPool(), photo.application_id, { id: userId, is_admin: isAdmin }, {
     action: 'photo',
     notFoundMessage: 'ไม่พบใบสมัคร',
     forbiddenMessage: 'ไม่มีสิทธิ์ดูภาพนี้',
   });
-  const content = await downloadGoogleDriveFile(result.rows[0].drive_file_id);
-  return { content, fileName: result.rows[0].file_name, mimeType: result.rows[0].mime_type };
+  const content = await readApplicationFile(photo, load);
+  if (!content?.length) throw invalid('ไม่พบรูปสำหรับเกียรติบัตร',404);
+  return { content, fileName: photo.file_name, mimeType: photo.mime_type };
 }
 
 async function clarifyDuplicate(error, candidates, ownerId) {
@@ -2039,6 +2093,9 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
 
 export async function listMyApplications(userId, _userEmail = null) { return queryApplications({ userId }); }
 export async function listAllApplications() { return queryApplications({ excludeDrafts: true }); }
+export async function getAdminApplication(applicationId) {
+  return (await queryApplications({ applicationId, excludeDrafts: true }))[0] || null;
+}
 
 function mapAdminApplicationNote(row) {
   return {
@@ -2233,12 +2290,12 @@ export function slipReplacedEmail({ schoolBatchName, affectedApplications }) {
   return { subject, text: `${EMAIL_BRAND} · ได้รับสลิปใหม่แล้ว\n\n${text}`, html: shortEmailHtml('ได้รับสลิปใหม่แล้ว', `<p style="margin:0;line-height:1.6">${escapeHtml(text)}</p>`) };
 }
 
-export async function replacePaymentSlip(token, slipInput) {
+export async function replacePaymentSlip(token, slipInput, requestId) {
   if (!/^[A-Za-z0-9_-]{32,100}$/.test(String(token || ''))) throw invalid('This slip link is invalid or has expired', 410);
-  const slip = parsePaymentSlip(slipInput);
   let uploadedFileId = '';
   try {
-    return await transaction(async (client) => {
+    return await submitWithReceipt(`replacement:${hashToken(token)}`, requestId, slipInput,
+      () => prepareSubmissionFile(slipInput, { replacementToken: token }, 'slip'), async (client, slip) => {
       const tokenResult = await client.query(`SELECT * FROM slip_replacement_tokens
         WHERE token_hash=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now() FOR UPDATE`, [hashToken(token)]);
       if (!tokenResult.rowCount) throw invalid('This slip link is invalid, expired, or has already been used', 410);
@@ -2290,6 +2347,7 @@ export async function replacePaymentSlip(token, slipInput) {
           affectedApplications: affectedIds.length,
         }),
       }, `slip-replaced:${payment.id}:${version.rows[0].next_version}`);
+      await notifyApplicationSubmitted(client);
       return { paymentId: payment.id, replacedApplications: affectedIds.length, slipVersion: version.rows[0].next_version };
     });
   } catch (error) {

@@ -244,6 +244,46 @@ test('updates migrated rows through metadata and inserts values and identity ato
   assert.equal(state.rows.length, 2);
 });
 
+test('a lost Sheets insert response and delayed metadata search leave exactly one row', async () => {
+  const { state, request } = mockSheet();
+  const values = APPLICATION_HEADERS.map((_, index) => `cell-${index}`);
+  const title = 'BBB - Heat 2026';
+  await ensureApplicationSheetLayout(request, 'workbook', title);
+  let loseFirstResponse = true;
+  let hideMetadata = false;
+  let firstId;
+  const flakyRequest = async (url, options = {}) => {
+    if (url.includes('/developerMetadata:search') && hideMetadata) return { matchedDeveloperMetadata: [] };
+    if (url.endsWith(`/developerMetadata/${firstId}`)) {
+      return state.metadata.find((metadata) => metadata.metadataId === firstId);
+    }
+    const metadata = JSON.parse(options.body || '{}').requests?.find((entry) => entry.createDeveloperMetadata)
+      ?.createDeveloperMetadata.developerMetadata;
+    if (metadata?.metadataValue === 'item-2') {
+      if (state.metadata.some((entry) => entry.metadataId === metadata.metadataId)) {
+        throw Object.assign(new Error('duplicate metadata ID'), { googleStatus: 400 });
+      }
+      const result = await request(url, options);
+      if (loseFirstResponse) {
+        loseFirstResponse = false;
+        firstId = metadata.metadataId;
+        throw new Error('response lost');
+      }
+      return result;
+    }
+    return request(url, options);
+  };
+  await assert.rejects(writeApplicationSheetRow(flakyRequest, 'workbook', title, 'item-2', values), /response lost/);
+  assert.ok(Number.isInteger(firstId));
+  hideMetadata = true;
+  await assert.rejects(writeApplicationSheetRow(flakyRequest, 'workbook', title, 'item-2', values), /duplicate metadata ID/);
+  hideMetadata = false;
+  const retry = await writeApplicationSheetRow(flakyRequest, 'workbook', title, 'item-2', values);
+  assert.deepEqual(retry, { outcome: 'updated', rowNumber: 3 });
+  assert.deepEqual(state.metadata.filter((metadata) => metadata.metadataValue === 'item-2').map((metadata) => metadata.metadataId), [firstId]);
+  assert.equal(state.rows.length, 2);
+});
+
 test('unknown layouts stop before destructive changes', async () => {
   const { state, request } = mockSheet(['Custom header']);
   await assert.rejects(ensureApplicationSheetLayout(request, 'workbook', 'BBB - Heat 2026'), /Unexpected application headers/);

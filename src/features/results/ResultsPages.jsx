@@ -172,16 +172,30 @@ export function PublicResultsPage({
 
   const [examNumberInput, setExamNumberInput] = useState(initialParams.candidateNo);
   const [selectedExamRoundId, setSelectedExamRoundId] = useState(initialParams.examRoundId);
+  const [publishedTargets, setPublishedTargets] = useState(null);
+  const [roundLoadError, setRoundLoadError] = useState('');
+  useEffect(() => {
+    if (!backendEnabled) return undefined;
+    const controller = new AbortController();
+    fetch('/api/results/filters', { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('โหลดรายการที่ประกาศผลไม่สำเร็จ');
+        const payload = await response.json();
+        if (!controller.signal.aborted) setPublishedTargets(payload.filters?.targets || []);
+      })
+      .catch((error) => { if (!controller.signal.aborted) setRoundLoadError(error.message); });
+    return () => controller.abort();
+  }, [backendEnabled]);
   const publishedRounds = useMemo(() => {
     const rounds = new Map();
-    for (const row of resultRows) {
+    for (const row of backendEnabled ? publishedTargets || [] : resultRows) {
       if (!row.targetId || rounds.has(row.targetId)) continue;
       const competition = competitionCatalog.find((entry) => entry.id === row.competitionId);
       const short = row.shortName || getCompetitionDisplayMeta({ competitionId: row.competitionId, title: row.competitionTitle }, competition).short;
       rounds.set(row.targetId, formatCompetitionRoundTitle(short, row));
     }
     return [...rounds];
-  }, [resultRows, competitionCatalog]);
+  }, [backendEnabled, publishedTargets, resultRows, competitionCatalog]);
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
   const [matchedCards, setMatchedCards] = useState([]);
@@ -566,7 +580,7 @@ export function PublicResultsPage({
             <label htmlFor="results-exam-round">รายการสอบ</label>
             <div className="pc-results-select-wrap">
               <select id="results-exam-round" value={selectedExamRoundId} onChange={changeExamRound} disabled={Boolean(verifyBusy || bindingGrant || checkingCardKey)} required>
-                <option value="">{catalogLoaded && !publishedRounds.length ? "ยังไม่มีรายการที่ประกาศผล" : "เลือกรายการสอบ รอบ และปี"}</option>
+                <option value="">{roundLoadError || (backendEnabled && publishedTargets === null ? "กำลังโหลดรายการสอบ…" : catalogLoaded && !publishedRounds.length ? "ยังไม่มีรายการที่ประกาศผล" : "เลือกรายการสอบ รอบ และปี")}</option>
                 {publishedRounds.map(([roundId, label]) => <option key={roundId} value={roundId}>{label}</option>)}
               </select>
             </div>

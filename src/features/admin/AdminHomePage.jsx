@@ -10,7 +10,8 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
   const heatApps = applications.filter((item) => item.kind === "Heat");
   const finalApps = applications.filter((item) => item.kind === "Final");
   const issueApps = applications.filter((item) => item.slipIssue);
-  const resultIssueCount = Object.values(resultWorkflows || {}).reduce((count, workflow) => count + ((workflow.rows || []).filter((row) => row.matchStatus !== "matched").length || Number(workflow.hasConflict && !workflow.conflictResolved)), 0);
+  const resultIssueCount = Object.values(resultWorkflows || {}).reduce((count, workflow) => count
+    + (workflow.issueCount ?? ((workflow.rows || []).filter((row) => row.matchStatus !== "matched").length || Number(Boolean(workflow.hasConflict && !workflow.conflictResolved)))), 0);
   const finalIdsWaiting = finalApps.filter((item) => !item.finalId).length;
   const openRounds = examCatalog.filter((item) => item.isOpen);
   const paperlessCount = applications.filter((item) => (item.competitions || []).some((competition) => getApplicationCompetitionFormat(item, competition) === "Online")).length;

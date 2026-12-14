@@ -268,6 +268,17 @@ if (!databaseUrl) {
     ], adminId);
     await publishResultBatch(heatRoundId, adminId);
 
+    const ownedResults = await app.inject({ method: 'GET', url: '/api/applications/mine/results', headers: { cookie: selfCookie } });
+    assert.equal(ownedResults.statusCode, 200, ownedResults.body);
+    assert.deepEqual(ownedResults.json().results.map(({ applicationId }) => applicationId), [selfHeat.id]);
+    const ownedResult = await app.inject({ method: 'GET', url: `/api/applications/${selfHeat.id}/results`, headers: { cookie: selfCookie } });
+    assert.equal(ownedResult.statusCode, 200, ownedResult.body);
+    assert.equal(ownedResult.json().results[0].candidateNo, selfExamNo);
+    const otherResult = await app.inject({ method: 'GET', url: `/api/applications/${selfHeat.id}/results`, headers: { cookie: strangerCookie } });
+    assert.deepEqual(otherResult.json().results, []);
+    const otherResults = await app.inject({ method: 'GET', url: '/api/applications/mine/results', headers: { cookie: strangerCookie } });
+    assert.deepEqual(otherResults.json().results, []);
+
     const originalFetch = globalThis.fetch;
     try {
       await installMockGoogleWorkspace();

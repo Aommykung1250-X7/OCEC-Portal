@@ -146,7 +146,20 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();
 
+  const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
+  if (staged) {
+    await photo.setInputFiles({ name: 'staged-portrait.png', mimeType: 'image/png', buffer: photoBuffer });
+    await expect(page.getByText('staged-portrait.png', { exact: true })).toBeVisible();
+    await confirmation.check();
+  }
+  const submission = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/applications/submit');
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
+  const sent = await submission;
+  if (staged) {
+    expect(sent.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sent.postDataJSON().slip).toEqual({ uploadId: expect.any(String) });
+    expect(sent.postDataJSON().certificatePhoto).toEqual({ uploadId: expect.any(String) });
+  }
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tailwind Applicant' })).toBeVisible();

@@ -7,6 +7,7 @@ import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineC
 import { downloadWorkbook, readWorkbook, worksheetRows } from "./excel.js";
 import { getApplicationHeatResultState } from "./application-results.js";
 import { getApplicationExamRound, getFormCompetitions } from "./applicationCatalog.js";
+import { prepareFileSubmission } from "./stagedFileSubmission.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
@@ -170,6 +171,7 @@ function SlipReplacementPage() {
   const [linkStatus, setLinkStatus] = useState("loading");
   const [details, setDetails] = useState(null);
   const slipSelection = useRef(0);
+  const slipAttempt = useRef(null);
   const [slipFile, setSlipFile] = useState(null);
   const [fileError, setFileError] = useState("");
   const [error, setError] = useState("");
@@ -209,10 +211,13 @@ function SlipReplacementPage() {
     if (!slipFile || !token || busy) return;
     setBusy(true); setError("");
     try {
+      const attempt = await prepareFileSubmission(slipAttempt, { token }, [{ ...slipFile, kind: "slip" }], token);
       const response = await fetch("/api/slip-replacements/submit", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, slip: slipFile }),
+        method: "POST", headers: { "content-type": "application/json", "idempotency-key": attempt.key },
+        body: JSON.stringify({ token, slip: attempt.files[0] }),
       });
       const result = await response.json().catch(() => ({}));
+      if (["STAGED_UPLOAD_EXPIRED", "STAGED_UPLOAD_MISSING"].includes(result.code)) slipAttempt.current = null;
       if (!response.ok) throw new Error(result.error || "อัปโหลดหลักฐานการชำระเงินไม่สำเร็จ");
       setUploaded(true);
     } catch (reason) { setError(reason.message || "อัปโหลดหลักฐานการชำระเงินไม่สำเร็จ โปรดดำเนินการอีกครั้ง"); }
@@ -680,7 +685,7 @@ function AdminResultsPage({ applications, examCatalog, resultWorkflows, onImport
   </div>;
 }
 
-function AdminFinalIdsPage({ applications, examCatalog, publishedHeatResults, onImport, onResolveRow, onApply, notify, navigate }) {
+function AdminFinalIdsPage({ applications, examCatalog, onImport, onResolveRow, onApply, notify, navigate }) {
   const finalRounds = examCatalog.filter((exam) => ['FINAL', 'FINAL_X'].includes(getExamRoundType(exam)));
   const [roundId, setRoundId] = useState('');
   const target = finalRounds.find((exam) => exam.id === roundId) || null;
@@ -692,11 +697,11 @@ function AdminFinalIdsPage({ applications, examCatalog, publishedHeatResults, on
   const [fileBusy, setFileBusy] = useState(false);
   const [manualMatches, setManualMatches] = useState({});
   const [loading, setLoading] = useState(false);
-  const eligibleHeatItems = new Set((publishedHeatResults || []).filter((result) => result.eligibleForFinal)
-    .map((result) => `${result.applicationId}::${result.competitionId}::${result.grade}`));
+  const [eligibleSourceState, setEligibleSourceState] = useState(null);
+  const eligibleItems = new Set(eligibleSourceState?.id === target?.id ? eligibleSourceState?.applicationItemIds : []);
   const targetApplications = applications.filter((application) => application.year === target?.year && application.competitions?.some((item) => item.roundId === target?.id));
   const applicationItems = targetApplications.flatMap((application) => application.competitions
-    .filter((item) => item.roundId === target?.id && item.applicationItemId && eligibleHeatItems.has(`${application.sourceHeatId}::${item.id}::${item.grade}`))
+    .filter((item) => item.roundId === target?.id && eligibleItems.has(item.applicationItemId))
     .map((item) => ({ application, item })));
   const rows = workflow?.rows || [];
   const conflicts = rows.filter((row) => row.matchStatus !== 'matched');
@@ -706,9 +711,20 @@ function AdminFinalIdsPage({ applications, examCatalog, publishedHeatResults, on
     if (!target || !BACKEND_ENABLED) { setWorkflow(null); return undefined; }
     let active = true;
     setLoading(true);
-    fetch(`/api/admin/final-ids?roundId=${encodeURIComponent(target.id)}`, { credentials: 'same-origin' })
-      .then(async (response) => { const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'ไม่สามารถโหลดเลขประจำตัวสอบ Final ได้'); return result.workflow; })
-      .then((result) => { if (active) setWorkflow(result || null); })
+    const roundId = encodeURIComponent(target.id);
+    function load(path) {
+      return fetch(path, { credentials: 'same-origin' }).then(async (response) => {
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'ไม่สามารถโหลดเลขประจำตัวสอบ Final ได้');
+        return result;
+      });
+    }
+    Promise.all([load(`/api/admin/final-ids?roundId=${roundId}`), load(`/api/admin/exams/${roundId}/final-ids/eligible-sources`)])
+      .then(([{ workflow }, { applicationItemIds }]) => {
+        if (!active) return;
+        setWorkflow(workflow || null);
+        setEligibleSourceState({ id: target.id, applicationItemIds });
+      })
       .catch((error) => { if (active) notify(error?.message || 'ไม่สามารถโหลดเลขประจำตัวสอบ Final ได้'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -927,16 +943,6 @@ function FinalAccessGate({ navigate }) {
   return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากค้นหาผลสอบด้วยเลขประจำตัวสอบในหน้าผลสอบ จากนั้นกดสมัครรอบถัดไปจากการ์ดผลสอบเพื่อดึงข้อมูลเดิมมาเติมในแบบฟอร์ม</p><Button icon="arrow" onClick={() => navigate("results")}>ไปยังหน้าผลสอบและยืนยันสิทธิ์</Button></section>;
 }
 
-function schoolBatchesFromApplications(applications) {
-  const batches = new Map();
-  (applications || []).filter((application) => application.batchId).forEach((application) => {
-    const batch = batches.get(application.batchId) || { id: application.batchId, source: "backend", applicationIds: [], invoiceTotal: application.invoiceTotal || 0, paymentSlipFileName: application.slipFileName || "", paymentId: application.paymentId || "" };
-    batch.applicationIds.push(application.id);
-    batches.set(batch.id, batch);
-  });
-  return [...batches.values()];
-}
-
 function App() {
   const confirmAction = useConfirm();
   const [page, setPage] = useState(() => routeFromLocation().page);
@@ -954,9 +960,11 @@ function App() {
   const [centerPosterVersion, setCenterPosterVersion] = useState(null);
   const [finalShirtImages, setFinalShirtImages] = useState({});
   const [applications, setApplications] = useState([]);
+  const applicationDataRequests = useRef({ started: 0, applied: 0 });
+  const [adminEditState, setAdminEditState] = useState(null);
+  const [reviewMutationVersion, setReviewMutationVersion] = useState(0);
   const [publicEditApplication, setPublicEditApplication] = useState(null);
   const [publicEditCredentials, setPublicEditCredentials] = useState(null);
-  const [schoolBatches, setSchoolBatches] = useState([]);
   const defaultPhysicalCenterIds = DEFAULT_CENTER_CATALOG.filter((center) => center.code !== ONLINE_CENTER_CODE).map((center) => center.id);
   const [examCatalog, setExamCatalog] = useState(() => BACKEND_ENABLED ? [] : demoExamCatalog.map((exam) => ({
     ...exam,
@@ -979,6 +987,7 @@ function App() {
   const latestGeneralSignatureRef = useRef("");
   const latestPaymentAccountsSignatureRef = useRef("");
   const [activeApplicationId, setActiveApplicationId] = useState(() => routeFromLocation().applicationId);
+  const submitAttempt = useRef(null);
   const [toast, setToast] = useState("");
   const [toastSequence, setToastSequence] = useState(0);
   const [authProfile, setAuthProfile] = useState(null);
@@ -987,7 +996,78 @@ function App() {
   const [tempInviteToken, setTempInviteToken] = useState(() => new URLSearchParams(window.location.search).get("invite") || "");
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
   const [resultWorkflows, setResultWorkflows] = useState({});
-  const [apiPublishedResults, setApiPublishedResults] = useState([]);
+  const [progressionResultsPublished, setProgressionResultsPublished] = useState(false);
+  const [ownedResultState, setOwnedResultState] = useState(null);
+  const adminPage = page.startsWith('admin-');
+  const adminCollectionPage = ['admin-home', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
+  const applicationEndpoint = adminPage ? (adminCollectionPage ? '/api/admin/applications' : '') : '/api/applications/mine';
+  const authUserId = authProfile?.id;
+
+  const refreshApplicationData = useCallback(async (signal) => {
+    if (!BACKEND_ENABLED || !authUserId || !applicationEndpoint) return [];
+    const requestId = ++applicationDataRequests.current.started;
+    const response = await fetch(applicationEndpoint, { credentials: 'same-origin', cache: 'no-store', signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || 'ไม่สามารถโหลดใบสมัครจากฐานข้อมูลได้');
+    }
+    const { applications: savedApplications = [] } = await response.json();
+    if (!signal?.aborted && requestId > applicationDataRequests.current.applied) {
+      applicationDataRequests.current.applied = requestId;
+      setApplications(savedApplications);
+    }
+    return savedApplications;
+  }, [authUserId, applicationEndpoint]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authUserId || !applicationEndpoint || (adminPage && !authProfile?.isAdmin)) return undefined;
+    const controller = new AbortController();
+    refreshApplicationData(controller.signal).catch((error) => {
+      if (!controller.signal.aborted) setToast(error.message);
+    });
+    return () => controller.abort();
+  }, [authUserId, authProfile?.isAdmin, adminPage, applicationEndpoint, refreshApplicationData]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authProfile?.isAdmin || page !== 'admin-application-edit' || !activeApplicationId) return undefined;
+    const controller = new AbortController();
+    fetch(`/api/admin/applications/${encodeURIComponent(activeApplicationId)}`, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'ไม่สามารถโหลดใบสมัครได้');
+        if (!controller.signal.aborted) setAdminEditState({ id: activeApplicationId, application: body.application });
+      })
+      .catch((error) => { if (!controller.signal.aborted) setAdminEditState({ id: activeApplicationId, error: error.message }); });
+    return () => controller.abort();
+  }, [page, activeApplicationId, authProfile?.isAdmin]);
+
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authProfile?.isAdmin || !['admin-home', 'admin-results'].includes(page)) return undefined;
+    const controller = new AbortController();
+    fetch(page === 'admin-home' ? '/api/admin/results?summary=true' : '/api/admin/results', { signal: controller.signal, credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('ไม่สามารถโหลดข้อมูลผลสอบได้');
+        const { workflows } = await response.json();
+        if (!controller.signal.aborted) setResultWorkflows(workflows || {});
+      })
+      .catch((error) => { if (!controller.signal.aborted) setToast(error.message); });
+    return () => controller.abort();
+  }, [page, authProfile?.isAdmin]);
+
+  useEffect(() => {
+    const applicationId = page === 'applications' ? 'mine' : (page === 'application-detail' ? activeApplicationId : '');
+    if (!BACKEND_ENABLED || !authUserId || !applicationId) return undefined;
+    const controller = new AbortController();
+    fetch(`/api/applications/${encodeURIComponent(applicationId)}/results`, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('ไม่สามารถโหลดผลสอบของใบสมัครได้');
+        const { results } = await response.json();
+        if (!controller.signal.aborted) setOwnedResultState({ id: applicationId, ownerId: authUserId, results: results || [] });
+      })
+      .catch((error) => { if (!controller.signal.aborted) setToast(error.message); });
+    return () => controller.abort();
+  }, [page, activeApplicationId, authUserId]);
+
   useEffect(() => {
     if (!BACKEND_ENABLED || !tempInviteToken) {
       setTempInviteState({ status: "idle", data: null, error: "" });
@@ -1030,6 +1110,7 @@ function App() {
         const [catalog, auth] = await Promise.all([catalogResponse.json(), authResponse.json()]);
         if (controller.signal.aborted) return;
         setExamCatalog(catalog.exams);
+        setProgressionResultsPublished(Boolean(catalog.progressionResultsPublished));
         setCompetitionCatalog(catalog.competitions || DEFAULT_COMPETITION_CATALOG);
         setGradeCatalog(catalog.grades.map((grade) => grade.label));
         setGradeCatalogEntries(catalog.grades);
@@ -1042,32 +1123,6 @@ function App() {
         setSavedCatalogSnapshot({ exams: catalog.exams, competitions: catalog.competitions || DEFAULT_COMPETITION_CATALOG, grades: catalog.grades.map((grade) => grade.label), centers: catalog.centers, pastPapers: catalog.pastPapers, paymentAccounts: catalog.paymentAccounts });
         setAuthProfile(auth.user);
         setAuthChecked(true);
-        if (auth.user) {
-          const applicationsResponse = await fetch(auth.user.isAdmin ? '/api/admin/applications' : '/api/applications/mine', { signal: controller.signal, credentials: 'same-origin' });
-          if (!applicationsResponse.ok) throw new Error('Could not load saved applications');
-          const applicationData = await applicationsResponse.json();
-          if (controller.signal.aborted) return;
-          const savedApplications = applicationData.applications || [];
-          setApplications(savedApplications);
-          setSchoolBatches(schoolBatchesFromApplications(savedApplications));
-        } else {
-          setApplications([]);
-          setSchoolBatches([]);
-        }
-        const publicResultsResponse = await fetch('/api/results', { signal: controller.signal });
-        if (publicResultsResponse.ok) {
-          const publicResults = await publicResultsResponse.json();
-          if (!controller.signal.aborted) setApiPublishedResults(publicResults.results || []);
-        }
-        if (auth.user?.isAdmin) {
-          const [resultsResponse] = await Promise.all([
-            fetch('/api/admin/results', { signal: controller.signal, credentials: 'same-origin' }),
-          ]);
-          if (resultsResponse.ok) {
-            const resultData = await resultsResponse.json();
-            if (!controller.signal.aborted) setResultWorkflows(resultData.workflows || {});
-          }
-        }
       } catch (error) {
         if (!controller.signal.aborted) {
           setAuthChecked(true);
@@ -1097,9 +1152,9 @@ function App() {
       year: target.year,
     }));
   });
-  const publishedResultRows = BACKEND_ENABLED ? apiPublishedResults : demoPublishedResultRows;
-  const publishedHeatResults = publishedResultRows.filter((row) => row.roundType === "HEAT" || (row.competitionId === "bbb" && row.roundType === "FINAL"));
-  const resultPublished = publishedHeatResults.length > 0;
+  const publishedHeatResults = demoPublishedResultRows.filter((row) => row.roundType === "HEAT" || (row.competitionId === "bbb" && row.roundType === "FINAL"));
+  const ownedResultRows = ownedResultState?.ownerId === authUserId && ownedResultState?.id === (page === 'applications' ? 'mine' : activeApplicationId) ? ownedResultState?.results || [] : [];
+  const resultPublished = BACKEND_ENABLED ? progressionResultsPublished : publishedHeatResults.length > 0;
   const effectiveExamCatalog = getFinalRegistrationCatalog(examCatalog, applications, publishedHeatResults, calendarDay);
   const registrationOpen = effectiveExamCatalog.some((exam) => exam.isOpen);
   const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, pastPapers: pastPaperCatalog, paymentAccounts };
@@ -1138,6 +1193,7 @@ function App() {
   }, [catalogPage, catalogDirty]);
   const activeApplication = applications.find((item) => item.id === activeApplicationId) || applications[0];
   const adminEditApplication = applications.find((item) => item.id === activeApplicationId);
+  const loadedAdminEdit = adminEditState?.id === activeApplicationId ? adminEditState : null;
   const detailBatchId = page === "application-detail" && adminEditApplication?.source === "school" ? adminEditApplication.batchId : "";
   const detailSchoolApplicants = detailBatchId
     ? applications.filter((item) => item.batchId === detailBatchId).sort((left, right) => left.candidate.localeCompare(right.candidate))
@@ -1303,10 +1359,12 @@ function App() {
       catch { notify('ไม่สามารถออกจากระบบได้ โปรดลองอีกครั้ง'); return; }
     }
     const wasAdminPortal = isAdminPortalPath();
+    applicationDataRequests.current.applied = applicationDataRequests.current.started;
     setAuthProfile(null);
     setPersona("coordinator");
     setApplications([]);
-    setSchoolBatches([]);
+    setAdminEditState(null);
+    setOwnedResultState(null);
     setPublicEditApplication(null);
     setPublicEditCredentials(null);
     setActiveApplicationId("");
@@ -1347,11 +1405,7 @@ function App() {
           if (response.status === 401 || response.status === 403) throw new Error(`ไม่มีสิทธิ์บันทึกหรือหมดเวลาเข้าสู่ระบบ · ${errorMessage || `HTTP ${response.status}`}`);
           throw new Error(errorMessage || `บันทึกการแก้ไขไม่สำเร็จ (HTTP ${response.status})`);
         }
-        try {
-          await refreshApplicationData();
-        } catch {
-          // PATCH succeeded; a follow-up list refresh must not make the save look unsuccessful.
-        }
+        setAdminEditState(null);
         notify(body.result?.additionalDue ? `บันทึกข้อมูลแล้ว · ยอดชำระเพิ่มเติม ${fmtAdminMoney(body.result.additionalDue)}` : 'บันทึกการแก้ไขใบสมัครแล้ว');
         navigate('admin-review', id);
       })();
@@ -1391,6 +1445,7 @@ function App() {
 
   function applyLoadedCatalog(catalog) {
     setExamCatalog(catalog.exams);
+    setProgressionResultsPublished(Boolean(catalog.progressionResultsPublished));
     setCompetitionCatalog(catalog.competitions || DEFAULT_COMPETITION_CATALOG);
     setGradeCatalog(catalog.grades.map((grade) => grade.label));
     setGradeCatalogEntries(catalog.grades);
@@ -1844,19 +1899,6 @@ function App() {
     setExamCatalog((current) => current.filter((exam) => exam.id !== id));
   }
 
-  const refreshApplicationData = useCallback(async (signal) => {
-    if (!BACKEND_ENABLED || !authProfile) return [];
-    const endpoint = authProfile.isAdmin ? '/api/admin/applications' : '/api/applications/mine';
-    const response = await fetch(endpoint, { credentials: 'same-origin', signal });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || 'ไม่สามารถโหลดใบสมัครจากฐานข้อมูลได้');
-    const savedApplications = body.applications || [];
-    if (signal?.aborted) return savedApplications;
-    setApplications(savedApplications);
-    setSchoolBatches(schoolBatchesFromApplications(savedApplications));
-    return savedApplications;
-  }, [authProfile]);
-
   useEffect(() => {
     if (!detailBatchId || !hasPendingSchoolEmail) return;
     const controller = new AbortController();
@@ -1872,6 +1914,10 @@ function App() {
   }, [detailBatchId, hasPendingSchoolEmail, refreshApplicationData]);
 
   async function refreshApplicationsAfterAdminMutation() {
+    if (page === 'admin-review') {
+      setReviewMutationVersion((value) => value + 1);
+      return '';
+    }
     try {
       await refreshApplicationData();
       return "";
@@ -1928,20 +1974,27 @@ function App() {
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
             ...(applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
             ...(applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
-            ...(applicant.certificatePhoto ? { certificatePhoto: applicant.certificatePhoto } : {}),
             ...(applicant.tempLinkToken || values.tempLinkToken ? { tempLinkToken: applicant.tempLinkToken || values.tempLinkToken } : {}),
           };
         };
         const slipFile = values.schoolBatch?.paymentSlipFile || applicants[0]?.slipFile;
         if (!slipFile?.dataUrl) throw new Error("โปรดแนบหลักฐานการชำระเงินก่อนส่งใบสมัคร");
-        const slip = { fileName: slipFile.name || values.schoolBatch?.paymentSlipFileName || "payment-slip", mimeType: slipFile.type, dataBase64: slipFile.dataUrl.split(",")[1] || "" };
-        const body = values.schoolBatch
-          ? { schoolName: applicants[0]?.school || applicants[0]?.studentInformation?.schoolName || "", source: values.schoolBatch.source || "manual", applicants: applicants.map(toCandidatePayload), slip }
-          : { ...toCandidatePayload(applicants[0]), source: applicants[0].kind === "Final" ? "final" : applicants[0].source || "self", slip };
+        const slipInput = { kind: "slip", fileName: slipFile.name || values.schoolBatch?.paymentSlipFileName || "payment-slip", mimeType: slipFile.type, dataBase64: slipFile.dataUrl.split(",")[1] || "" };
+        const candidates = applicants.map(toCandidatePayload);
+        const fields = values.schoolBatch
+          ? { schoolName: applicants[0]?.school || applicants[0]?.studentInformation?.schoolName || "", source: values.schoolBatch.source || "manual", applicants: candidates }
+          : { ...candidates[0], source: applicants[0].kind === "Final" ? "final" : applicants[0].source || "self" };
+        const photos = applicants.map((applicant) => applicant.certificatePhoto && { ...applicant.certificatePhoto, kind: "photo" });
+        const attempt = await prepareFileSubmission(submitAttempt, { ...fields, registrationDraftKey: values.registrationDraftKey, ownerId: authProfile?.id }, [slipInput, ...photos]);
+        const [slip, ...photoReferences] = attempt.files;
+        const withPhoto = (candidate, index) => photoReferences[index] ? { ...candidate, certificatePhoto: photoReferences[index] } : candidate;
+        const body = values.schoolBatch ? { ...fields, applicants: candidates.map(withPhoto), slip } : { ...withPhoto(fields, 0), slip };
         const response = await fetch(values.schoolBatch ? '/api/school-batches/submit' : '/api/applications/submit', {
-          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, registrationDraftKey: values.registrationDraftKey }),
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'idempotency-key': attempt.key },
+          body: JSON.stringify({ ...body, registrationDraftKey: values.registrationDraftKey }),
         });
         const result = await response.json().catch(() => ({}));
+        if (["STAGED_UPLOAD_EXPIRED", "STAGED_UPLOAD_MISSING"].includes(result.code)) submitAttempt.current = null;
         if (!response.ok) {
           if (response.status === 409 && result.existingApplicationId) {
             await refreshApplicationData();
@@ -1953,9 +2006,10 @@ function App() {
           }
           throw new Error(result.error || "ส่งใบสมัครไม่สำเร็จ");
         }
-        const savedApplications = await refreshApplicationData();
         const firstId = values.schoolBatch ? result.batch?.applicationIds?.[0] : result.application?.id;
         if (!firstId) throw new Error("ส่งใบสมัครแล้ว แต่ระบบไม่ส่งเลขอ้างอิงกลับมา");
+        submitAttempt.current = null;
+        const savedApplications = await refreshApplicationData().catch(() => []);
         setActiveApplicationId(firstId);
         setPersona(values.schoolBatch ? "coordinator" : "candidate");
         notify(values.schoolBatch ? `ส่งใบสมัคร ${result.batch.applicationIds.length} คนและบันทึกลงฐานข้อมูลแล้ว · ยอดรวม ฿${Number(result.batch.total || 0).toLocaleString()}` : "ส่งใบสมัครและบันทึกข้อมูลลงฐานข้อมูลเรียบร้อยแล้ว");
@@ -2232,14 +2286,14 @@ function App() {
       if (!response.ok) throw new Error(result.error || 'ประกาศผลสอบไม่สำเร็จ');
       let refreshWarning = '';
       try {
-        const [publicResponse, workflowResponse, catalogResponse] = await Promise.all([
-          fetch('/api/results'), fetch('/api/admin/results', { credentials: 'same-origin' }), fetch('/api/catalog'),
+        const [workflowResponse, catalogResponse] = await Promise.all([
+          fetch('/api/admin/results', { credentials: 'same-origin' }), fetch('/api/catalog'),
         ]);
-        if (!publicResponse.ok || !workflowResponse.ok || !catalogResponse.ok) throw new Error('Refresh failed');
-        setApiPublishedResults((await publicResponse.json()).results || []);
+        if (!workflowResponse.ok || !catalogResponse.ok) throw new Error('Refresh failed');
         setResultWorkflows((await workflowResponse.json()).workflows || {});
         const refreshedCatalog = await catalogResponse.json();
         setExamCatalog(refreshedCatalog.exams || []);
+        setProgressionResultsPublished(Boolean(refreshedCatalog.progressionResultsPublished));
         setCenterPosterVersion(refreshedCatalog.centerPosterVersion || null);
         setFinalShirtImages(refreshedCatalog.finalShirtImages || {});
       } catch {
@@ -2253,7 +2307,7 @@ function App() {
   function confirmFinalFromApplicationCard(application, finalRounds = []) {
     if (BACKEND_ENABLED) {
       const eligibleCompetitions = new Set(finalRounds.map((round) => round.competitionId));
-      const candidates = publishedResultRows.filter((result) => result.applicationId === application?.id
+      const candidates = ownedResultRows.filter((result) => result.applicationId === application?.id
         && result.targetId && result.candidateNo && String(result.year) === String(application.year)
         && result.roundType === getApplicationRoundType(application) && result.eligibleForFinal !== false
         && eligibleCompetitions.has(result.competitionId));
@@ -2421,11 +2475,11 @@ function App() {
             </div>
           );
         }
-        return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
+        return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
       case "school-application-group":
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
       case "application-detail":
-        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={publishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
+        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
         return <StatusLookupPage applications={applications} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
@@ -2468,7 +2522,7 @@ function App() {
       case "results":
         return (
           <PublicResultsPage
-            resultRows={publishedResultRows}
+            resultRows={demoPublishedResultRows}
             navigate={navigate}
             examCatalog={effectiveExamCatalog}
             competitionCatalog={competitionCatalog}
@@ -2484,11 +2538,11 @@ function App() {
       case "admin-home":
         return <AdminHomePage applications={applications} examCatalog={effectiveExamCatalog} resultWorkflows={resultWorkflows} navigate={navigate} resultPublished={resultPublished} backendEnabled={BACKEND_ENABLED} />;
       case "admin-review":
-        return <AdminReviewPage sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} applications={applications} schoolBatches={schoolBatches} onApprove={approveApplication} onReject={rejectApplication} onDelete={deleteAdminApplicationHandler} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} />;
+        return <AdminReviewPage key={`${adminReviewNavigation.revision}:${activeApplicationId}`} sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} onApprove={approveApplication} onReject={rejectApplication} onDelete={deleteAdminApplicationHandler} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} mutationVersion={reviewMutationVersion} />;
       case "admin-application-edit":
-        return adminEditApplication
-          ? <AdminApplicationEditPage key={activeApplicationId} application={adminEditApplication} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
-          : <section className="surface empty-state"><strong>ไม่พบใบสมัครนี้</strong><Button variant="outline" onClick={() => navigate("admin-review")}>กลับไปยังหน้าใบสมัคร</Button></section>;
+        return loadedAdminEdit?.application
+          ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
+          : <section className="surface empty-state"><strong role="status">{loadedAdminEdit?.error || 'กำลังโหลดรายละเอียดใบสมัคร…'}</strong><Button variant="outline" onClick={() => navigate("admin-review")}>กลับไปยังหน้าใบสมัคร</Button></section>;
       case "admin-mock-papers":
         return <AdminMockPapersPage applications={applications} notify={notify} />;
       case "admin-round":
@@ -2498,7 +2552,7 @@ function App() {
       case "admin-results":
         return <AdminResultsPage applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
       case "admin-final-ids":
-        return <AdminFinalIdsPage applications={applications} examCatalog={examCatalog} publishedHeatResults={publishedHeatResults} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} />;
+        return <AdminFinalIdsPage applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} />;
       case "admin-sheets":
         return <AdminSheetsPage />;
       default:

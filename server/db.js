@@ -1,20 +1,42 @@
 import pg from 'pg';
+import { recordMetric } from './portalMetrics.js';
 
 // A PostgreSQL DATE has no timezone. Keep its calendar day intact across hosts.
 pg.types.setTypeParser(pg.types.builtins.DATE, (value) => value);
 
 let pool;
 
+function databaseConnectionOptions() {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
+  return {
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true } : undefined,
+    connectionTimeoutMillis: 10_000,
+  };
+}
+
+export function createDatabaseClient() {
+  return new pg.Client(databaseConnectionOptions());
+}
+
 export function getPool() {
   if (!pool) {
-    if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
     pool = new pg.Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true } : undefined,
+      ...databaseConnectionOptions(),
       max: 10,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
     });
+    const connect = pool.connect.bind(pool);
+    pool.connect = function measuredConnect(callback) {
+      const start = performance.now();
+      if (typeof callback === 'function') {
+        return connect((...args) => {
+          recordMetric('database pool wait', performance.now() - start);
+          callback(...args);
+        });
+      }
+      return connect().finally(() => recordMetric('database pool wait', performance.now() - start));
+    };
   }
   return pool;
 }

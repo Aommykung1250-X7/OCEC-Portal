@@ -2,6 +2,7 @@ import { validateStartupConfig } from './config.js';
 import { app } from './index.js';
 import { startIntegrationWorker } from './integrationWorker.js';
 import { deleteExpiredRegistrationDrafts } from './registrationDrafts.js';
+import { cleanupStagedUploads, stagedStorageEnabled } from './stagedUploads.js';
 
 const runtimeConfig = validateStartupConfig(process.env);
 const stopIntegrationWorker = startIntegrationWorker(app.log);
@@ -10,11 +11,26 @@ function cleanupDrafts() {
 }
 const draftCleanup = setInterval(cleanupDrafts, 60 * 60 * 1000);
 draftCleanup.unref();
+async function cleanupUploads() {
+  if (!stagedStorageEnabled() && !process.env.PORTAL_BUCKET_NAME && !process.env.AWS_S3_BUCKET_NAME) return;
+  try {
+    const { failures } = await cleanupStagedUploads();
+    if (failures) app.log.warn({ failures }, 'Staged file cleanup will retry');
+  } catch {
+    app.log.warn('Staged file cleanup failed');
+  }
+}
+const uploadCleanup = setInterval(cleanupUploads, 5 * 60 * 1000);
+uploadCleanup.unref();
 app.addHook('onClose', async () => {
   clearInterval(draftCleanup);
+  clearInterval(uploadCleanup);
   stopIntegrationWorker();
 });
-app.addHook('onListen', async () => cleanupDrafts());
+app.addHook('onListen', async () => {
+  cleanupDrafts();
+  void cleanupUploads();
+});
 app.listen({ port: runtimeConfig.port, host: runtimeConfig.host }).catch((error) => {
   stopIntegrationWorker();
   app.log.error(error);

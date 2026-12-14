@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export const LEGACY_APPLICATION_HEADERS = [
   'Application Item ID', 'Application ID', 'School Batch ID', 'Submitted At', 'Application Status', 'Source',
   'Competition', 'Exam Round', 'Academic Year', 'Exam Date', 'Grade', 'Exam Mode', 'Exam Center', 'Online Exam Email',
@@ -31,8 +33,9 @@ export function applicationValuesFromPrevious(values) {
   return result;
 }
 
-export function applicationRowMetadata(sheetId,rowIndex,itemId) {
+export function applicationRowMetadata(sheetId,rowIndex,itemId,metadataId) {
   return {createDeveloperMetadata:{developerMetadata:{metadataKey:APPLICATION_ITEM_METADATA_KEY, metadataValue:itemId,
+    ...(metadataId ? { metadataId } : {}),
     visibility:'DOCUMENT', location:{dimensionRange:{sheetId,dimension:'ROWS',startIndex:rowIndex,endIndex:rowIndex+1}}}}};
 }
 
@@ -99,10 +102,30 @@ export async function writeApplicationSheetRow(request,spreadsheetId,title,itemI
   const rowIndex=Math.max(1,existing.values?.length||0);
   const requests=[];
   if(rowIndex>=sheet.gridProperties.rowCount) requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:rowIndex-sheet.gridProperties.rowCount+1}});
-  requests.push({updateCells:{start:{sheetId:sheet.sheetId,rowIndex,columnIndex:0},rows:[{values:values.map(value=>({userEnteredValue:typeof value==='number'?{numberValue:value}:{stringValue:String(value??'')}}))}],fields:'userEnteredValue'}},applicationRowMetadata(sheet.sheetId,rowIndex,itemId));
+  requests.push({updateCells:{start:{sheetId:sheet.sheetId,rowIndex,columnIndex:0},rows:[{values:values.map(value=>({userEnteredValue:typeof value==='number'?{numberValue:value}:{stringValue:String(value??'')}}))}],fields:'userEnteredValue'}});
   requests.push({autoResizeDimensions:{dimensions:{sheetId:sheet.sheetId,dimension:'ROWS',startIndex:rowIndex,endIndex:rowIndex+1}}});
-  await request(`${url}:batchUpdate`,post({requests}));
-  return {outcome:'inserted',rowNumber:rowIndex+1};
+  // A repeated insert with this ID can't append another row, even before the
+  // metadata search sees the first write. Google applies the batch atomically.
+  for (let probe = 0; probe < 8; probe += 1) {
+    const digest = createHash('sha256').update(`${itemId}:${probe}`).digest();
+    const metadataId = (digest.readUInt32BE(0) >>> 1) || 1;
+    const metadata = applicationRowMetadata(sheet.sheetId, rowIndex, itemId, metadataId);
+    try {
+      await request(`${url}:batchUpdate`, post({ requests: [...requests, metadata] }));
+      return { outcome: 'inserted', rowNumber: rowIndex + 1 };
+    } catch (error) {
+      if (error.googleStatus !== 400 && error.googleStatus !== 409) throw error;
+      let collision;
+      try {
+        collision = await request(`${url}/developerMetadata/${metadataId}`);
+      } catch (lookupError) {
+        if (lookupError.statusCode === 404) throw error;
+        throw lookupError;
+      }
+      if (!collision || collision.metadataValue === itemId) throw error;
+    }
+  }
+  throw new Error('Unable to allocate application row metadata');
 }
 
 export async function readApplicationSheetRows(request,spreadsheetId,title) {

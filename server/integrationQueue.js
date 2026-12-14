@@ -26,7 +26,8 @@ export async function enqueueIntegrationJob(client, kind, payload, dedupeKey = n
   const result = await client.query(`INSERT INTO integration_jobs(kind,payload,dedupe_key)
     VALUES($1,$2,$3)
     ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO UPDATE SET
-      payload=CASE WHEN integration_jobs.status IN ('pending','failed') AND integration_jobs.attempts < 8 THEN excluded.payload ELSE integration_jobs.payload END,
+      payload=CASE WHEN integration_jobs.status IN ('pending','failed') AND integration_jobs.attempts < 8
+        AND integration_jobs.kind <> 'drive.transfer_upload' THEN excluded.payload ELSE integration_jobs.payload END,
       status=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8 THEN 'pending' ELSE integration_jobs.status END,
       next_attempt_at=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8 THEN now() ELSE integration_jobs.next_attempt_at END,
       updated_at=now()
@@ -60,7 +61,7 @@ export async function enqueueCertificatePhotoRenameJobs(client, applicationItemI
 }
 
 export async function integrationQueueStatus() {
-  const [counts, jobs, sheets, workbooks] = await Promise.all([
+  const [counts, jobs, sheets, workbooks, backlog] = await Promise.all([
     getPool().query(`SELECT status,kind,count(*)::integer AS count FROM integration_jobs GROUP BY status,kind ORDER BY kind,status`),
     getPool().query(`SELECT id,kind,status,attempts,last_error,created_at,updated_at,next_attempt_at
       FROM integration_jobs ORDER BY created_at DESC LIMIT 30`),
@@ -69,6 +70,8 @@ export async function integrationQueueStatus() {
       FROM application_items ai JOIN applications a ON a.id=ai.application_id AND a.status='approved' AND a.deleted_at IS NULL
       LEFT JOIN google_workspace_sheet_rows row ON row.application_item_id=ai.id`),
     getPool().query('SELECT academic_year,title,spreadsheet_url,updated_at FROM google_workspace_spreadsheets ORDER BY academic_year DESC'),
+    getPool().query(`SELECT kind,extract(epoch FROM (now()-min(created_at)))::integer AS oldest_job_seconds
+      FROM integration_jobs WHERE status<>'completed' GROUP BY kind ORDER BY kind`),
   ]);
   return {
     counts: counts.rows,
@@ -78,13 +81,14 @@ export async function integrationQueueStatus() {
     }),
     sheets: sheets.rows[0] || { approved_items: 0, synced_items: 0 },
     workbooks: workbooks.rows,
+    backlog: backlog.rows,
   };
 }
 
 export async function retryIntegrationJob(jobId, adminUserId) {
   return transaction(async (client) => {
     const result = await client.query(`UPDATE integration_jobs SET status='pending',attempts=0,next_attempt_at=now(),
-        locked_at=NULL,last_error=NULL,completed_at=NULL,updated_at=now()
+        locked_at=NULL,lease_token=NULL,last_error=NULL,completed_at=NULL,updated_at=now()
       WHERE id=$1 AND status='failed' RETURNING id,kind,status`, [jobId]);
     if (!result.rowCount) return null;
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)

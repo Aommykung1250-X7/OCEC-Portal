@@ -1,35 +1,87 @@
-import { getPool } from './db.js';
+import { randomUUID } from 'node:crypto';
+import { getPool, transaction } from './db.js';
 import {
   clearGoogleWorkspaceSheetRow,
+  deleteGoogleDriveFile,
   renameGoogleDriveCertificatePhoto,
   sendGoogleWorkspaceEmail,
   syncGoogleWorkspaceSheetItem,
 } from './googleWorkspace.js';
 import { decryptQueuedEmailText } from './integrationQueue.js';
+import { deleteStagedUpload, transferStagedUpload } from './stagedUploadTransfer.js';
 
 const RETRY_DELAYS_SECONDS = [30, 60, 120, 300, 600, 1800, 7200];
+const LEASE_SECONDS = 60;
+const RETRYABLE_KINDS = ['drive.transfer_upload', 'drive.delete_orphan_upload', 'bucket.delete_upload', 'sheets.sync_item'];
+const GOOGLE_JOB_SCOPES = {
+  'gmail.send': 'https://www.googleapis.com/auth/gmail.send',
+  'sheets.sync_item': 'https://www.googleapis.com/auth/spreadsheets',
+  'sheets.clear_row': 'https://www.googleapis.com/auth/spreadsheets',
+  'drive.rename_photo': 'https://www.googleapis.com/auth/drive.file',
+  'drive.transfer_upload': 'https://www.googleapis.com/auth/drive.file',
+  'drive.delete_orphan_upload': 'https://www.googleapis.com/auth/drive.file',
+};
 
 async function claimJob() {
   const result = await getPool().query(`WITH candidate AS (
-      SELECT id FROM integration_jobs
-      WHERE status IN ('pending','failed') AND next_attempt_at<=now() AND attempts<8
-        AND (kind NOT IN ('gmail.send','sheets.sync_item','sheets.clear_row','drive.rename_photo') OR EXISTS (
-          SELECT 1 FROM google_workspace_connection c WHERE c.singleton=true AND (
-            (integration_jobs.kind='gmail.send' AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/gmail.send']::text[])
-            OR (integration_jobs.kind IN ('sheets.sync_item','sheets.clear_row') AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/spreadsheets']::text[])
-            OR (integration_jobs.kind='drive.rename_photo' AND c.granted_scopes @> ARRAY['https://www.googleapis.com/auth/drive.file']::text[])
-          )
-        ))
-      ORDER BY next_attempt_at,id
-      FOR UPDATE SKIP LOCKED LIMIT 1
+      SELECT j.id FROM integration_jobs j
+      WHERE (
+        (j.status IN ('pending','failed') AND j.next_attempt_at<=now()
+          AND coalesce(j.last_error,'') NOT LIKE 'MANUAL_REVIEW_REQUIRED:%'
+          AND (j.attempts<8 OR j.kind=ANY($3::text[])))
+        OR (j.status='running' AND j.locked_at < now()-($1::integer * interval '1 second'))
+      ) AND (
+        NOT ($4::jsonb ? j.kind) OR EXISTS (
+          SELECT 1 FROM google_workspace_connection c
+          WHERE c.singleton=true AND c.granted_scopes @> ARRAY[$4::jsonb->>j.kind]::text[]
+        )
+      )
+      ORDER BY j.next_attempt_at,j.id
+      FOR UPDATE OF j SKIP LOCKED LIMIT 1
     )
-    UPDATE integration_jobs j SET status='running',attempts=j.attempts+1,locked_at=now(),updated_at=now()
+    UPDATE integration_jobs j SET status='running',attempts=j.attempts+1,locked_at=clock_timestamp(),
+      lease_token=$2,updated_at=clock_timestamp()
     FROM candidate WHERE j.id=candidate.id
-    RETURNING j.id,j.kind,j.payload,j.attempts`);
+    RETURNING j.id,j.kind,j.payload,j.attempts,j.lease_token`,
+  [LEASE_SECONDS, randomUUID(), RETRYABLE_KINDS, GOOGLE_JOB_SCOPES]);
   return result.rows[0] || null;
 }
 
-async function execute(job) {
+function jobLease(job) {
+  const controller = new AbortController();
+  const values = [job.id, job.lease_token, LEASE_SECONDS];
+  const ownership = `id=$1 AND lease_token=$2 AND status='running'
+    AND locked_at > clock_timestamp()-($3::integer * interval '1 second')`;
+  const lostLease = () => Object.assign(new Error('Integration worker lease expired'), { lostLease: true });
+  let renewing = null;
+  const timer = setInterval(() => {
+    if (renewing || controller.signal.aborted) return;
+    renewing = getPool().query(`UPDATE integration_jobs SET locked_at=clock_timestamp() WHERE ${ownership}`, values)
+      .then(({ rowCount }) => { if (!rowCount) controller.abort(lostLease()); })
+      .catch(() => {})
+      .finally(() => { renewing = null; });
+  }, LEASE_SECONDS * 250);
+  timer.unref?.();
+
+  return {
+    signal: controller.signal,
+    async assert() {
+      controller.signal.throwIfAborted();
+      const result = await getPool().query(`SELECT 1 FROM integration_jobs WHERE ${ownership}`, values);
+      if (!result.rowCount) throw lostLease();
+    },
+    async commit(work) {
+      return transaction(async (client) => {
+        const result = await client.query(`SELECT 1 FROM integration_jobs WHERE ${ownership} FOR UPDATE`, values);
+        if (!result.rowCount) throw lostLease();
+        return work(client);
+      });
+    },
+    stop() { clearInterval(timer); },
+  };
+}
+
+async function execute(job, lease) {
   if (job.kind === 'gmail.send') {
     const payload = { ...job.payload, messageId: `ocec-job-${job.id}@portal` };
     if (payload.encryptedText) {
@@ -40,52 +92,65 @@ async function execute(job) {
       payload.html = decryptQueuedEmailText(payload.encryptedHtml);
       delete payload.encryptedHtml;
     }
-    return sendGoogleWorkspaceEmail(payload);
+    return sendGoogleWorkspaceEmail(payload, lease);
   }
-  if (job.kind === 'sheets.sync_item') return syncGoogleWorkspaceSheetItem(job.payload.applicationItemId);
-  if (job.kind === 'sheets.clear_row') return clearGoogleWorkspaceSheetRow(job.payload);
-  if (job.kind === 'drive.rename_photo') return renameGoogleDriveCertificatePhoto(job.payload.applicationItemId);
+  if (job.kind === 'sheets.sync_item') return syncGoogleWorkspaceSheetItem(job.payload.applicationItemId, lease);
+  if (job.kind === 'sheets.clear_row') return clearGoogleWorkspaceSheetRow(job.payload, null, lease);
+  if (job.kind === 'drive.rename_photo') return renameGoogleDriveCertificatePhoto(job.payload.applicationItemId, lease);
+  if (job.kind === 'drive.transfer_upload') return transferStagedUpload(job, lease);
+  if (job.kind === 'bucket.delete_upload') return deleteStagedUpload(job, lease);
+  if (job.kind === 'drive.delete_orphan_upload') return deleteGoogleDriveFile(job.payload.fileId, { signal: lease.signal });
   throw new Error(`Unsupported integration job: ${job.kind}`);
 }
 
 export async function processIntegrationJob() {
   const job = await claimJob();
   if (!job) return false;
+  const lease = jobLease(job);
   try {
-    await execute(job);
-    await getPool().query(`UPDATE integration_jobs SET status='completed',locked_at=NULL,completed_at=now(),last_error=NULL,updated_at=now() WHERE id=$1`, [job.id]);
+    const finalize = await execute(job, lease);
+    await lease.commit(async (client) => {
+      if (typeof finalize === 'function') await finalize(client);
+      await client.query(`UPDATE integration_jobs SET status='completed',locked_at=NULL,lease_token=NULL,
+        completed_at=now(),last_error=NULL,updated_at=now() WHERE id=$1`, [job.id]);
+    });
   } catch (error) {
-    if (error?.manualReviewRequired) {
-      await getPool().query(`UPDATE integration_jobs SET status='failed',attempts=8,locked_at=NULL,
-        next_attempt_at=now(),last_error=$2,updated_at=now() WHERE id=$1`,
-      [job.id, `MANUAL_REVIEW_REQUIRED: ${String(error?.message || 'Manual inspection required')}`.slice(0, 500)]);
-    } else {
-      const delay = RETRY_DELAYS_SECONDS[Math.min(job.attempts - 1, RETRY_DELAYS_SECONDS.length - 1)];
-      await getPool().query(`UPDATE integration_jobs SET status='failed',locked_at=NULL,
+    if (error?.lostLease) return true;
+    const manual = Boolean(error?.manualReviewRequired);
+    const delay = RETRY_DELAYS_SECONDS[Math.min(job.attempts - 1, RETRY_DELAYS_SECONDS.length - 1)];
+    const message = String(error?.message || 'Integration request failed');
+    try {
+      await lease.commit((client) => client.query(`UPDATE integration_jobs SET status='failed',
+        attempts=CASE WHEN $4::boolean THEN greatest(attempts,8) ELSE attempts END,locked_at=NULL,lease_token=NULL,
         next_attempt_at=now()+($2::integer * interval '1 second'),last_error=$3,updated_at=now() WHERE id=$1`,
-      [job.id, delay, String(error?.message || 'Integration request failed').slice(0, 500)]);
+      [job.id, manual ? 0 : Math.max(delay, error?.retryAfterSeconds || 0), (manual ? `MANUAL_REVIEW_REQUIRED: ${message}` : message).slice(0, 500), manual]));
+    } catch (failureError) {
+      if (!failureError?.lostLease) throw failureError;
     }
+  } finally {
+    lease.stop();
   }
   return true;
 }
 
 export function startIntegrationWorker(logger = console) {
-  let active = false;
-  const timer = setInterval(async () => {
-    if (active) return;
-    active = true;
+  let stopped = false;
+  let timer;
+  const schedule = (delay) => {
+    if (!stopped) timer = setTimeout(run, delay).unref();
+  };
+  const run = async () => {
     try {
-      await getPool().query(`UPDATE integration_jobs SET status='failed',locked_at=NULL,next_attempt_at=now(),
-          last_error=coalesce(last_error,'Worker lease expired'),updated_at=now()
-        WHERE status='running' AND locked_at < now()-interval '10 minutes'`);
-      await processIntegrationJob();
+      schedule(await processIntegrationJob() ? 25 : 3000);
     } catch (error) {
       logger.error?.({ err: error }, 'Integration worker cycle failed');
-    } finally {
-      active = false;
+      schedule(3000);
     }
-  }, 3000);
-  timer.unref?.();
+  };
+  schedule(3000);
   logger.info?.('PostgreSQL integration worker started');
-  return () => clearInterval(timer);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }

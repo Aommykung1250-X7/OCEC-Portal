@@ -41,6 +41,7 @@ export function PublicPortalHeader({
 
   const accountRootRef = useRef(null);
   const dialogRef = useRef(null);
+  const loginTriggerRef = useRef(null);
   const desktopNavRef = useRef(null);
   const desktopNavRefs = useRef([]);
   const mobileNavRef = useRef(null);
@@ -257,7 +258,7 @@ export function PublicPortalHeader({
 
   useEffect(() => {
     if (!loginDialogOpen) return undefined;
-    const previousFocus = document.activeElement;
+    const previousFocus = loginTriggerRef.current || document.activeElement;
     const focusFrame = window.requestAnimationFrame(() => dialogRef.current?.querySelector(".demo-account-choice")?.focus());
     const closeOnEscape = (event) => {
       if (event.key === "Escape") {
@@ -269,7 +270,7 @@ export function PublicPortalHeader({
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener("keydown", closeOnEscape);
-      if (previousFocus instanceof HTMLElement) previousFocus.focus();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
   }, [loginDialogOpen, requiresRegistrationLogin, navigate]);
 
@@ -291,6 +292,11 @@ export function PublicPortalHeader({
   function dismissLoginDialog() {
     setLoginDialogOpen(false);
     if (requiresRegistrationLogin) navigate("home");
+  }
+
+  function openLoginDialog(event) {
+    loginTriggerRef.current = event.currentTarget;
+    setLoginDialogOpen(true);
   }
 
   const navItems = [
@@ -490,7 +496,7 @@ export function PublicPortalHeader({
                 <button
                   className="pc-login-btn"
                   type="button"
-                  onClick={() => setLoginDialogOpen(true)}
+                  onClick={openLoginDialog}
                 >
                   <Icon name="user" size={15} />
                   <span>เข้าสู่ระบบ</span>
@@ -499,7 +505,7 @@ export function PublicPortalHeader({
                   className="pc-icon-btn pc-compact-user-btn"
                   type="button"
                   aria-label="เข้าสู่ระบบ"
-                  onClick={() => setLoginDialogOpen(true)}
+                  onClick={openLoginDialog}
                 >
                   <Icon name="user" size={19} />
                 </button>

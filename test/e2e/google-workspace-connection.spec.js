@@ -23,7 +23,10 @@ test('admin can cancel or confirm a Google Workspace disconnect and reconnect', 
     const state = new URL(route.request().url()).searchParams.get('state');
     const callback = new URL('/api/admin/google-workspace/callback', origin);
     callback.search = new URLSearchParams({ code: 'workspace-mock-code', state });
-    return route.fulfill({ status: 302, headers: { location: callback.href } });
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><script>window.location.replace(${JSON.stringify(callback.href)})</script>`,
+    });
   });
   await reconnect.click();
   expect(new URL((await authorization).url()).pathname).toBe('/o/oauth2/v2/auth');

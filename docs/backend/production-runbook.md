@@ -2,7 +2,7 @@
 
 > **Authoritative Business Rules (OCEC-21):** For reconciled business rules (email transport, slip inspection binding, Final/Final X eligibility, and result snapshots), refer to [docs/business-rules-registry.md](../business-rules-registry.md).
 
-This guide covers the production setup for the current Portal backend. Portal uses its own PostgreSQL database. Gmail, Drive, Sheets, and the Portal worker run through the Google account connected in the admin screen. The worker loop runs inside the Portal API process, so the first Railway deployment needs one Portal service and one Portal PostgreSQL service; OCEC-Cert services and its database stay separate.
+Portal uses its own Railway PostgreSQL database and a private Storage Bucket for staged attachments. The Portal API process runs the worker, which uses the Google account connected in the admin screen for Gmail, Drive and Sheets. Keep all three Portal resources in the existing project, separate from OCEC-Cert services and its database.
 
 ## Required environment
 
@@ -22,8 +22,18 @@ Set these values on the Portal service and keep credentials out of source contro
 | `GOOGLE_INTEGRATION_REDIRECT_URI` | `https://<portal-domain>/api/admin/google-workspace/callback` |
 | `GOOGLE_INTEGRATION_ENCRYPTION_KEY` | Stable base64-encoded 32-byte key used to encrypt the Google refresh token in PostgreSQL |
 | `VITE_BACKEND_ENABLED` | `true`, set during the frontend build |
+| `PORTAL_STAGED_UPLOADS_ENABLED` | `true` after configuring the private bucket |
+| `PORTAL_BUCKET_ENDPOINT`, `PORTAL_BUCKET_NAME` | S3 endpoint and name from the private Railway bucket |
+| `PORTAL_BUCKET_ACCESS_KEY_ID`, `PORTAL_BUCKET_SECRET_ACCESS_KEY` | Railway variable references to the dedicated bucket credentials |
+| `PORTAL_BUCKET_REGION`, `PORTAL_BUCKET_URL_STYLE` | `auto` and `virtual` by default |
 
 Keep the encryption key stable. Changing it prevents the service from decrypting the stored Google refresh token; reconnect the account after deliberately rotating the key.
+
+## Staged attachments
+
+Set the bucket CORS rule to the exact Portal origin and allow `PUT` with `content-type`, `x-amz-checksum-sha256` and `content-length`. Five-minute upload links permit writing one authorized incoming object. The API checks length, signature bytes and SHA-256 before writing a sealed copy. Keep the bucket private and avoid applying automatic expiry to `ocec/sealed/`, because an outage can keep those objects in use until the Drive transfer finishes.
+
+The applicant receives the saved reference when PostgreSQL commits the submission. As long as the bucket is reachable, the reviewer can preview the slip before Google recovers. The worker verifies the bytes on Drive and commits the Drive ID before a separate job removes the sealed copy. The app cleans up expired incoming grants itself. Keep the bucket and its credentials available until the queue has drained, including if you disable staged uploads temporarily.
 
 ## Google Workspace preparation
 
@@ -40,7 +50,7 @@ The Google account connected in the admin screen owns files and sends email thro
 1. Create a dedicated Portal PostgreSQL database. Do not point `DATABASE_URL` at OCEC-Cert.
 2. Take a database backup before the first production migration. The application history is retained and migrations do not delete application or payment history automatically.
 3. Build with `npm run build`, run migrations with `npm run db:migrate`, then start with `npm start`. In Railway, use build command `npm run build`, pre-deploy command `npm run db:migrate`, and start command `npm start`.
-4. Use `/api/ready` as the Railway health check. It returns `200` only after PostgreSQL is reachable and **every** SQL migration declared in `server/migrationsManifest.js` (`001` through `025`) is present in `schema_migrations`; if even one migration is missing (including a middle gap), it returns `503`. `/api/health` and `/api/live` are process liveness checks independent of database connectivity. Startup also validates required production environment variables in `server/config.js` without printing secret values.
+4. Use `/api/ready` as the Railway health check. It returns `200` when PostgreSQL is reachable and every SQL migration declared in `server/migrationsManifest.js` is present. `/api/health` and `/api/live` are process liveness checks. Startup also validates required environment variables without printing secret values.
 5. Note for upgrading from migration `022` (current deployed baseline) to Phase 2 (`025`): take a database snapshot first, run read-only `npm run db:preflight:024`, reconcile any duplicate published batches if reported (`scripts/reconcile-duplicate-result-batches.js`), then run `npm run db:migrate` (which acquires a PostgreSQL advisory lock so concurrent migration runners serialize cleanly) to apply `023_payment_slip_inspections.sql`, `024_result_publication_snapshots.sql`, and `025_catalog_revision.sql`.
 6. After the service has its HTTPS domain, update `APP_ORIGIN`, both OAuth redirect URIs, and Google authorized origins/redirect URIs, then redeploy.
 7. Sign in, connect Workspace, initialize folders, and submit one controlled application using a dedicated test applicant before opening the form publicly.
@@ -52,7 +62,7 @@ For local production-like operation, copy `.env.example` to `.env`, use a separa
 - [ ] `GET /api/ready` reports `ready: true`.
 - [ ] Google Login works for an allowed admin and is denied for an email outside `ADMIN_EMAILS`.
 - [ ] Workspace status shows Drive, Gmail, and Sheets scopes; folder initialization succeeds.
-- [ ] An individual application and a school batch create pending records and upload the slip to the correct Drive folder.
+- [ ] An individual application and a school batch return a reference and expose the staged slip to the reviewer. Once the worker transfers the slip to the correct Drive folder and verifies the file, confirm the staged object is removed and the preview still opens.
 - [ ] Admin review requires staff to inspect the uploaded slip. Approval records the reviewing admin and approval time; receiving account, confirmed amount, and transfer time are not recorded.
 - [ ] A slip issue emails the coordinator for school batches. The single-use replacement link replaces the batch slip and returns only still-pending applications to review.
 - [ ] Approval queues email and one Sheets row per application item. Re-running a sync updates the existing row by Application Item ID.
@@ -66,6 +76,7 @@ For local production-like operation, copy `.env.example` to `.env`, use a separa
 ## Day-to-day operation
 
 - Check `/api/ready`, application logs, and **หลังบ้าน → Google Sheets** for failed or stuck outbox jobs. Retry a failed integration job after fixing its cause.
+- Admin-only `GET /api/admin/integrations/metrics` reports per-process p95 for API routes, DB pool wait and approval-to-Sheets sync. It also reports RAM, pool utilization and oldest unfinished jobs by kind. The timing window contains up to 1,024 samples per metric and resets on restart.
 - Check the Google account quota and available Drive space. The Portal stores Drive file IDs and metadata, not a second copy of uploaded files in PostgreSQL.
 - Keep regular encrypted PostgreSQL backups and periodically test restoring them. Protect the OAuth secrets and encryption key as database credentials.
 - Keep result, payment, and audit history in PostgreSQL. Do not use the public Sheets workbook as the source of truth.

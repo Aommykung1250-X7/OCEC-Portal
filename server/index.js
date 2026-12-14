@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getPool, transaction } from './db.js';
+import { registerApplicationReviewEvents } from './applicationReviewEvents.js';
 import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, deleteUnusedCenter, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveCompetitionPastPaperSettings, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
 import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
 import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
@@ -23,6 +24,12 @@ import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegist
 import { checkDatabaseReadiness } from './migrate.js';
 import { loadRegistrationDraft, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
 import { parseCertificatePhoto } from './applications.js';
+import { getAdminApplication } from './applications.js';
+import { listEligibleFinalIdApplicationItems } from './results.js';
+import { adminReviewQueueQuerySchema, listAdminReviewQueue } from './adminReviewQueue.js';
+import { registerStagedUploadRoutes, stagedStorageEnabled } from './stagedUploads.js';
+import { portalMetrics, registerPortalMetrics } from './portalMetrics.js';
+import { submissionAdmission } from './submissionAdmission.js';
 
 export function sanitizeRequestPath(rawUrl) {
   const text = String(rawUrl || '/');
@@ -96,6 +103,10 @@ function extractCatalogRevision(request, { required = false } = {}) {
 
 export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {}) {
   const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: true });
+  registerPortalMetrics(app);
+  const staged = stagedStorageEnabled();
+  const admitSubmission = submissionAdmission(staged ? { maxInFlight: 32, maxPerIp: 24 } : { maxInFlight: 6, maxPerIp: 6 });
+  const admitLargeEdit = submissionAdmission({ maxInFlight: 4, maxPerIp: 2 });
 
   const publicLookupAttempts = new Map();
   function publicLookupRateLimit(scope, limit, perNameLimit = null) {
@@ -129,7 +140,8 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
 
   app.setErrorHandler((error, request, reply) => {
     const route = request.routeOptions?.url || sanitizeRequestPath(request.url);
-    const isSensitiveRoute = route.startsWith('/api/auth/') || route.startsWith('/api/admin/google-workspace/') || route.startsWith('/api/slip-replacements/');
+    const isSensitiveRoute = route.startsWith('/api/auth/') || route.startsWith('/api/admin/google-workspace/')
+      || route.startsWith('/api/slip-replacements/') || route.startsWith('/api/uploads/staged');
     if (isSensitiveRoute) {
       request.log.error({ errorCategory: error?.code || 'AUTH_OR_TOKEN_ROUTE_ERROR', statusCode: error?.statusCode || 500, route, requestId: request.id }, 'Sensitive request failed');
     } else {
@@ -142,6 +154,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     return reply.code(status).send({
       error: status === 500 ? 'Internal server error' : error.message,
       ...(error.code === 'CENTER_IN_USE' ? { code: error.code } : {}),
+      ...(['STAGED_UPLOAD_EXPIRED', 'STAGED_UPLOAD_MISSING', 'STAGED_UPLOAD_BEING_VERIFIED'].includes(error.code) ? { code: error.code } : {}),
       ...(status === 409 && error.existingApplicationId ? { existingApplicationId: error.existingApplicationId } : {}),
       ...(['CATALOG_REVISION_CONFLICT', 'CATALOG_REVISION_REQUIRED'].includes(error.code) ? { code: error.code, currentRevision: error.currentRevision } : {}),
     });
@@ -168,6 +181,12 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   const sensitiveNoStore = async (_request, reply) => {
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
   };
+  const submissionHooks = [sensitiveNoStore, admitSubmission];
+  const largeEditHooks = [sensitiveNoStore, admitLargeEdit];
+  const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
+  registerStagedUploadRoutes(app);
+  app.get('/api/admin/integrations/metrics', { onRequest: sensitiveNoStore, preHandler: requireAdmin },
+    async () => portalMetrics(getPool()));
   const centerPosterDefaultPath = join(dirname(fileURLToPath(import.meta.url)), '../public/paper-based-centers-poster.png');
   app.get('/api/center-poster', async (request, reply) => {
     const override = await getCenterPosterOverride();
@@ -362,13 +381,22 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     if (request.query.candidateNo !== undefined && (!request.query.candidateNo.trim() || !request.query.examRoundId)) {
       return reply.code(400).send({ error: 'กรุณาเลือกรายการสอบและกรอกเลขประจำตัวสอบ' });
     }
+    if (request.query.candidateNo !== undefined) {
+      const results = await listPublishedResults(request.query);
+      return { results, total: results.length };
+    }
     const [results, filters] = await Promise.all([
       listPublishedResults(request.query || {}),
       listPublishedResultFilters(),
     ]);
     return { results, total: results.length, filters };
   });
-  app.get('/api/admin/results', { preHandler: requireAdmin }, async () => ({ workflows: await listAdminResultWorkflows() }));
+  app.get('/api/results/filters', async () => ({ filters: await listPublishedResultFilters() }));
+  app.get('/api/admin/results', { preHandler: requireAdmin }, async (request) => ({ workflows: await listAdminResultWorkflows({ summary: request.query.summary === 'true' }) }));
+  app.get('/api/applications/:id/results', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: idParams } },
+    async (request) => ({ results: await listPublishedResults({ ownerId: request.user.id, applicationId: request.params.id }) }));
+  app.get('/api/applications/mine/results', { onRequest: sensitiveNoStore, preHandler: requireUser },
+    async (request) => ({ results: await listPublishedResults({ ownerId: request.user.id }) }));
   app.get('/api/admin/exams/:id/exam-numbers/preview', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
   } }, async (request) => getHeatExamNumberPreview(request.params.id));
@@ -389,6 +417,8 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   } };
   const resultRowsSchema = (row) => ({ type: 'array', minItems: 1, maxItems: 20000, items: row });
   const examIdParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } };
+  app.get('/api/admin/exams/:id/final-ids/eligible-sources', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: examIdParams } },
+    async (request) => ({ applicationItemIds: await listEligibleFinalIdApplicationItems(request.params.id) }));
   app.post('/api/admin/exams/:id/results/draft', { preHandler: requireAdmin, schema: { params: examIdParams, body: { type: 'object', additionalProperties: false, required: ['fileName','rows'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, rows: resultRowsSchema(resultRowSchema) } } } }, async (request) => ({ workflow: await importResultRows(request.params.id,request.body.fileName,request.body.rows,request.user.id) }));
   app.patch('/api/admin/result-import-rows/:id/resolve', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } }, body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'string', enum: ['confirm','use_application','manual_match'] }, applicationItemId: { type: 'string', format: 'uuid' } } } } }, async (request) => ({ workflow: await resolveResultImportRow(request.params.id,request.body.action,request.body.applicationItemId,request.user.id) }));
   app.post('/api/admin/exams/:id/results/publish', { preHandler: requireAdmin, schema: { params: examIdParams, body: { type: 'object', additionalProperties: false, required: ['confirm'], properties: { confirm: { const: true } } } } }, async (request) => publishResultBatch(request.params.id,request.user.id));
@@ -401,7 +431,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   const certificatePhotoSchema = { type: 'object', additionalProperties: false, required: ['fileName','mimeType','dataBase64'], properties: {
     fileName: { type: 'string', minLength: 1, maxLength: 255 }, mimeType: { type: 'string', enum: ['image/jpeg','image/png','image/webp'] }, dataBase64: { type: 'string', minLength: 1, maxLength: 14_000_000 },
   } };
-  app.post('/api/applications/:id/certificate-photo', { preHandler: requireUser, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } }, body: certificatePhotoSchema } }, async (request) => uploadCertificatePhoto(request.params.id,request.body,request.user.id,request.user.email,request.user.is_admin));
+  app.post('/api/applications/:id/certificate-photo', { onRequest: largeEditHooks, preHandler: requireUser, schema: { params: idParams, body: certificatePhotoSchema } }, async (request) => uploadCertificatePhoto(request.params.id,request.body,request.user.id,request.user.email,request.user.is_admin));
   app.delete('/api/applications/:id/certificate-photo', { preHandler: requireUser, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } } } }, async (request) => removeCertificatePhoto(request.params.id,request.user.id,request.user.email,request.user.is_admin));
   app.get('/api/certificate-photos/:itemId', { preHandler: requireUser, schema: { params: { type: 'object', required: ['itemId'], properties: { itemId: { type: 'string', format: 'uuid' } } } } }, async (request,reply) => {
     const photo = await downloadCertificatePhoto(request.params.itemId,request.user.id,request.user.email,request.user.is_admin);
@@ -410,10 +440,17 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   });
 
   const replacementTokenSchema = { type: 'string', minLength: 32, maxLength: 100, pattern: '^[A-Za-z0-9_-]+$' };
+  const idempotencyHeaders = { type: 'object', properties: { 'idempotency-key': { type: 'string', format: 'uuid' } }, required: staged ? ['idempotency-key'] : [] };
+  const fileReferenceSchema = { type: 'object', additionalProperties: false, required: ['uploadId'], properties: { uploadId: { type: 'string', format: 'uuid' } } };
+  const slipSchema = { type: 'object', additionalProperties: false, required: ['fileName', 'mimeType', 'dataBase64'], properties: {
+    fileName: { type: 'string', minLength: 1, maxLength: 255 }, mimeType: { type: 'string', enum: ['application/pdf', 'image/jpeg', 'image/png'] }, dataBase64: { type: 'string', minLength: 1, maxLength: 14_000_000 },
+  } };
+  const submissionSlipSchema = staged ? fileReferenceSchema : slipSchema;
   app.post('/api/slip-replacements/validate', { onRequest: sensitiveNoStore, schema: { body: { type: 'object', additionalProperties: false, required: ['token'], properties: { token: replacementTokenSchema } } } }, async (request) => getSlipReplacementStatus(request.body.token));
-  app.post('/api/slip-replacements/submit', { onRequest: sensitiveNoStore, schema: { body: { type: 'object', additionalProperties: false, required: ['token','slip'], properties: { token: replacementTokenSchema, slip: { type: 'object', additionalProperties: false, required: ['fileName','mimeType','dataBase64'], properties: {
-    fileName: { type: 'string', minLength: 1, maxLength: 255 }, mimeType: { type: 'string', enum: ['application/pdf','image/jpeg','image/png'] }, dataBase64: { type: 'string', minLength: 1, maxLength: 14_000_000 },
-  } } } } } }, async (request) => replacePaymentSlip(request.body.token, request.body.slip));
+  app.post('/api/slip-replacements/submit', { onRequest: submissionHooks, bodyLimit: staged ? 4096 : 16 * 1024 * 1024,
+    schema: { headers: idempotencyHeaders, body: { type: 'object', additionalProperties: false, required: ['token','slip'],
+      properties: { token: replacementTokenSchema, slip: submissionSlipSchema } } },
+  }, async (request) => replacePaymentSlip(request.body.token, request.body.slip, request.headers['idempotency-key']));
 
   app.get('/api/admin/google-workspace/status', { preHandler: requireAdmin }, async () => googleWorkspaceStatus());
   app.post('/api/admin/google-workspace/disconnect', { onRequest: sensitiveNoStore, preHandler: requireAdmin }, async (request) => {
@@ -485,16 +522,16 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     },
   };
 
-  const slipSchema = { type: 'object', additionalProperties: false, required: ['fileName', 'mimeType', 'dataBase64'], properties: {
-    fileName: { type: 'string', minLength: 1, maxLength: 255 }, mimeType: { type: 'string', enum: ['application/pdf', 'image/jpeg', 'image/png'] }, dataBase64: { type: 'string', minLength: 1, maxLength: 14_000_000 },
+  const submissionCandidateSchema = { ...candidateSchema, properties: {
+    ...candidateSchema.properties, certificatePhoto: staged ? fileReferenceSchema : certificatePhotoSchema,
   } };
   const individualSubmissionSchema = { ...candidateSchema, required: [...candidateSchema.required, 'slip'], properties: {
-    ...candidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: slipSchema, certificatePhoto: certificatePhotoSchema,
+    ...submissionCandidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: submissionSlipSchema,
     registrationDraftKey,
   } };
   const schoolSubmissionSchema = { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants', 'slip'], properties: {
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
-    applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema }, slip: slipSchema,
+    applicants: { type: 'array', minItems: 1, maxItems: 100, items: submissionCandidateSchema }, slip: submissionSlipSchema,
     registrationDraftKey,
   } };
 
@@ -503,7 +540,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   app.get('/api/registration-drafts/:key', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: draftParams } },
     async (request) => ({ draft: await loadRegistrationDraft(request.user.id, request.params.key) }));
   app.put('/api/registration-drafts/:key', {
-    onRequest: sensitiveNoStore, preHandler: requireUser, bodyLimit: 64 * 1024 * 1024,
+    onRequest: largeEditHooks, preHandler: requireUser, bodyLimit: 64 * 1024 * 1024,
     schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema) },
   }, async (request, reply) => {
     const { snapshot } = request.body;
@@ -521,10 +558,17 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema },
   } } } }, async (request, reply) => reply.code(201).send({ batch: await createSchoolDraft(request.body, request.user.id, request.user.email) }));
 
-  app.post('/api/applications/submit', { bodyLimit: 32 * 1024 * 1024, preHandler: requireUser, schema: { body: individualSubmissionSchema } }, async (request, reply) => reply.code(201).send({
-    application: await submitIndividualApplication(request.body, request.user.id, finalGrantTokenFromRequest(request), { userEmail: request.user.email, isAdmin: Boolean(request.user.is_admin) }),
+  app.post('/api/applications/submit', { onRequest: submissionHooks, bodyLimit: staged ? 64 * 1024 : 32 * 1024 * 1024,
+    preHandler: requireUser, schema: { headers: idempotencyHeaders, body: individualSubmissionSchema } }, async (request, reply) => reply.code(201).send({
+    application: await submitIndividualApplication(request.body, request.user.id, finalGrantTokenFromRequest(request), {
+      userEmail: request.user.email, isAdmin: Boolean(request.user.is_admin), requestId: request.headers['idempotency-key'],
+    }),
   }));
-  app.post('/api/school-batches/submit', { bodyLimit: 64 * 1024 * 1024, preHandler: requireUser, schema: { body: schoolSubmissionSchema } }, async (request, reply) => reply.code(201).send({ batch: await submitSchoolBatch(request.body, request.user.id, request.user.email) }));
+  app.post('/api/school-batches/submit', { onRequest: submissionHooks, bodyLimit: staged ? 1024 * 1024 : 64 * 1024 * 1024,
+    preHandler: requireUser, schema: { headers: idempotencyHeaders, body: schoolSubmissionSchema },
+  }, async (request, reply) => reply.code(201).send({
+    batch: await submitSchoolBatch(request.body, request.user.id, request.user.email, request.headers['idempotency-key']),
+  }));
   app.patch('/api/applications/:id/profile', { preHandler: requireUser, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
@@ -557,6 +601,14 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   });
 
   app.get('/api/admin/applications', { preHandler: requireAdmin }, async () => ({ applications: await listAllApplications() }));
+  registerApplicationReviewEvents(app);
+  app.get('/api/admin/applications/queue', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { querystring: adminReviewQueueQuerySchema } },
+    async (request) => listAdminReviewQueue(request.query));
+  app.get('/api/admin/applications/:id', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: idParams } },
+    async (request, reply) => {
+      const application = await getAdminApplication(request.params.id);
+      return application ? { application } : reply.code(404).send({ error: 'ไม่พบใบสมัคร' });
+    });
   app.get('/api/admin/applications/:id/notes', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     querystring: { type: 'object', additionalProperties: false, properties: { includeHistory: { type: 'boolean' } } },
@@ -575,7 +627,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     await deleteApplicationAdminNote(request.params.id, request.params.noteId, request.user.id);
     return reply.code(204).send();
   });
-  app.patch('/api/admin/applications/:id', { preHandler: requireAdmin, schema: {
+  app.patch('/api/admin/applications/:id', { onRequest: largeEditHooks, preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['profile','items'], properties: {
       profile: { type: 'object', additionalProperties: false, required: ['firstNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {

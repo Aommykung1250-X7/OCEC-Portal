@@ -1,8 +1,9 @@
 import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow, readApplicationSheetRows } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { getPool, transaction } from './db.js';
+import { createDatabaseClient, getPool, transaction } from './db.js';
 import { buildCertificatePhotoFileName } from './certificatePhotoFiles.js';
 import { paymentSlipDisplayName, paymentSlipFileName, paymentSlipFileNameBase, paymentSlipFolderName, paymentSlipYear } from './paymentSlipFiles.js';
+import { recordMetric } from './portalMetrics.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -257,20 +258,38 @@ async function googleRequest(url, options = {}) {
   if (!response.ok) {
     const error = new Error(`Google API request failed (${response.status})`);
     error.statusCode = response.status === 404 ? 404 : 502;
+    error.googleStatus = response.status;
+    const retryAfter = response.headers.get('retry-after');
+    if (retryAfter) {
+      const seconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000);
+      if (Number.isFinite(seconds) && seconds > 0) error.retryAfterSeconds = seconds;
+    }
     throw error;
   }
   if (response.status === 204) return null;
   return response.json().catch(() => null);
 }
 
+function workerGoogleRequest(lease) {
+  if (!lease) return googleRequest;
+  return async (url, options = {}) => {
+    await lease.assert();
+    return googleRequest(url, { ...options, signal: lease.signal });
+  };
+}
+
+function saveGoogleResult(lease, work) {
+  return lease ? lease.commit(work) : work(getPool());
+}
+
 function driveQueryString(value) {
   return String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 }
 
-async function getDriveFile(fileId, client = null) {
+async function getDriveFile(fileId, client = null, request = googleRequest) {
   if (!fileId) return null;
   try {
-    const file = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,parents,trashed,appProperties,webViewLink`, { client });
+    const file = await request(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,parents,trashed,appProperties,webViewLink`, { client });
     return file?.trashed ? null : file;
   } catch (error) {
     if (error.statusCode === 404 || String(error.message).includes('(404)')) return null;
@@ -278,78 +297,80 @@ async function getDriveFile(fileId, client = null) {
   }
 }
 
-async function findDriveFolder(parentId, name, client) {
+async function findDriveFolder(parentId, name, client, request = googleRequest) {
   const query = [`name='${driveQueryString(name)}'`, "mimeType='application/vnd.google-apps.folder'", 'trashed=false'];
   query.push(parentId ? `'${driveQueryString(parentId)}' in parents` : "'root' in parents");
   const params = new URLSearchParams({ q: query.join(' and '), pageSize: '100', fields: 'files(id,name,mimeType,parents,webViewLink)' });
-  const result = await googleRequest(`${DRIVE_API}/files?${params}`, { client });
+  const result = await request(`${DRIVE_API}/files?${params}`, { client });
   return result?.files?.[0] || null;
 }
 
-async function createDriveFolder(parentId, name, client) {
+async function createDriveFolder(parentId, name, client, request = googleRequest) {
   const body = { name, mimeType: 'application/vnd.google-apps.folder', ...(parentId ? { parents: [parentId] } : {}) };
   const params = new URLSearchParams({ fields: 'id,name,mimeType,parents,webViewLink' });
-  return googleRequest(`${DRIVE_API}/files?${params}`, { method: 'POST', body: JSON.stringify(body), client });
+  return request(`${DRIVE_API}/files?${params}`, { method: 'POST', body: JSON.stringify(body), client });
 }
 
-async function ensureDriveFolder(parentId, name, preferredId, client) {
-  const existing = await getDriveFile(preferredId, client);
+async function ensureDriveFolder(parentId, name, preferredId, client, request = googleRequest) {
+  const existing = await getDriveFile(preferredId, client, request);
   if (existing && existing.mimeType === 'application/vnd.google-apps.folder') return existing;
-  return await findDriveFolder(parentId, name, client) || await createDriveFolder(parentId, name, client);
+  return await findDriveFolder(parentId, name, client, request) || await createDriveFolder(parentId, name, client, request);
 }
 
-export async function ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient = null, transactionLock = false, connection: suppliedConnection = null } = {}) {
+async function withDriveFolderLock(lockName, client, transactionLock, work) {
+  const ownClient = !client;
+  const lockClient = client || createDatabaseClient();
+  const useTransactionLock = Boolean(client && transactionLock);
+  let locked = false;
+  try {
+    if (ownClient) await lockClient.connect();
+    await lockClient.query(`SELECT pg_advisory_${useTransactionLock ? 'xact_lock' : 'lock'}(hashtextextended($1,0))`, [lockName]);
+    locked = true;
+    return await work(lockClient);
+  } finally {
+    if (ownClient) await lockClient.end().catch(() => {});
+    else if (locked && !useTransactionLock) {
+      await lockClient.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockName]).catch(() => {});
+    }
+  }
+}
+
+export async function ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient = null, transactionLock = false, connection: suppliedConnection = null, lease = null } = {}) {
   const year = paymentSlipYear(uploadedAt);
   const connection = suppliedConnection || await getConnection(lockClient);
   if (!connection) throw new Error('Connect a Google account before initializing Drive folders');
   let parentId = connection.slip_root_folder_id;
   if (!parentId) {
-    const initialized = await initializeGoogleDriveFolders({ lockClient, transactionLock });
+    const initialized = await initializeGoogleDriveFolders({ lockClient, transactionLock, lease });
     parentId = initialized.slips.id;
   }
   if (!parentId) throw new Error('Google Drive payment slip folder is not initialized');
-  const ownClient = !lockClient;
-  const client = lockClient || await getPool().connect();
-  const lockName = `payment-slip-folder:${year}`;
-  let locked = false;
-  try {
-    await client.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [lockName]);
-    locked = true;
-    return await ensureDriveFolder(parentId, paymentSlipFolderName(uploadedAt), null, client);
-  } finally {
-    if (locked) await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockName]).catch(() => {});
-    if (ownClient) client.release();
-  }
+  return withDriveFolderLock(`payment-slip-folder:${year}`, lockClient, false,
+    (client) => ensureDriveFolder(parentId, paymentSlipFolderName(uploadedAt), null, client, workerGoogleRequest(lease)));
 }
 
-async function initializeGoogleDriveFoldersUnlocked(connection, client) {
+async function initializeGoogleDriveFoldersUnlocked(connection, client, lease) {
   if (!connection) throw new Error('Connect a Google account before initializing Drive folders');
-  const root = await ensureDriveFolder('', ROOT_FOLDER_NAME, connection.drive_root_folder_id, client);
+  const request = workerGoogleRequest(lease);
+  const root = await ensureDriveFolder('', ROOT_FOLDER_NAME, connection.drive_root_folder_id, client, request);
   const [slips, photos, sheets] = await Promise.all([
-    ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id, client),
-    ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id, client),
-    ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id, client),
+    ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id, client, request),
+    ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id, client, request),
+    ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id, client, request),
   ]);
-  await client.query(`UPDATE google_workspace_connection SET drive_root_folder_id=$1, slip_root_folder_id=$2,
+  const saveFolders = (db) => db.query(`UPDATE google_workspace_connection SET drive_root_folder_id=$1, slip_root_folder_id=$2,
     certificate_photo_root_folder_id=$3, spreadsheet_root_folder_id=$4, updated_at=now()
     WHERE singleton=true AND encrypted_refresh_token=$5`, [root.id, slips.id, photos.id, sheets.id, connection.encrypted_refresh_token]);
+  if (lease) await lease.commit(saveFolders);
+  else await saveFolders(client);
   return { root, slips, photos, sheets };
 }
 
-export async function initializeGoogleDriveFolders({ lockClient = null, transactionLock = false } = {}) {
-  const ownClient = !lockClient;
-  const client = lockClient || await getPool().connect();
-  const lockName = 'google-drive-root-folders-initialization';
-  let locked = false;
-  try {
-    await client.query(`SELECT pg_advisory_${transactionLock ? 'xact_lock' : 'lock'}(hashtextextended($1,0))`, [lockName]);
-    locked = true;
+export async function initializeGoogleDriveFolders({ lockClient = null, transactionLock = false, lease = null } = {}) {
+  return withDriveFolderLock('google-drive-root-folders-initialization', lockClient, transactionLock, async (client) => {
     const connection = await getConnection(client);
-    return await initializeGoogleDriveFoldersUnlocked(connection, client);
-  } finally {
-    if (locked && !transactionLock) await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [lockName]).catch(() => {});
-    if (ownClient) client.release();
-  }
+    return initializeGoogleDriveFoldersUnlocked(connection, client, lease);
+  });
 }
 
 function safeFolderName(value) {
@@ -358,7 +379,14 @@ function safeFolderName(value) {
   return name;
 }
 
-export async function uploadGoogleDriveFile({ category, folders = [], name, mimeType, buffer, existingFileId = '', uploadedAt, appProperties = null, folderLockClient = null, folderLockTransactional = false }) {
+export async function generateGoogleDriveFileId({ signal } = {}) {
+  const result = await googleRequest(`${DRIVE_API}/files/generateIds?count=1&space=drive`, { signal });
+  const id = result?.ids?.[0];
+  if (!id) throw new Error('Google Drive did not return a reserved file ID');
+  return id;
+}
+
+export async function uploadGoogleDriveFile({ category, folders = [], name, mimeType, buffer, existingFileId = '', newFileId = '', uploadedAt, appProperties = null, folderLockClient = null, folderLockTransactional = false, lease = null }) {
   if (!['slips', 'photos'].includes(category)) throw new Error('Drive upload category must be slips or photos');
   if (category === 'slips' && !uploadedAt) throw new Error('Payment slip upload time is required');
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error('A non-empty file is required');
@@ -367,22 +395,28 @@ export async function uploadGoogleDriveFile({ category, folders = [], name, mime
   if (!fileName || fileName.length > 180 || /[\\/\x00-\x1f]/.test(fileName) || !/\.[A-Za-z0-9]{1,8}$/.test(fileName)) throw new Error('File name contains unsupported characters');
   if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(String(mimeType || ''))) throw new Error('Unsupported file type');
   const connection = await getConnection(folderLockClient);
+  const request = workerGoogleRequest(lease);
   if (!connection) throw Object.assign(new Error('ระบบยังไม่ได้เชื่อม Google Drive สำหรับจัดเก็บไฟล์ กรุณาให้ผู้ดูแลระบบเชื่อม Google Workspace ในหลังบ้านก่อนส่งใบสมัครหรืออัปโหลดไฟล์'), { code: 'GOOGLE_WORKSPACE_NOT_CONNECTED', statusCode: 503 });
   let parentId;
   if (category === 'slips') {
     parentId = (await ensureGoogleDriveSlipYearFolder(uploadedAt, { lockClient: folderLockClient,
-      transactionLock: folderLockTransactional, connection })).id;
+      transactionLock: folderLockTransactional, connection, lease })).id;
   } else {
     parentId = connection.certificate_photo_root_folder_id;
-    if (!parentId) parentId = (await initializeGoogleDriveFolders({ lockClient: folderLockClient, transactionLock: folderLockTransactional })).photos.id;
-    for (const part of folders.map(safeFolderName)) parentId = (await (async () => {
-      const folder = await findDriveFolder(parentId, part, folderLockClient);
-      return folder || createDriveFolder(parentId, part, folderLockClient);
-    })()).id;
+    if (!parentId) parentId = (await initializeGoogleDriveFolders({ lockClient: folderLockClient, transactionLock: folderLockTransactional, lease })).photos.id;
+    const folderNames = folders.map(safeFolderName);
+    if (folderNames.length) {
+      parentId = await withDriveFolderLock(`certificate-photo-folder:${parentId}:${folderNames[0]}`, folderLockClient, false, async (client) => {
+        let destination = parentId;
+        for (const part of folderNames) destination = (await ensureDriveFolder(destination, part, null, client, request)).id;
+        return destination;
+      });
+    }
   }
 
   const metadata = {
     name: fileName, mimeType, ...(parentId && !existingFileId ? { parents: [parentId] } : {}),
+    ...(newFileId && !existingFileId ? { id: newFileId } : {}),
     ...(appProperties && Object.keys(appProperties).length ? { appProperties } : {}),
   };
   const boundary = `ocec_${randomBytes(18).toString('hex')}`;
@@ -393,7 +427,7 @@ export async function uploadGoogleDriveFile({ category, folders = [], name, mime
   ]);
   const path = existingFileId ? `/${encodeURIComponent(existingFileId)}` : '';
   const params = new URLSearchParams({ uploadType: 'multipart', fields: 'id,name,mimeType,size,webViewLink,webContentLink,parents' });
-  return googleRequest(`${DRIVE_UPLOAD_API}/files${path}?${params}`, {
+  return request(`${DRIVE_UPLOAD_API}/files${path}?${params}`, {
     method: existingFileId ? 'PATCH' : 'POST',
     client: folderLockClient,
     body,
@@ -533,10 +567,10 @@ export async function organizeExistingGoogleDrivePaymentSlips() {
   return { total: initial.rowCount, moved, uploaded, skipped, failed, failures: failureDetails };
 }
 
-export async function downloadGoogleDriveFile(fileId, { timeoutMs = null } = {}) {
+export async function downloadGoogleDriveFile(fileId, { timeoutMs = null, signal } = {}) {
   if (!fileId) throw Object.assign(new Error('Payment slip is no longer available in Drive'), { statusCode: 404 });
   const token = await accessToken({ timeoutMs });
-  const response = await fetchWithDeadline(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { headers: { authorization: `Bearer ${token}` } }, timeoutMs);
+  const response = await fetchWithDeadline(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { signal, headers: { authorization: `Bearer ${token}` } }, timeoutMs);
   if (response.status === 404 || response.status === 410) throw Object.assign(new Error('Payment slip is no longer available in Drive'), { statusCode: 404 });
   if (!response.ok) throw Object.assign(new Error(`Google Drive download failed (${response.status})`), { statusCode: 502 });
   const buffer = Buffer.from(await response.arrayBuffer());
@@ -544,14 +578,14 @@ export async function downloadGoogleDriveFile(fileId, { timeoutMs = null } = {})
   return buffer;
 }
 
-export async function deleteGoogleDriveFile(fileId) {
+export async function deleteGoogleDriveFile(fileId, { signal } = {}) {
   if (!fileId) return;
   const token = await accessToken();
-  const response = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  const response = await fetchWithDeadline(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { signal, method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
   if (!response.ok && response.status !== 404) throw new Error(`Google Drive delete failed (${response.status})`);
 }
 
-export async function renameGoogleDriveCertificatePhoto(applicationItemId) {
+export async function renameGoogleDriveCertificatePhoto(applicationItemId, lease = null) {
   const result = await getPool().query(
     `SELECT cp.id AS photo_id, cp.drive_file_id, cp.file_name, cp.mime_type,
             ai.application_id, ai.exam_number,
@@ -579,14 +613,14 @@ export async function renameGoogleDriveCertificatePhoto(applicationItemId) {
   if (row.file_name === targetFileName) {
     return { skipped: true, driveFileId: row.drive_file_id, fileName: targetFileName };
   }
-  await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(row.drive_file_id)}?fields=id,name`, {
+  await workerGoogleRequest(lease)(`${DRIVE_API}/files/${encodeURIComponent(row.drive_file_id)}?fields=id,name`, {
     method: 'PATCH',
     body: JSON.stringify({ name: targetFileName }),
   });
-  await getPool().query(
-    'UPDATE certificate_photos SET file_name=$2, updated_at=now() WHERE id=$1',
-    [row.photo_id, targetFileName],
-  );
+  await saveGoogleResult(lease, (client) => client.query(
+    'UPDATE certificate_photos SET file_name=$2, updated_at=now() WHERE id=$1 AND drive_file_id=$3',
+    [row.photo_id, targetFileName, row.drive_file_id],
+  ));
   return { driveFileId: row.drive_file_id, fileName: targetFileName };
 }
 
@@ -595,7 +629,7 @@ function encodeHeader(value) {
   return `=?UTF-8?B?${Buffer.from(safe, 'utf8').toString('base64')}?=`;
 }
 
-export async function sendGoogleWorkspaceEmail({ to, subject, text, html, messageId }) {
+export async function sendGoogleWorkspaceEmail({ to, subject, text, html, messageId }, lease = null) {
   const recipient = String(to || '').trim();
   if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(recipient) || /[\r\n]/.test(recipient)) throw new Error('A valid recipient email is required');
   if (!String(subject || '').trim() || /[\r\n]/.test(String(subject))) throw new Error('A valid email subject is required');
@@ -618,20 +652,25 @@ export async function sendGoogleWorkspaceEmail({ to, subject, text, html, messag
     parts.push('Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textPart);
   }
   const raw = Buffer.from(parts.join('\r\n'), 'utf8').toString('base64url');
-  return googleRequest(`${GMAIL_API}/users/me/messages/send`, { method: 'POST', body: JSON.stringify({ raw }) });
+  return workerGoogleRequest(lease)(`${GMAIL_API}/users/me/messages/send`, { method: 'POST', body: JSON.stringify({ raw }) });
 }
 
-async function createSpreadsheet(title, firstSheetTitle, sheetsRootId) {
-  const response = await googleRequest(`${SHEETS_API}/spreadsheets?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`, {
+async function createSpreadsheet(title, firstSheetTitle, sheetsRootId, request = googleRequest) {
+  const response = await request(`${SHEETS_API}/spreadsheets?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`, {
     method: 'POST',
     body: JSON.stringify({ properties: { title }, sheets: [{ properties: { title: firstSheetTitle } }] }),
   });
   const spreadsheetId = response.spreadsheetId;
-  const file = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?fields=id,parents`);
+  await moveSpreadsheetToFolder(spreadsheetId, sheetsRootId, request);
+  return response;
+}
+
+async function moveSpreadsheetToFolder(spreadsheetId, sheetsRootId, request) {
+  const file = await request(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?fields=id,parents`);
+  if (file.parents?.includes(sheetsRootId)) return;
   const params = new URLSearchParams({ addParents: sheetsRootId, fields: 'id,parents' });
   if (file.parents?.length) params.set('removeParents', file.parents.join(','));
-  await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?${params}`, { method: 'PATCH', body: JSON.stringify({}) });
-  return response;
+  await request(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?${params}`, { method: 'PATCH', body: JSON.stringify({}) });
 }
 
 function sheetTabTitle(round) {
@@ -640,50 +679,52 @@ function sheetTabTitle(round) {
   return title || `Exam ${round.id}`.slice(0, 95);
 }
 
-async function ensureSpreadsheetAndTab(round) {
-  let tabResult = await getPool().query(`SELECT t.sheet_id, t.title, s.drive_file_id, s.spreadsheet_url
+async function ensureSpreadsheetAndTab(round, lease) {
+  const request = workerGoogleRequest(lease);
+  const tabResult = await getPool().query(`SELECT t.sheet_id, t.title, s.drive_file_id, s.spreadsheet_url
     FROM google_workspace_sheet_tabs t JOIN google_workspace_spreadsheets s ON s.academic_year=t.academic_year
     WHERE t.exam_round_id=$1`, [round.id]);
   if (tabResult.rowCount) return { ...tabResult.rows[0], spreadsheetId: tabResult.rows[0].drive_file_id };
 
-  const initialized = await initializeGoogleDriveFolders();
   const title = sheetTabTitle(round);
   const existingWorkbook = await getPool().query('SELECT * FROM google_workspace_spreadsheets WHERE academic_year=$1', [round.year]);
   let workbook = existingWorkbook.rows[0];
   if (!workbook) {
+    const { sheets } = await initializeGoogleDriveFolders({ lease });
     const name = `OCEC Applications ${round.year}`;
     const query = new URLSearchParams({ q: `trashed=false and mimeType='application/vnd.google-apps.spreadsheet' and name='${driveQueryString(name)}'`, fields: 'files(id)', pageSize: '2' });
-    const found = await googleRequest(`${DRIVE_API}/files?${query}`);
+    const found = await request(`${DRIVE_API}/files?${query}`);
     if (found.files?.length > 1) throw new Error(`Multiple workbooks named ${name}; select the correct workbook before syncing`);
     const priorId = found.files?.[0]?.id;
-    const created = priorId ? await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(priorId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`)
-      : await createSpreadsheet(name, title, initialized.sheets.id);
-    const saved = await getPool().query(`INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
+    const created = priorId ? await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(priorId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`)
+      : await createSpreadsheet(name, title, sheets.id, request);
+    if (priorId) await moveSpreadsheetToFolder(priorId, sheets.id, request);
+    const saved = await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
       VALUES($1,$2,$3,$4) ON CONFLICT(academic_year) DO UPDATE SET academic_year=excluded.academic_year
-      RETURNING *`, [round.year, created.spreadsheetId, created.properties?.title || `OCEC Applications ${round.year}`, created.spreadsheetUrl]);
+      RETURNING *`, [round.year, created.spreadsheetId, created.properties?.title || `OCEC Applications ${round.year}`, created.spreadsheetUrl]));
     workbook = saved.rows[0];
     let first = created.sheets?.find((sheet) => sheet.properties.title === title)?.properties;
     if (!first) {
-      const added = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }) });
+      const added = await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }) });
       first = added.replies?.[0]?.addSheet?.properties;
     }
-    if (first) await getPool().query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
-      VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, first.sheetId, first.title]);
+    if (first) await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
+      VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, first.sheetId, first.title]));
     return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: first?.sheetId, title: first?.title };
   }
 
-  const metadata = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}?fields=sheets.properties`);
+  const metadata = await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}?fields=sheets.properties`);
   const match = metadata.sheets?.find((sheet) => sheet.properties?.title === title)?.properties;
   let sheetId = match?.sheetId;
   if (sheetId === undefined) {
-    const result = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}:batchUpdate`, {
+    const result = await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}:batchUpdate`, {
       method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }),
     });
     sheetId = result.replies?.[0]?.addSheet?.properties?.sheetId;
   }
   if (!Number.isInteger(sheetId)) throw new Error('Google Sheets did not return a worksheet ID');
-  await getPool().query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
-    VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, sheetId, title]);
+  await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
+    VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, sheetId, title]));
   return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: sheetId, title };
 }
 
@@ -705,7 +746,7 @@ function columnName(number) {
 
 async function applicationRowsForSheets(applicationItemId = null, filters = {}) {
   const result = await getPool().query(`SELECT ai.id AS application_item_id, a.id AS application_id, a.school_batch_id,
-      a.submitted_at, a.status AS application_status, a.source, a.registration_total_satang,
+      a.submitted_at, a.approved_at, a.status AS application_status, a.source, a.registration_total_satang,
       a.paper_total_satang, a.total_satang, ap.first_name_en, ap.middle_name_en, ap.last_name_en,
       ap.first_name_th, ap.last_name_th, ap.date_of_birth, ap.school_name, ap.contact_email,
       ap.contact_phone, ap.address, ai.format, ai.online_exam_email, ai.fee_satang, ai.snapshot,
@@ -735,6 +776,7 @@ async function applicationRowsForSheets(applicationItemId = null, filters = {}) 
     ) slip ON true
     LEFT JOIN certificate_photos cp ON cp.application_item_id=ai.id
     WHERE (($7::boolean AND a.status IN ('pending','approved','slip_issue')) OR (NOT $7::boolean AND a.status='approved'))
+      AND a.deleted_at IS NULL
       AND ($1::uuid IS NULL OR ai.id=$1)
       AND ($2::text IS NULL OR r.year=$2)
       AND ($3::text IS NULL OR c.short_name=$3)
@@ -765,40 +807,52 @@ function rowValues(row) {
   ]);
 }
 
-async function writeApplicationItem(spreadsheetId, title, row) {
-  const result = await writeApplicationSheetRow(googleRequest, spreadsheetId, title, row.application_item_id, rowValues(row));
-  await getPool().query(`INSERT INTO google_workspace_sheet_rows(application_item_id,exam_round_id,spreadsheet_row)
-    VALUES($1,$2,$3) ON CONFLICT(application_item_id) DO UPDATE SET exam_round_id=excluded.exam_round_id,spreadsheet_row=excluded.spreadsheet_row,synced_at=now()`, [row.application_item_id, row.exam_round_id, result.rowNumber]);
+async function writeApplicationItem(spreadsheetId, title, row, lease) {
+  const result = await writeApplicationSheetRow(workerGoogleRequest(lease), spreadsheetId, title, row.application_item_id, rowValues(row));
+  const firstSync = await saveGoogleResult(lease, async (client) => {
+    const inserted = await client.query(`INSERT INTO google_workspace_sheet_rows(application_item_id,exam_round_id,spreadsheet_row)
+      VALUES($1,$2,$3) ON CONFLICT(application_item_id) DO NOTHING`,
+    [row.application_item_id, row.exam_round_id, result.rowNumber]);
+    if (!inserted.rowCount) {
+      await client.query(`UPDATE google_workspace_sheet_rows SET exam_round_id=$2,spreadsheet_row=$3,synced_at=now()
+        WHERE application_item_id=$1`, [row.application_item_id, row.exam_round_id, result.rowNumber]);
+    }
+    await client.query('UPDATE google_workspace_spreadsheets SET updated_at=now() WHERE drive_file_id=$1', [spreadsheetId]);
+    return inserted.rowCount > 0;
+  });
+  if (lease && firstSync && row.approved_at) recordMetric('approval_to_sheets_ms', Date.now() - new Date(row.approved_at).getTime());
   return result.outcome;
 }
 
 async function withSheetYearLock(year, work) {
-  const client = await getPool().connect();
+  const client = createDatabaseClient();
   const key = `ocec-google-sheet-year-${year}`;
   try {
+    await client.connect();
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
     return await work();
   } finally {
-    await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]).catch(() => {});
-    client.release();
+    await client.end().catch(() => {});
   }
 }
 
-async function syncSheetRow(row) {
-  return withSheetYearLock(row.academic_year, async () => {
-    const workbook = await ensureSpreadsheetAndTab({ id: row.exam_round_id, year: row.academic_year, short_name: row.short_name, round_type: row.round_type });
-    const outcome = await writeApplicationItem(workbook.spreadsheetId, workbook.title, row);
-    await getPool().query('UPDATE google_workspace_spreadsheets SET updated_at=now() WHERE drive_file_id=$1', [workbook.spreadsheetId]);
+async function syncSheetRow(applicationItemId, year, { lease = null, includeSubmittedNonRejected = false } = {}) {
+  return withSheetYearLock(year, async () => {
+    const [row] = await applicationRowsForSheets(applicationItemId, { includeSubmittedNonRejected });
+    if (!row) return { skipped: true, reason: 'Application item is not approved or no longer exists' };
+    const workbook = await ensureSpreadsheetAndTab({ id: row.exam_round_id, year: row.academic_year, short_name: row.short_name, round_type: row.round_type }, lease);
+    const outcome = await writeApplicationItem(workbook.spreadsheetId, workbook.title, row, lease);
     return { outcome, spreadsheetUrl: workbook.spreadsheet_url, tab: workbook.title };
   });
 }
 
-export async function syncGoogleWorkspaceSheetItem(applicationItemId) {
+export async function syncGoogleWorkspaceSheetItem(applicationItemId, lease = null) {
   const connection = await getConnection();
   if (!connection) throw new Error('Connect a Google account before syncing Sheets');
-  const rows = await applicationRowsForSheets(applicationItemId);
-  if (!rows.length) return { skipped: true, reason: 'Application item is not approved or no longer exists' };
-  const result = await syncSheetRow(rows[0]);
+  const { rows } = await getPool().query(`SELECT r.year
+    FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.id=$1`, [applicationItemId]);
+  if (!rows.length) return { skipped: true, reason: 'Application item does not exist' };
+  const result = await syncSheetRow(applicationItemId, rows[0].year, { lease });
   return { applicationItemId, ...result };
 }
 
@@ -808,7 +862,7 @@ function manualReviewError(message) {
   return error;
 }
 
-export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNumber = null) {
+export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNumber = null, lease = null) {
   const payload = jobOrExamRoundId && typeof jobOrExamRoundId === 'object'
     ? jobOrExamRoundId
     : { examRoundId: jobOrExamRoundId, spreadsheetRow: legacyRowNumber };
@@ -868,7 +922,7 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
     );
 
     const outcome = await clearApplicationSheetRowByItemId(
-      googleRequest,
+      workerGoogleRequest(lease),
       tab.drive_file_id,
       tab.title,
       applicationItemId,
@@ -878,9 +932,10 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
         hasVerifiedClearEvidence: priorCleared.rowCount > 0,
       },
     );
-    await getPool().query('DELETE FROM google_workspace_sheet_rows WHERE application_item_id=$1', [applicationItemId]);
-    if (outcome.cleared) {
-      await getPool().query(
+    await saveGoogleResult(lease, async (client) => {
+      await client.query('DELETE FROM google_workspace_sheet_rows WHERE application_item_id=$1', [applicationItemId]);
+      if (!outcome.cleared) return;
+      await client.query(
         `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, after_data)
          VALUES(NULL, 'google_sheet_row_clear', $1, 'cleared', $2)`,
         [
@@ -899,8 +954,8 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
           },
         ],
       );
-      await getPool().query('UPDATE google_workspace_spreadsheets SET updated_at=now() WHERE academic_year=$1', [tab.academic_year]);
-    }
+      await client.query('UPDATE google_workspace_spreadsheets SET updated_at=now() WHERE academic_year=$1', [tab.academic_year]);
+    });
     return { ...outcome, examRoundId, spreadsheetUrl: tab.spreadsheet_url };
   });
 }
@@ -911,7 +966,8 @@ export async function syncGoogleWorkspaceSheets() {
   const rows = await applicationRowsForSheets();
   const counters = { inserted: 0, updated: 0, spreadsheets: {}, tabs: {} };
   for (const row of rows) {
-    const result = await syncSheetRow(row);
+    const result = await syncSheetRow(row.application_item_id, row.academic_year);
+    if (result.skipped) continue;
     counters.spreadsheets[row.academic_year] = result.spreadsheetUrl;
     counters.tabs[row.exam_round_id] = result.tab;
     counters[result.outcome] += 1;
@@ -992,7 +1048,9 @@ async function sourceSheetRowsForMock(rows) {
   }
   const sourceRows = new Map();
   for (const [roundId, roundRows] of byRound) {
-    for (const row of roundRows) await syncSheetRow(row);
+    for (const row of roundRows) {
+      await syncSheetRow(row.application_item_id, row.academic_year, { includeSubmittedNonRejected: true });
+    }
     const location = await getPool().query(`SELECT t.title,s.drive_file_id FROM google_workspace_sheet_tabs t
       JOIN google_workspace_spreadsheets s USING(academic_year) WHERE t.exam_round_id=$1`, [roundId]);
     if (!location.rowCount) throw new Error('Application source sheet is not available');

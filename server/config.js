@@ -85,6 +85,17 @@ export function validateStartupConfig(env = process.env) {
     const keyError = parseEncryptionKey(env.GOOGLE_INTEGRATION_ENCRYPTION_KEY);
     if (keyError) errors.push(keyError);
   }
+  if (env.PORTAL_STAGED_UPLOADS_ENABLED === 'true' && !(isTest && env.PORTAL_BUCKET_MOCK_DIR)) {
+    const bucketKeys = [
+      ['PORTAL_BUCKET_ENDPOINT', 'AWS_ENDPOINT_URL'],
+      ['PORTAL_BUCKET_NAME', 'AWS_S3_BUCKET_NAME'],
+      ['PORTAL_BUCKET_ACCESS_KEY_ID', 'AWS_ACCESS_KEY_ID'],
+      ['PORTAL_BUCKET_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'],
+    ];
+    for (const [key, alias] of bucketKeys) {
+      if (!env[key] && !env[alias]) errors.push(`${key} is required when staged uploads are enabled`);
+    }
+  }
 
   if (isProduction) {
     const requiredProd = [

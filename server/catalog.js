@@ -144,6 +144,8 @@ async function loadCatalogWithClient(client) {
   catalogCenters.unshift({ ...DEFAULT_CENTER_CATALOG[0], id: onlineCenter?.id || DEFAULT_CENTER_CATALOG[0].id });
 
   return {
+    progressionResultsPublished: publishedSourceRes.rows.some((row) => row.round_type === 'HEAT'
+      || (row.competition_id === 'bbb' && row.round_type === 'FINAL')),
     competitions: competitions.rows.map((row) => ({
       id: row.id,
       short: row.short_name,

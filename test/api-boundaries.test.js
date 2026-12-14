@@ -9,6 +9,7 @@ test('admin and account data routes reject anonymous requests', async () => {
   const routes = [
     ['GET', '/api/applications/mine'],
     ['GET', '/api/admin/applications'],
+    ['GET', '/api/admin/applications/events'],
     ['GET', '/api/admin/results'],
     ['GET', '/api/admin/final-ids'],
     ['GET', '/api/admin/google-workspace/status'],

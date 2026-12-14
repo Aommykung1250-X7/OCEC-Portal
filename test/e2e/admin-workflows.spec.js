@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import readXlsxFile from 'read-excel-file/node';
 import { closeFixtures, createPastPaperFixture, createReviewFixture, createSchoolFinalFixture, replacementTokenFor } from './fixtures.js';
@@ -86,8 +87,9 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   }
 });
 
-test('review queue keeps a long list of pending and approved applications inside a 320px viewport', async ({ page }) => {
-  const fixtures = await Promise.all(Array.from({ length: 14 }, () => createReviewFixture()));
+test('review queue keeps both pages of pending and approved applications inside a 320px viewport', async ({ page }) => {
+  const schoolName = `Mobile Queue ${randomUUID()}`;
+  const fixtures = await Promise.all(Array.from({ length: 14 }, () => createReviewFixture({ schoolName })));
   await adminPage(page, fixtures[0].id);
 
   for (const fixture of fixtures.slice(0, 2)) {
@@ -104,26 +106,31 @@ test('review queue keeps a long list of pending and approved applications inside
   }
 
   await page.reload();
-  const fixtureRows = fixtures.map((fixture) => page.locator('.review-list-item').filter({ hasText: fixture.firstName }));
-  for (const [index, row] of fixtureRows.entries()) {
-    await expect(row).toHaveCount(1);
-    await expect(row.locator('.review-status-avatar')).toHaveAttribute(
-      'aria-label',
-      index < 2 ? 'ยืนยันใบสมัคร' : 'มีรายการชำระเงินรอตรวจสอบ',
-    );
-  }
   await page.setViewportSize({ width: 320, height: 800 });
-  const list = page.locator('.review-list');
-  expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight)).toBeTruthy();
-  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(pageWidth).toBeLessThanOrEqual(320);
-  for (const row of fixtureRows) {
-    const box = await row.boundingBox();
-    expect(box).not.toBeNull();
-    if (!box) throw new Error('Review row has no visible bounds');
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  const queue = page.locator('.review-queue');
+  await queue.getByRole('textbox').fill(schoolName);
+  await expect(queue.locator('.review-queue-head')).toContainText('14 จาก');
+  const seen = new Set();
+  for (const [number, count] of [[1, 10], [2, 4]]) {
+    const pageButton = queue.getByRole('button', { name: `หน้า ${number}`, exact: true });
+    if (number === 2) await pageButton.click();
+    await expect(pageButton).toHaveAttribute('aria-current', 'page');
+    await expect(queue.locator('.review-list-item')).toHaveCount(count);
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(pageWidth).toBeLessThanOrEqual(320);
+    for (const [index, fixture] of fixtures.entries()) {
+      const row = queue.locator('.review-list-item').filter({ hasText: fixture.firstName });
+      if (!(await row.count())) continue;
+      expect(seen.has(fixture.id)).toBe(false);
+      seen.add(fixture.id);
+      await expect(row.locator('.review-status-avatar')).toHaveAttribute('aria-label', index < 2 ? 'ยืนยันใบสมัคร' : 'มีรายการชำระเงินรอตรวจสอบ');
+      const box = await row.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+    }
   }
+  expect(seen.size).toBe(fixtures.length);
 });
 
 test('admin can reject with reason and applicant receives same reason by email', async ({ page }) => {

@@ -1,24 +1,25 @@
 import { expect, test } from '@playwright/test';
+import pg from 'pg';
 import { approveApplicationFixture, closeFixtures, createReviewFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
-for (const { roundType, kind, label } of [
-  { roundType: 'HEAT', kind: 'Heat', label: 'BBB HEAT ROUND' },
-  { roundType: 'FINAL', kind: 'Final', label: 'BBB FINAL ROUND' },
-  { roundType: 'FINAL_X', kind: 'Final', label: 'BBB FINAL X' },
+for (const { roundType, label } of [
+  { roundType: 'HEAT', label: 'BBB HEAT ROUND' },
+  { roundType: 'FINAL', label: 'BBB FINAL ROUND' },
+  { roundType: 'FINAL_X', label: 'BBB FINAL X' },
 ]) {
   test(`admin review queue labels ${roundType} from the competition round type`, async ({ page }) => {
-    const fixture = await createReviewFixture();
-    await page.route('**/api/admin/applications', async (route) => {
-      const response = await route.fetch();
-      const payload = await response.json();
-      const application = payload.applications.find(({ id }) => id === fixture.id);
-      delete application.roundType;
-      application.kind = kind;
-      application.competitions[0].roundType = roundType;
-      await route.fulfill({ response, json: payload });
-    });
+    const roundId = roundType === 'HEAT' ? 'bbb-heat-2569' : `bbb-review-${roundType.toLowerCase()}`;
+    if (roundType !== 'HEAT') {
+      const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await db.connect();
+      try {
+        await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,active)
+          VALUES($1,'bbb','BBB','2569',$2,true) ON CONFLICT (id) DO NOTHING`, [roundId, roundType]);
+      } finally { await db.end(); }
+    }
+    const fixture = await createReviewFixture({ roundId });
     await page.goto(`/api/auth/google/start?returnTo=/portal-admin/applications/${fixture.id}&testPersona=admin`);
     const roundFilter = page.getByRole('combobox', { name: 'รายการสอบและรอบสอบ' });
     await roundFilter.selectOption({ label: `${label} 2026` });
@@ -56,10 +57,10 @@ test('admin review gives email and school equal space and uses a smaller search 
 
 test('admin exam details show the round title and labeled fields without stray paper separators', async ({ page }) => {
   const fixture = await createReviewFixture();
-  await page.route('**/api/admin/applications', async (route) => {
+  await page.route(`**/api/admin/applications/${fixture.id}`, async (route) => {
     const response = await route.fetch();
     const payload = await response.json();
-    const application = payload.applications.find(({ id }) => id === fixture.id);
+    const { application } = payload;
     Object.assign(application.competitions[0], { short: 'HKIMO', name: 'Hong Kong International Mathematical Olympiad' });
     application.pastPapers = [
       { id: 'current', title: 'HKIMO Past Papers - 2026', detail: '—', name: 'HKIMO Past Papers - 2026 — —', fee: 300 },
@@ -163,10 +164,9 @@ test('admin sidebar 3-level review menu starts collapsed, expands independently 
   const examRoundSelect = queue.getByLabel('รายการสอบและรอบสอบ');
   await expect(searchInput).toBeVisible();
   await expect(examRoundSelect).toBeVisible();
-  const dropdownTexts = await examRoundSelect.locator('option').allTextContents();
-  expect(dropdownTexts).toContain('ทั้งหมด');
-  expect(dropdownTexts).toContain('BBB HEAT ROUND 2026');
-  expect(dropdownTexts).toContain('HKISO HEAT ROUND 2026');
+  await expect(examRoundSelect.locator('option')).toContainText(['ทั้งหมด']);
+  await expect(examRoundSelect.locator('option').filter({ hasText: 'BBB HEAT ROUND 2026' })).toHaveCount(1);
+  await expect(examRoundSelect.locator('option').filter({ hasText: 'HKISO HEAT ROUND 2026' })).toHaveCount(1);
 
   // Expand desktop sidebar -> "ตรวจใบสมัคร" must start COLLAPSED
   await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();

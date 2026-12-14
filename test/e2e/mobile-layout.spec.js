@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
-import { closeFixtures, createReviewFixture, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, createReviewFixture, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
 
 const widths = [320, 390, 430];
-test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
 
 async function verifyMobileWidths(page, testInfo, target, label, verify) {

@@ -11,6 +11,7 @@ import {
   getApplicationRoundType,
 } from "../applications/applicationUtils.js";
 import { DemoTransferSlip, ReviewRejectDialog, ReviewSlipDialog } from "./ReviewDialogs.jsx";
+import { useAdminReviewQueue } from "./useAdminReviewQueue.js";
 
 function getAdminReviewExamLabel(item) {
   const competitionNames = (item.competitions || []).map((competition) => competition.short || competition.name).filter(Boolean);
@@ -22,48 +23,26 @@ function getAdminReviewExamLabel(item) {
   return `${title} · ${format}`;
 }
 
-function formatReviewRoundLabel(roundType, kind) {
-  const normalized = String(roundType || "").trim().toUpperCase();
-  if (normalized === "FINAL_X") return "FINAL X";
-  if (normalized === "FINAL") return "FINAL";
-  if (normalized === "HEAT") return "HEAT";
-  const fallback = String(kind || "").trim().toUpperCase();
-  return fallback || "HEAT";
+function ReviewPagination({ page, pages, onPageChange }) {
+  if (pages < 2) return null;
+  const first = Math.max(1, Math.min(page - 2, pages - 4));
+  const last = Math.min(pages, first + 4);
+  const numbers = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  if (first > 1) numbers.unshift(1, ...(first > 2 ? ["ก่อนหน้า"] : []));
+  if (last < pages) numbers.push(...(last < pages - 1 ? ["ถัดไป"] : []), pages);
+  return <nav aria-label="หน้าใบสมัคร" className="flex flex-wrap justify-center gap-1 border-t border-[#e8eef8] px-2 py-2.5">
+    {numbers.map((number) => typeof number === "number"
+      ? <button key={number} type="button" aria-label={`หน้า ${number}`} aria-current={page === number ? "page" : undefined} onClick={() => onPageChange(number)} disabled={page === number} className={`min-h-9 min-w-8 rounded-md border px-1.5 text-xs font-semibold ${page === number ? "border-[#1d39a8] bg-[#1d39a8] text-white" : "border-[#e2e8f4] bg-white text-[#1d39a8] hover:bg-[#eef3fc]"}`}>{number}</button>
+      : <span key={number} aria-hidden="true" className="self-center px-0.5 text-xs text-[#5a6782]">…</span>)}
+  </nav>;
 }
 
-function getApplicationExamRoundOptions(item) {
-  const year = String(item?.year || "").trim();
-  const competitions = item?.competitions || [];
-  if (competitions.length) {
-    return competitions
-      .map((competition) => {
-        const short = String(competition?.short || competition?.name || competition?.id || "").trim();
-        if (!short) return null;
-        const roundLabel = formatReviewRoundLabel(competition?.roundType, item?.kind);
-        return {
-          key: `${short.toLocaleUpperCase("en")}|${roundLabel}|${year}`,
-          label: formatCompetitionRoundTitle(short, { round: roundLabel, year }),
-          year,
-        };
-      })
-      .filter(Boolean);
-  }
-  const fallbackExam = String(item?.exam || "").trim();
-  if (!fallbackExam) return [];
-  const roundLabel = formatReviewRoundLabel("", item?.kind);
-  return [{
-    key: `${fallbackExam.toLocaleUpperCase("en")}|${roundLabel}|${year}`,
-    label: formatCompetitionRoundTitle(fallbackExam, { round: roundLabel, year }),
-    year,
-  }];
-}
-
-export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onDelete, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled }) {
-  const hasUnreviewedPayment = (item) => (item.paymentRecords || []).some((payment) => payment.status === "pending");
-  const pendingApps = applications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item));
-  const [selectedId, setSelectedId] = useState(activeApplicationId || pendingApps[0]?.id || applications[0]?.id || "");
+export function AdminReviewPage({ sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onDelete, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled, mutationVersion }) {
   const [search, setSearch] = useState("");
   const [examRoundFilter, setExamRoundFilter] = useState("all");
+  const { queue, examRounds, pendingTotal, error, page, selectedId, selected, detailError, select, changePage, retry } = useAdminReviewQueue({
+    source: sourceFilter, status: statusFilter, examRound: examRoundFilter, search, initialApplicationId: activeApplicationId, mutationVersion,
+  });
   const [slipPreviewOpen, setSlipPreviewOpen] = useState(false);
   const [loadedSlip, setLoadedSlip] = useState(null);
   const [selectedPaymentId, setSelectedPaymentId] = useState("");
@@ -71,41 +50,24 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const [deleteApplicationId, setDeleteApplicationId] = useState("");
   const [deleteReason, setDeleteReason] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const sourceApplications = sourceFilter === "all"
-    ? applications
-    : applications.filter((item) => sourceFilter === "school" ? item.source === "school" : item.source !== "school");
-  const matchesStatusFilter = (item) => statusFilter === "all"
-    || (statusFilter === "pending" ? item.status === "pending" || hasUnreviewedPayment(item) : item.status === statusFilter && !hasUnreviewedPayment(item));
-  const scopedApplications = sourceApplications.filter(matchesStatusFilter);
-  const examRoundOptions = [...new Map(
-    applications.flatMap((item) => getApplicationExamRoundOptions(item).map((option) => [option.key, option])),
-  ).values()].sort((left, right) => {
+  const examRoundOptions = examRounds.map((option) => ({
+    ...option, label: formatCompetitionRoundTitle(option.short, option),
+  })).sort((left, right) => {
     const yearDelta = compareCompetitionYearsDescending(left.year, right.year);
     return yearDelta || left.label.localeCompare(right.label, "en");
   });
-  const filteredApplications = scopedApplications.filter((item) => {
-    const query = search.trim().toLowerCase();
-    const applicationNumber = `OC-${item.year}-${String(item.id || "").toUpperCase()}`;
-    const competitionTerms = (item.competitions || []).flatMap((competition) => [competition.short, competition.name, competition.subject, competition.examNumber]).filter(Boolean);
-    const matchesSearch = !query || [item.candidate, item.id, applicationNumber, item.school, item.contactEmail, item.heatId, item.finalId, item.exam, item.year, ...competitionTerms].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
-    const matchesExamRound = examRoundFilter === "all"
-      || getApplicationExamRoundOptions(item).some((option) => option.key === examRoundFilter);
-    return matchesSearch && matchesExamRound;
-  });
-  const selected = filteredApplications.find((item) => item.id === selectedId) || filteredApplications[0];
-  const rejectTarget = applications.find((item) => item.id === rejectApplicationId);
-  const deleteTarget = applications.find((item) => item.id === deleteApplicationId);
-  const selectedSchoolBatch = selected?.batchId ? schoolBatches.find((item) => item.id === selected.batchId) : null;
+  const rejectTarget = selected?.id === rejectApplicationId ? selected : null;
+  const deleteTarget = selected?.id === deleteApplicationId ? selected : null;
   const paymentRecords = selected?.paymentRecords || [];
   const selectedPayment = paymentRecords.find((payment) => payment.id === selectedPaymentId) || paymentRecords[0] || null;
-  const slipMetadata = paymentRecords.length ? selectedPayment?.slipFile || null : selectedSchoolBatch?.paymentSlipFile || selected?.slipFile || null;
+  const slipMetadata = paymentRecords.length ? selectedPayment?.slipFile || null : selected?.slipFile || null;
   const selectedSlipKey = `${selected?.id || ""}:${selectedPayment?.id || ""}:${slipMetadata?.id || ""}:${slipMetadata?.version || ""}`;
   const selectedSlipFile = slipMetadata?.dataUrl ? slipMetadata : loadedSlip?.key === selectedSlipKey ? loadedSlip : slipMetadata;
   const selectedSlipDataUrl = selectedSlipFile?.dataUrl || "";
   const selectedSlipType = selectedSlipFile?.type || slipMetadata?.type || "";
   const isPdfSlip = selectedSlipType === "application/pdf";
   const canOpenPdfDialog = Boolean(backendEnabled && isPdfSlip && slipMetadata?.url);
-  const selectedSlipFileName = selectedSlipFile?.name || selectedSchoolBatch?.paymentSlipFileName || selected?.slipFileName || (backendEnabled ? "ไม่พบไฟล์หลักฐานการชำระเงิน" : `payment-slip-${selected?.id || "application"}.pdf`);
+  const selectedSlipFileName = selectedSlipFile?.name || selected?.slipFileName || (backendEnabled ? "ไม่พบไฟล์หลักฐานการชำระเงิน" : `payment-slip-${selected?.id || "application"}.pdf`);
   const [slipLoading, setSlipLoading] = useState(false);
   const [slipLoadError, setSlipLoadError] = useState("");
   const [approving, setApproving] = useState(false);
@@ -114,7 +76,6 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const hasLoadedSlip = !backendEnabled || Boolean(selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
   const pendingAdditionalPayment = selected?.status === "confirmed" && selectedPayment?.status === "pending";
   const canApproveSlip = (selected?.status === "pending" || pendingAdditionalPayment) && !selected?.slipIssue && hasLoadedSlip;
-  const pendingCount = applications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item)).length;
   const sourceHeading = sourceFilter === "school" ? "สมัครแบบโรงเรียน" : sourceFilter === "self" ? "สมัครแบบบุคคล" : "ใบสมัครทั้งหมด";
   const statusHeading = statusFilter === "pending" ? "รอตรวจสอบ" : statusFilter === "confirmed" ? "ยืนยันแล้ว" : "ทั้งหมด";
   const fmtMoney = (value) => `฿${Number(value || 0).toLocaleString()}`;
@@ -123,7 +84,7 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   const candidateExamNumber = selected?.kind === "Final" ? selected?.finalId : selected?.heatId;
   const expectedTransferAmount = selectedPayment
     ? Number(selectedPayment.expectedAmount || 0)
-    : selectedSchoolBatch ? Number(selectedSchoolBatch.invoiceTotal || 0) : Number(selected?.totalPayment || 0);
+    : selected?.batchId ? Number(selected.invoiceTotal || 0) : Number(selected?.totalPayment || 0);
   const submittedDate = selected?.submitted ? new Date(selected.submitted) : null;
   const submittedAtISO = submittedDate && Number.isFinite(submittedDate.getTime()) ? submittedDate.toISOString() : "";
   const submittedAtLabel = submittedAtISO
@@ -131,13 +92,9 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
     : String(selected?.submitted || "ไม่ระบุ");
 
   useEffect(() => {
-    if (activeApplicationId) setSelectedId(activeApplicationId);
-  }, [activeApplicationId]);
-
-  useEffect(() => {
     setSlipPreviewOpen(false);
     setSelectedPaymentId("");
-  }, [selected?.id]);
+  }, [selectedId]);
 
   useEffect(() => {
     setLoadedSlip(null);
@@ -207,17 +164,17 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
   }
   return (
     <div className="page-stack">
-      <PageHeading title="ตรวจใบสมัคร" action={<span className="queue-indicator"><span />รอตรวจสอบ {pendingCount} ใบ</span>} />
+      <PageHeading title="ตรวจใบสมัคร" action={<span className="queue-indicator" role="status" aria-label={`รอตรวจสอบทั้งหมด ${pendingTotal} ใบ`}><span />รอตรวจสอบ {pendingTotal} ใบ</span>} />
       <div className="review-layout grid min-w-0 grid-cols-[308px_minmax(0,1fr)] items-start gap-[17px] max-[1020px]:grid-cols-[265px_minmax(0,1fr)] max-[800px]:grid-cols-1">
         <section className="surface review-queue min-w-0 overflow-hidden">
           <div className="review-queue-head flex items-center justify-between px-[15px] pb-[10px] pt-[15px]">
             <div>
               <h2 className="m-0 text-[16px] font-semibold text-[#0f1b44]">{sourceHeading}</h2>
-              <p className="mb-0 mt-[3px] text-xs text-[#5a6782]">{statusHeading} · {filteredApplications.length} จาก {scopedApplications.length} รายการ</p>
+              <p className="mb-0 mt-[3px] text-xs text-[#5a6782]">{statusHeading}{queue ? ` · ${queue.total} จาก ${queue.scopedTotal} รายการ` : ''}</p>
             </div>
-            <span className="queue-pill grid h-[25px] min-w-[25px] place-items-center rounded-[7px] bg-[#fff4d9] px-1.5 text-xs font-bold text-[#8a5610]" title={`รอตรวจสอบ ${scopedApplications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item)).length} รายการ`}>{scopedApplications.filter((item) => item.status === "pending" || hasUnreviewedPayment(item)).length}</span>
+            {queue ? <span className="queue-pill grid h-[25px] min-w-[25px] place-items-center rounded-[7px] bg-[#fff4d9] px-1.5 text-xs font-bold text-[#8a5610]" title={`รอตรวจสอบ ${queue.pendingInScope} รายการ`}>{queue.pendingInScope}</span> : null}
           </div>
-          <label className="input-with-icon review-search mx-[11px] mb-[9px]"><Icon name="search" /><input className="min-h-9 text-xs" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="ค้นหาชื่อ โรงเรียน หรือเลขประจำตัวสอบ" /></label>
+          <label className="input-with-icon review-search mx-[11px] mb-[9px]"><Icon name="search" /><input className="min-h-9 text-xs" value={search} maxLength={255} onChange={(event) => setSearch(event.target.value)} placeholder="ค้นหาชื่อ โรงเรียน หรือเลขประจำตัวสอบ" /></label>
           <div className="review-filter-selects grid-cols-1">
             <label>
               <span>รายการสอบและรอบสอบ</span>
@@ -229,17 +186,20 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
               </select>
             </label>
           </div>
-          <div className="review-list grid max-h-[calc(11*82px)] overflow-y-auto overscroll-contain [scrollbar-width:thin]">
-            {filteredApplications.map((item) => (
-              <button className={`review-list-item flex min-h-[82px] w-full items-center gap-2 border-0 border-t border-[#e8eef8] bg-white px-[11px] py-[9px] text-left transition-colors hover:bg-[#f6f9ff] ${selected?.id === item.id ? "review-list-selected" : ""}`} key={item.id} onClick={() => setSelectedId(item.id)}>
-                <span className={`review-status-avatar ${item.status === "confirmed" && !hasUnreviewedPayment(item) ? "review-status-avatar-confirmed" : item.slipIssue ? "review-status-avatar-issue" : "review-status-avatar-pending"}`} title={hasUnreviewedPayment(item) ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"} aria-label={hasUnreviewedPayment(item) ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"}>
-                  <Icon name={item.status === "confirmed" && !hasUnreviewedPayment(item) ? "check" : item.slipIssue ? "info" : "clock"} size={16} />
+          <div className="review-list grid max-h-[calc(11*82px)] overflow-y-auto overscroll-contain [scrollbar-width:thin]" aria-busy={!queue && !error}>
+            {queue?.applications.map((item) => (
+              <button className={`review-list-item flex min-h-[82px] w-full items-center gap-2 border-0 border-t border-[#e8eef8] bg-white px-[11px] py-[9px] text-left transition-colors hover:bg-[#f6f9ff] ${selectedId === item.id ? "review-list-selected" : ""}`} key={item.id} onClick={() => select(item.id)}>
+                <span className={`review-status-avatar ${item.status === "confirmed" && !item.hasPendingPayment ? "review-status-avatar-confirmed" : item.slipIssue ? "review-status-avatar-issue" : "review-status-avatar-pending"}`} title={item.hasPendingPayment ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"} aria-label={item.hasPendingPayment ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"}>
+                  <Icon name={item.status === "confirmed" && !item.hasPendingPayment ? "check" : item.slipIssue ? "info" : "clock"} size={16} />
                 </span>
-                <span className="review-list-copy flex min-w-0 flex-1 flex-col gap-[3px]"><strong className="truncate text-[13px] text-[#0f1b44]">{item.candidate}</strong><small className="truncate text-xs text-[#5a6782]">{getAdminReviewExamLabel(item)}</small><small className="truncate text-xs text-[#5a6782]">{item.source === "school" ? "ส่งผ่านโรงเรียน" : "สมัครด้วยตนเอง"} · {(item.competitions || []).length} รายการ · {fmtMoney(item.totalPayment)}</small>{hasUnreviewedPayment(item) && item.status === "confirmed" ? <small className="review-list-payment-pending truncate text-xs font-bold text-[#8a5610]">ยอดชำระเพิ่มเติมอยู่ระหว่างตรวจสอบ</small> : null}</span>
+                <span className="review-list-copy flex min-w-0 flex-1 flex-col gap-[3px]"><strong className="truncate text-[13px] text-[#0f1b44]">{item.candidate}</strong><small className="truncate text-xs text-[#5a6782]">{getAdminReviewExamLabel(item)}</small><small className="truncate text-xs text-[#5a6782]">{item.source === "school" ? "ส่งผ่านโรงเรียน" : "สมัครด้วยตนเอง"} · {(item.competitions || []).length} รายการ · {fmtMoney(item.totalPayment)}</small>{item.hasPendingPayment && item.status === "confirmed" ? <small className="review-list-payment-pending truncate text-xs font-bold text-[#8a5610]">ยอดชำระเพิ่มเติมอยู่ระหว่างตรวจสอบ</small> : null}</span>
               </button>
             ))}
-            {!filteredApplications.length ? <div className="review-empty-filter"><Icon name="search" /><strong>ไม่พบใบสมัคร</strong><span>โปรดปรับคำค้นหาหรือตัวกรอง</span></div> : null}
+            {error ? <div className="review-empty-filter" role="alert"><Icon name="info" /><strong>{error}</strong><Button variant="outline" onClick={retry}>ลองอีกครั้ง</Button></div>
+              : !queue ? <div className="review-empty-filter" role="status">กำลังโหลดใบสมัคร…</div>
+                : !queue.applications.length ? <div className="review-empty-filter"><Icon name="search" /><strong>ไม่พบใบสมัคร</strong><span>โปรดปรับคำค้นหาหรือตัวกรอง</span></div> : null}
           </div>
+          {queue ? <ReviewPagination page={page} pages={Math.ceil(queue.total / queue.pageSize)} onPageChange={changePage} /> : null}
         </section>
         {selected ? (
           <section className="surface review-detail min-w-0 max-h-none gap-0 overflow-visible p-[14px] min-[801px]:px-[18px] min-[801px]:py-4">
@@ -363,12 +323,12 @@ export function AdminReviewPage({ applications, schoolBatches = [], sourceFilter
                 {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>แจ้งปัญหาสลิป</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
                 <div className="review-decision-buttons grid w-full max-w-[360px] grid-cols-2 gap-2 max-[800px]:max-w-full">
                   <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" || selected.status === "rejected" ? "col-start-2" : ""}`} icon="check" disabled={!canApproveSlip || approving} onClick={approveSelectedApplication} title={!hasLoadedSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{approving ? "กำลังอนุมัติ…" : pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
-                  {selected.status !== "confirmed" && selected.status !== "rejected" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={() => setRejectApplicationId(selected.id)}>ไม่อนุมัติใบสมัคร</Button> : null}
+                  {selected.status !== "confirmed" && selected.status !== "rejected" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setRejectApplicationId(selected.id); }}>ไม่อนุมัติใบสมัคร</Button> : null}
                 </div>
               </div>
             </div>
           </section>
-        ) : <div className="surface empty-state">เลือกใบสมัครเพื่อดูรายละเอียด</div>}
+        ) : <div className="surface empty-state">{detailError ? <><strong role="alert">{detailError}</strong><Button variant="outline" onClick={retry}>ลองอีกครั้ง</Button></> : selectedId ? <span role="status">กำลังโหลดรายละเอียดใบสมัคร…</span> : "เลือกใบสมัครเพื่อดูรายละเอียด"}</div>}
       </div>
       {slipPreviewOpen && selected ? <ReviewSlipDialog key={selected.id} backendEnabled={backendEnabled} application={selected} amount={expectedTransferAmount} fileName={selectedSlipFileName} dataUrl={selectedSlipDataUrl} fileType={selectedSlipType} loading={slipLoading} loadError={slipLoadError} onClose={() => setSlipPreviewOpen(false)} /> : null}
       {rejectTarget ? <ReviewRejectDialog key={rejectTarget.id} application={rejectTarget} onReject={onReject} onClose={() => setRejectApplicationId("")} /> : null}

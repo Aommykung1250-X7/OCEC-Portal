@@ -68,7 +68,14 @@ async function readResultBatch(client, batchId) {
   };
 }
 
-export async function listAdminResultWorkflows() {
+export async function listAdminResultWorkflows({ summary = false } = {}) {
+  if (summary) {
+    const { rows } = await getPool().query(`SELECT DISTINCT ON (b.exam_round_id) b.exam_round_id,
+        (SELECT count(*)::int FROM result_import_rows ir WHERE ir.batch_id=b.id AND ir.match_status <> 'matched') AS "issueCount"
+      FROM result_import_batches b WHERE b.status IN ('published','draft')
+      ORDER BY b.exam_round_id, CASE b.status WHEN 'published' THEN 0 ELSE 1 END, b.created_at DESC`);
+    return Object.fromEntries(rows.map(({ exam_round_id, issueCount }) => [exam_round_id, { issueCount }]));
+  }
   const batches = await getPool().query(`SELECT DISTINCT ON (exam_round_id) id,exam_round_id
     FROM result_import_batches
     WHERE status IN ('published','draft')
@@ -496,6 +503,16 @@ export async function listPublishedResults(filters = {}) {
   const conditions = [activePublishedResultGuard];
   const params = [];
 
+  if (filters.ownerId) {
+    params.push(filters.ownerId);
+    conditions.push(`a.owner_user_id=$${params.length} AND a.deleted_at IS NULL`);
+  }
+
+  if (filters.applicationId) {
+    params.push(filters.applicationId);
+    conditions.push(`a.id=$${params.length}`);
+  }
+
   if (filters.examRoundId) {
     params.push(filters.examRoundId);
     conditions.push(`${targetIdExpr}=$${params.length}`);
@@ -811,6 +828,23 @@ async function latestFinalBatch(roundId, batchId = null, client = getPool()) {
 
 export async function getFinalIdImport(roundId) { return latestFinalBatch(roundId); }
 
+async function getEligibleFinalIdCandidates(client, roundId) {
+  const { rows } = await client.query(`SELECT ai.id AS application_item_id,g.label AS grade,ap.school_name,
+      concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS candidate_name
+    FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
+    JOIN grade_catalog g ON g.id=ai.grade_id
+    WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL AND EXISTS (
+      SELECT 1 FROM final_invitations fi
+      JOIN results source_result ON source_result.application_item_id=fi.heat_application_item_id AND source_result.eligible_for_final=true
+      WHERE fi.final_exam_round_id=ai.exam_round_id AND fi.claimed_application_id=a.id
+    )`, [roundId]);
+  return rows;
+}
+
+export async function listEligibleFinalIdApplicationItems(roundId) {
+  return (await getEligibleFinalIdCandidates(getPool(), roundId)).map(({ application_item_id }) => application_item_id);
+}
+
 export async function importFinalIds(examRoundId, fileName, inputRows, adminId) {
   if (!Array.isArray(inputRows) || !inputRows.length || inputRows.length > 20000) throw fail('จำนวนแถวเลขประจำตัวสอบ Final ต้องอยู่ระหว่าง 1 ถึง 20,000 แถว');
   const rows = inputRows.map((row) => ({ candidateNo: clean(row.candidateNo ?? row.examNumber, 80), grade: clean(row.grade, 120), school: clean(row.schoolName ?? row.school, 255), candidate: clean(row.candidateName ?? row.candidate, 255) }));
@@ -825,19 +859,10 @@ export async function importFinalIds(examRoundId, fileName, inputRows, adminId) 
     const duplicateIds = new Set(rows.filter((row,index) => rows.findIndex((other) => other.candidateNo === row.candidateNo) !== index).map((row) => row.candidateNo));
     const existingIds = await client.query(`SELECT exam_number FROM application_items WHERE exam_round_id=$1 AND exam_number=ANY($2::text[])`, [examRoundId,[...new Set(rows.map((row) => row.candidateNo))]]);
     const alreadyUsed = new Set(existingIds.rows.map((row) => row.exam_number));
-    const candidates = await client.query(`SELECT ai.id AS application_item_id,g.label AS grade,ap.school_name,
-        concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS candidate_name
-      FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
-      JOIN grade_catalog g ON g.id=ai.grade_id JOIN exam_rounds fr ON fr.id=ai.exam_round_id
-      WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL AND EXISTS (
-        SELECT 1 FROM final_invitations fi
-        JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
-        JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-        WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id
-      )`, [examRoundId]);
+    const candidates = await getEligibleFinalIdCandidates(client, examRoundId);
     const claimed = new Set();
     for (const [index,row] of rows.entries()) {
-      const matches = candidates.rows.filter((item) => normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalizeGradeKey(item.grade) === normalizeGradeKey(row.grade)));
+      const matches = candidates.filter((item) => normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalizeGradeKey(item.grade) === normalizeGradeKey(row.grade)));
       let item = matches.length === 1 ? matches[0] : null;
       let status = matches.length === 1 ? 'matched' : matches.length > 1 ? 'duplicate' : 'unmatched';
       let note = matches.length > 1 ? 'พบผู้สมัครมากกว่าหนึ่งใบสมัคร' : matches.length ? '' : 'ไม่พบชื่อ โรงเรียน และระดับชั้นที่ตรงกัน';
