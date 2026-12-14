@@ -21,7 +21,7 @@ CREATE FUNCTION applicant_payment_slip_name_lookup(
   first_name_en text, middle_name_en text, last_name_en text, first_name_th text, last_name_th text
 )
 RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT payment_slip_name_lookup(first_name_en || ' ' || middle_name_en || ' ' || last_name_en,
+  SELECT public.payment_slip_name_lookup(first_name_en || ' ' || middle_name_en || ' ' || last_name_en,
     coalesce(first_name_th, '') || ' ' || coalesce(last_name_th, ''), 'Applicant')
 $$;
 

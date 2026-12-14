@@ -327,6 +327,21 @@ if (!isolatedUrl) {
     t.diagnostic(JSON.stringify({ history: 10000, concurrent: 24, sameNameP95Ms: durations[Math.ceil(durations.length * 0.95) - 1] }));
   });
 
+  test('slip name lookup works with the restricted search path used by PostgreSQL index maintenance', async () => {
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL search_path = pg_catalog, pg_temp');
+      const { rows: [row] } = await client.query(
+        "SELECT public.applicant_payment_slip_name_lookup('QA', '', 'Example', '', '') AS key",
+      );
+      assert.equal(row.key, 'qa example');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   test('indexed name filtering agrees with existing filenames and falls back for other Unicode', async () => {
     for (const [firstNameEn, middleNameEn, lastNameEn] of [
       ['  QA', ' A  B ', 'Demo '], ['..A<B', 'C\\D', 'E. '], ['', '', ''], ['ชื่อ', '', 'ทดสอบ'],
