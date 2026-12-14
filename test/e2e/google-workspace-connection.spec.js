@@ -34,3 +34,26 @@ test('admin can cancel or confirm a Google Workspace disconnect and reconnect', 
   await expect(card).toContainText('เชื่อมต่อแล้ว · workspace@ocec.test');
   await expect(card.getByText('Drive พร้อมใช้งาน', { exact: true })).toBeVisible();
 });
+
+test('integration activity distinguishes Drive, Bucket and Sheets jobs and counts unfinished work', async ({ page }) => {
+  await page.route('**/api/admin/integrations/status', (route) => route.fulfill({ json: {
+    workspace: { connected: true },
+    queue: {
+      counts: [
+        { kind: 'drive.transfer_upload', status: 'running', count: 1 },
+        { kind: 'bucket.delete_upload', status: 'failed', count: 1 },
+        { kind: 'sheets.sync_item', status: 'completed', count: 1 },
+      ],
+      jobs: [
+        { id: '1', kind: 'drive.transfer_upload', status: 'running', attempts: 1 },
+        { id: '2', kind: 'bucket.delete_upload', status: 'failed', attempts: 1 },
+        { id: '3', kind: 'sheets.sync_item', status: 'completed', attempts: 1 },
+      ],
+    },
+  } }));
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/integrations/sheets&testPersona=admin');
+  await expect(page.getByText('ส่งไฟล์ไป Google Drive · กำลังดำเนินการ', { exact: true })).toBeVisible();
+  await expect(page.getByText('ลบไฟล์พักจาก Bucket · ดำเนินการไม่สำเร็จ', { exact: true })).toBeVisible();
+  await expect(page.getByText('ซิงก์ Google Sheets · ดำเนินการสำเร็จ', { exact: true })).toBeVisible();
+  await expect(page.locator('.sheets-last-sync').getByText('2 งาน', { exact: true })).toBeVisible();
+});

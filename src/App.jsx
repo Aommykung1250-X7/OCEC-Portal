@@ -866,6 +866,23 @@ function GoogleDriveConnectionCard() {
   </section>;
 }
 
+const integrationJobLabels = {
+  "gmail.send": "ส่งอีเมล",
+  "drive.rename_photo": "เปลี่ยนชื่อรูปใน Google Drive",
+  "drive.transfer_upload": "ส่งไฟล์ไป Google Drive",
+  "drive.delete_orphan_upload": "ลบไฟล์ที่ไม่ได้ใช้งานจาก Google Drive",
+  "bucket.delete_upload": "ลบไฟล์พักจาก Bucket",
+  "sheets.sync_item": "ซิงก์ Google Sheets",
+  "sheets.clear_row": "ล้างข้อมูลใบสมัครใน Google Sheets",
+};
+
+const integrationJobStatusLabels = {
+  completed: "ดำเนินการสำเร็จ",
+  failed: "ดำเนินการไม่สำเร็จ",
+  running: "กำลังดำเนินการ",
+  pending: "รอดำเนินการ",
+};
+
 function AdminSheetsPage() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -884,10 +901,10 @@ function AdminSheetsPage() {
     const timer = window.setInterval(refresh, 5000);
     return () => window.clearInterval(timer);
   }, []);
-  const counts = (data?.queue?.counts || []).reduce((all, row) => ({ ...all, [`${row.kind}:${row.status}`]: row.count }), {});
+  const counts = data?.queue?.counts || [];
   const jobs = data?.queue?.jobs || [];
-  const syncFailedCount = (counts["sheets.sync_item:failed"] || 0) + (counts["drive.rename_photo:failed"] || 0);
-  const pendingCount = (counts["sheets.sync_item:pending"] || 0) + (counts["gmail.send:pending"] || 0) + (counts["drive.rename_photo:pending"] || 0);
+  const hasFailedJobs = counts.some(({ status, count }) => status === "failed" && count > 0);
+  const unfinishedCount = counts.reduce((total, { status, count }) => status === "completed" ? total : total + count, 0);
   async function syncApprovedItems() {
     setBusy(true); setMessage("");
     try {
@@ -915,13 +932,13 @@ function AdminSheetsPage() {
       {BACKEND_ENABLED ? <GoogleDriveConnectionCard /> : <div className="notice notice-amber"><Icon name="info" /><div><strong>ยังไม่ได้เปิดใช้งานระบบหลังบ้าน</strong></div></div>}
       {message ? <div className="notice notice-blue" role="status"><Icon name="info" /><div><p>{message}</p></div></div> : null}
       <div className="sheets-grid">
-        <section className="surface sheets-status-card"><span className={"sheets-status-icon " + (syncFailedCount ? "sheets-status-wait" : "")}><Icon name={syncFailedCount ? "sync" : "check"} /></span><h2>{data?.queue?.sheets?.synced_items ?? "—"} / {data?.queue?.sheets?.approved_items ?? "—"}</h2><p>ซิงก์แล้ว / อนุมัติแล้ว</p><div className="sheets-last-sync"><span>งานที่รอดำเนินการ</span><strong>{pendingCount + (counts["sheets.sync_item:failed"] || 0) + (counts["gmail.send:failed"] || 0) + (counts["drive.rename_photo:failed"] || 0)} งาน</strong></div><Button variant="outline" icon="sync" disabled={busy || !data?.workspace?.connected} onClick={syncApprovedItems}>{busy ? "กำลังเพิ่มคิว…" : "ซิงก์ใบสมัครที่อนุมัติแล้ว"}</Button></section>
+        <section className="surface sheets-status-card"><span className={"sheets-status-icon " + (hasFailedJobs ? "sheets-status-wait" : "")}><Icon name={hasFailedJobs ? "sync" : "check"} /></span><h2>{data?.queue?.sheets?.synced_items ?? "—"} / {data?.queue?.sheets?.approved_items ?? "—"}</h2><p>ซิงก์แล้ว / อนุมัติแล้ว</p><div className="sheets-last-sync"><span>งานที่รอดำเนินการ</span><strong>{unfinishedCount} งาน</strong></div><Button variant="outline" icon="sync" disabled={busy || !data?.workspace?.connected} onClick={syncApprovedItems}>{busy ? "กำลังเพิ่มคิว…" : "ซิงก์ใบสมัครที่อนุมัติแล้ว"}</Button></section>
         <section className="surface sheets-activity"><div className="section-heading"><div><h2>ไฟล์ Google Sheets ที่สร้างแล้ว</h2></div></div>
           {(data?.queue?.workbooks || []).length ? <div className="activity-list">{data.queue.workbooks.map((book) => <div className="activity-row" key={book.academic_year}><span className="activity-mark activity-ok"><Icon name="file" size={13} /></span><div><strong>{book.title === `OCEC Applications ${book.academic_year}` ? `OCEC Applications ${formatGregorianCompetitionYear(book.academic_year)}` : book.title}</strong><small>ปีการศึกษา {formatGregorianCompetitionYear(book.academic_year)} · ปรับปรุงล่าสุด {formatTime(book.updated_at)}</small></div><a href={book.spreadsheet_url} target="_blank" rel="noreferrer">เปิด Google Sheets</a></div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีไฟล์ Google Sheets</span></div>}
         </section>
       </div>
       <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
-        {jobs.length ? <div className="activity-list">{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{job.kind === "gmail.send" ? "ส่งอีเมล" : job.kind === "drive.rename_photo" ? "เปลี่ยนชื่อรูปใน Google Drive" : "ซิงก์ Google Sheets"} · {job.status === "completed" ? "ดำเนินการสำเร็จ" : job.status === "failed" ? "ดำเนินการไม่สำเร็จ" : job.status === "running" ? "กำลังดำเนินการ" : "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => retryJob(job.id)}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการด้านอีเมล รูปภาพ หรือ Google Sheets</span></div>}
+        {jobs.length ? <div className="activity-list">{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => retryJob(job.id)}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
       </section>
     </div>
   );
