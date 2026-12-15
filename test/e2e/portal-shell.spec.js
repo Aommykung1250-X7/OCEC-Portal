@@ -93,7 +93,7 @@ test('header and footer help open the configured LINE OA safely', async ({ page 
 test('exam schedule reflects catalog date and year after reload', async ({ page }) => {
   await withExamDates({ all: '2027-01-23' }, async () => {
     await page.goto('/');
-    const heatDate = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT ROUND \d{4}$/ }) }).locator('.home-round-date-row').first();
+    const heatDate = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row').first();
     await expect(heatDate).toContainText('23 ม.ค. 2027');
     await page.reload();
     await expect(heatDate).toContainText('23 ม.ค. 2027');
@@ -103,7 +103,7 @@ test('exam schedule reflects catalog date and year after reload', async ({ page 
 test('schedule with no exam date shows an honest unscheduled state', async ({ page }) => {
   await withExamDates({ all: null }, async () => {
     await page.goto('/');
-    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT ROUND \d{4}$/ }) }).locator('.home-round-date-row');
+    const cards = page.locator('#open-exams .home-round-card').filter({ has: page.locator('.home-round-code').filter({ hasText: / HEAT \d{4}$/ }) }).locator('.home-round-date-row');
     await expect(cards.first()).toContainText('รอประกาศกำหนดการ');
     await expect(cards.first()).not.toContainText('13 ธันวาคม 2026');
   });

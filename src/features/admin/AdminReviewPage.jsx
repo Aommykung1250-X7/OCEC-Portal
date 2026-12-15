@@ -1,7 +1,7 @@
 import { FinalBookingSummary } from '../applications/FinalBookingSummary.jsx';
 import { useEffect, useState } from "react";
 import { Button, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
-import { compareCompetitionYearsDescending, formatCompetitionRoundTitle } from "../../competitionDisplay.js";
+import { compareCompetitionYearsDescending, formatCompetitionRoundTitle } from "../../../shared/competitionDisplay.js";
 import {
   getApplicationCompetitionCenter,
   getApplicationCompetitionExamEmail,

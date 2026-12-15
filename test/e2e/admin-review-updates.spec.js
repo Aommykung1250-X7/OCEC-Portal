@@ -84,6 +84,7 @@ test('new individual and school submissions update the open review list and coun
   await expect(rows.first()).toContainText(fixture.name);
   await expect(selected).toHaveText(fixture.name);
   const initialCount = Number((await pending.innerText()).match(/\d+/)[0]);
+  const initialScopedPending = Number(await queue.locator('.queue-pill').innerText());
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   const slipViewer = slipDialog.locator('iframe');
@@ -94,7 +95,7 @@ test('new individual and school submissions update the open review list and coun
   async function expectReviewState(newCandidates) {
     const names = [fixture.name, ...newCandidates.map(({ applicant }) => `${applicant.firstNameEn} ${applicant.lastNameEn}`)];
     await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + newCandidates.length} ใบ`);
-    await expect(queue.locator('.queue-pill')).toHaveText(String(names.length));
+    await expect(queue.locator('.queue-pill')).toHaveText(String(initialScopedPending + newCandidates.length));
     await expect(rows).toHaveCount(names.length);
     for (const name of names) {
       await expect(rows.getByText(name, { exact: true })).toBeVisible();

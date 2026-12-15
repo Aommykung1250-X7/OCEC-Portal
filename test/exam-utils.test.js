@@ -4,8 +4,8 @@ import * as examUtils from '../src/examUtils.js';
 import { formatCompetitionRoundTitle } from '../src/competitionDisplay.js';
 
 test('competition titles use the named round and Gregorian academic year', () => {
-  assert.equal(formatCompetitionRoundTitle('BBB', { round: 'Heat Round', year: '2569' }), 'BBB HEAT ROUND 2026');
-  assert.equal(formatCompetitionRoundTitle('BBB', { roundType: 'FINAL', year: '2028' }), 'BBB FINAL ROUND 2028');
+  assert.equal(formatCompetitionRoundTitle('BBB', { round: 'Heat Round', year: '2569' }), 'BBB HEAT 2026');
+  assert.equal(formatCompetitionRoundTitle('BBB', { roundType: 'FINAL', year: '2028' }), 'BBB FINAL 2028');
   assert.equal(formatCompetitionRoundTitle('BBB', { roundType: 'FINAL_X', year: '2028' }), 'BBB FINAL X 2028');
 });
 

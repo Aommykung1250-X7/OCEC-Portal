@@ -13,7 +13,7 @@ test('Heat form heading and selection cards display the stored Buddhist year in 
     await fillApplicationStudent(page, 'Year', 'Applicant');
     await nextApplicationStep(page);
     await expect(page.getByText('เปิดรับสมัคร · ปีการศึกษา 2028', { exact: true })).toBeVisible();
-    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT ROUND 2028');
+    await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT 2028');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 });
@@ -60,7 +60,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Tailwind');
   await nextApplicationStep(page);
-  const competition = page.getByRole('article').filter({ hasText: 'HKISO HEAT ROUND 2026' });
+  const competition = page.getByRole('article').filter({ hasText: 'HKISO HEAT 2026' });
   await competition.getByRole('checkbox').check();
   await competition.getByLabel('ระดับชั้น HKISO').selectOption({ index: 1 });
   await competition.getByLabel('ศูนย์สอบ HKISO').selectOption({ index: 1 });
@@ -80,7 +80,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toContainText('ยอดรวม');
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
-  await expect(page.getByText(/^[A-Z]+ HEAT ROUND 2026 · PRIMARY/)).toBeVisible();
+  await expect(page.getByText(/^[A-Z]+ HEAT 2026 · PRIMARY/)).toBeVisible();
   const bank = page.locator('.bank-payment-card').first();
   const catalog = await (await page.request.get('/api/catalog')).json();
   const paymentAccount = catalog.paymentAccounts.find((item) => item.active && item.showInHeatForm);

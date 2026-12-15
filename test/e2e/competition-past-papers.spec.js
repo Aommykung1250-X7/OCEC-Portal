@@ -150,7 +150,7 @@ test('TIMO exam settings show only TIMO past papers, select all initially, persi
   await selectApplicationSource(page);
   await fillApplicationStudent(page);
   await nextApplicationStep(page);
-  const competition = page.locator('.competition-card').filter({ hasText: /TIMO(?:-QA)? HEAT ROUND 2027/ });
+  const competition = page.locator('.competition-card').filter({ hasText: /TIMO(?:-QA)? HEAT 2027/ });
   await expect(competition).toBeVisible();
   await competition.getByRole('checkbox').check();
   await competition.locator('.competition-grade select').selectOption({ index: 1 });
