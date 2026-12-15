@@ -7,7 +7,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   const [reviewMenuOpen, setReviewMenuOpen] = useState(false);
   const [selfReviewMenuOpen, setSelfReviewMenuOpen] = useState(false);
   const [schoolReviewMenuOpen, setSchoolReviewMenuOpen] = useState(false);
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1200px)").matches);
   const [adminTooltip, setAdminTooltip] = useState(null);
   const sidebarRef = useRef(null);
   const isAdmin = persona === "admin";
@@ -64,7 +64,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   useEffect(() => {
     if (!isAdmin || !sidebarExpanded) return undefined;
     const collapseOnOutsideClick = (event) => {
-      if (!sidebarRef.current?.contains(event.target)) {
+      if (!window.matchMedia("(min-width: 1200px)").matches && !sidebarRef.current?.contains(event.target)) {
         setSidebarExpanded(false);
         collapseReviewMenus();
         setAdminTooltip(null);
@@ -111,7 +111,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   return (
     <>
       <button className={`sidebar-scrim fixed inset-0 z-[55] border-0 bg-[rgba(15,27,68,.38)] ${open ? "block" : "hidden"}`} aria-label="ปิดเมนู" onClick={onClose} />
-      <aside ref={sidebarRef} className={`sidebar ${sidebarClass} ${open ? "sidebar-open max-[800px]:translate-x-0" : ""}`}>
+      <aside ref={sidebarRef} data-admin-expanded={isAdmin && sidebarExpanded ? "true" : undefined} className={`sidebar ${sidebarClass} ${open ? "sidebar-open max-[800px]:translate-x-0" : ""}`}>
         <div className={`brand-lockup ${isAdmin ? sidebarExpanded ? "min-w-[238px] w-full flex-row items-center gap-2.5 px-[4px] pb-6 max-[800px]:min-w-0" : "min-w-0 w-full flex-col items-center gap-3 px-0 pb-6 max-[800px]:flex-row max-[800px]:justify-start max-[800px]:gap-2.5 max-[800px]:px-[4px]" : ""}`}>
           {isAdmin ? (
             <a

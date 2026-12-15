@@ -533,7 +533,8 @@ test('pending status displays as บันทึกใบสมัคร across 
   await expect(page.locator('.admin-status-legend')).toContainText('บันทึกใบสมัคร');
 
   await page.goto('/portal-admin/review');
-  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  const expandAdminSidebar = page.getByRole('button', { name: 'ขยายแถบเมนู' });
+  if (await expandAdminSidebar.isVisible()) await expandAdminSidebar.click();
   await page.getByRole('button', { name: 'ขยายเมนูตรวจใบสมัคร' }).click();
   await page.getByRole('button', { name: 'สมัครแบบบุคคล' }).click();
   await page.locator('#admin-review-self-items').getByRole('button', { name: 'รอตรวจสอบ', exact: true }).click();

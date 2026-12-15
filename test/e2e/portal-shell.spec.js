@@ -254,22 +254,25 @@ test('admin dashboard fits 320, 390, and 1280 pixel viewports', async ({ page })
   }
 });
 
-test('desktop admin navigation expands via its keyboard-operated toggle and closes on outside click', async ({ page }) => {
+test('wide admin navigation stays open until its keyboard-operated toggle is used', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
   const sidebar = page.locator('.sidebar');
   const dashboardLink = sidebar.getByRole('link', { name: 'ภาพรวมผู้ดูแลระบบ', exact: true });
   const dashboardLabel = dashboardLink.getByText('ภาพรวมผู้ดูแลระบบ', { exact: true });
+  await sidebar.getByRole('button', { name: 'ย่อแถบเมนู' }).click({ timeout: 4000 });
   const expand = sidebar.getByRole('button', { name: 'ขยายแถบเมนู' });
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect(dashboardLabel).toBeHidden();
 
-  await expand.focus();
-  await page.keyboard.press('Enter');
+  await expand.press('Enter', { timeout: 4000 });
   await expect(sidebar.getByRole('button', { name: 'ย่อแถบเมนู' })).toHaveAttribute('aria-expanded', 'true');
   await expect(dashboardLabel).toBeVisible();
 
-  await page.getByRole('heading', { name: 'ภาพรวมผู้ดูแลระบบ' }).click();
+  await page.getByRole('heading', { name: 'ภาพรวมผู้ดูแลระบบ' }).click({ timeout: 4000 });
+  const collapse = sidebar.getByRole('button', { name: 'ย่อแถบเมนู' });
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  await collapse.press('Enter', { timeout: 4000 });
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect(dashboardLabel).toBeHidden();
 });

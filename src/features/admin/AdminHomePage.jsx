@@ -48,13 +48,22 @@ function ApplicationTrend({ applications }) {
       </select>
     </div>
     <p className="admin-live-legend"><span>รายบุคคล</span><span>โรงเรียน</span></p>
-    <div className="admin-live-bars">
-      {days.map(day => <div key={day.date} className="admin-live-day" role="img"
-        aria-label={`${day.date} รายบุคคล ${day.self} โรงเรียน ${day.school}`}
-        title={`${day.date} · รายบุคคล ${day.self} · โรงเรียน ${day.school}`}>
-        <i style={{ height: `${day.self / max * 100}%` }} />
-        <i style={{ height: `${day.school / max * 100}%` }} />
-      </div>)}
+    <svg className="admin-trend-plot" viewBox="0 0 560 160" role="img" aria-label="จำนวนใบสมัครรายวัน แยกรายบุคคลและโรงเรียน">
+      {[20, 60, 100, 140].map(y => <line key={y} x1="12" x2="548" y1={y} y2={y} stroke="#dce7f6" strokeDasharray="4 4" />)}
+      {["self", "school"].map((series, index) => {
+        const points = days.map((day, dayIndex) => [12 + dayIndex * 536 / (days.length - 1), 140 - 120 * day[series] / max]);
+        const color = index ? "#13ad98" : "#205bf1";
+        return <g key={series}>
+          <polygon points={`12,140 ${points.map(point => point.join(",")).join(" ")} 548,140`} fill={color} opacity=".09" />
+          <polyline points={points.map(point => point.join(",")).join(" ")} stroke={color} strokeWidth="3" strokeLinejoin="round" fill="none" />
+        </g>;
+      })}
+    </svg>
+    <ol className="sr-only">{days.map(day => <li key={day.date} className="admin-live-day">
+      {day.date} รายบุคคล {day.self} โรงเรียน {day.school}
+    </li>)}</ol>
+    <div className="admin-trend-dates" aria-hidden="true">
+      {[0, Math.floor(days.length / 2), days.length - 1].map(index => <span key={index}>{days[index].date.slice(8)}/{days[index].date.slice(5, 7)}</span>)}
     </div>
   </section>;
 }

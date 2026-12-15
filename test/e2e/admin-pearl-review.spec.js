@@ -113,6 +113,8 @@ test('admin login and sidebar display OCEC logo and Pearl & Cobalt styling acros
   const sidebarLogo = sidebar.locator('img.admin-brand-logo-img[src="/ocec-logo.png"]');
   await expect(sidebarLogo).toBeVisible();
   expect(await sidebarLogo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const collapse = sidebar.getByRole('button', { name: 'ย่อแถบเมนู' });
+  if (await collapse.isVisible()) await collapse.click();
   const collapsedWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();
   expect(collapsedWrapBox).not.toBeNull();
   expect(collapsedWrapBox.width).toBeLessThanOrEqual(60);
@@ -168,8 +170,9 @@ test('admin sidebar 3-level review menu starts collapsed, expands independently 
   await expect(examRoundSelect.locator('option').filter({ hasText: 'BBB HEAT ROUND 2026' })).toHaveCount(1);
   await expect(examRoundSelect.locator('option').filter({ hasText: 'HKISO HEAT ROUND 2026' })).toHaveCount(1);
 
-  // Expand desktop sidebar -> "ตรวจใบสมัคร" must start COLLAPSED
-  await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
+  // The review tree starts collapsed, even when the desktop sidebar is open.
+  const expandSidebar = page.getByRole('button', { name: 'ขยายแถบเมนู' });
+  if (await expandSidebar.isVisible()) await expandSidebar.click();
   const reviewToggle = page.locator('.admin-review-root-toggle');
   await expect(reviewToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#admin-review-nav-items')).toBeHidden();
