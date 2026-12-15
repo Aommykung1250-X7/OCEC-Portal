@@ -10,12 +10,12 @@ import { getPool } from '../../server/db.js';
 import { seed } from '../../server/seed.js';
 
 const database = new URL(process.env.TEST_DATABASE_URL || 'http://invalid');
-const onRailwayStaging = process.env.RAILWAY_ENVIRONMENT_NAME === 'staging' &&
+const onRailwayStaging = process.env.RAILWAY_ENVIRONMENT_NAME === 'registration-load-test' &&
   Boolean(process.env.RAILWAY_ENVIRONMENT_ID) && database.hostname.endsWith('.railway.internal');
 assert.ok((['127.0.0.1','localhost','[::1]'].includes(database.hostname) || onRailwayStaging) &&
   database.pathname.startsWith('/ocec_test_') &&
   process.env.DATABASE_URL === process.env.TEST_DATABASE_URL && process.env.NODE_ENV === 'test',
-'A disposable PostgreSQL database on localhost or Railway staging is required');
+'A disposable PostgreSQL database on localhost or Railway registration-load-test is required');
 
 const bucket = await mkdtemp(join(tmpdir(), 'ocec-registration-load-'));
 process.env.PORTAL_BUCKET_MOCK_DIR = bucket;
@@ -40,7 +40,7 @@ const resultsFile = new URL(onRailwayStaging ? './results-limit200-railway.json'
 const result = { commit: process.env.LOAD_COMMIT || 'unknown', node: process.version,
   os: process.platform, arch: process.arch, cpu: cpus()[0]?.model, cores: availableParallelism(),
   ramGiB: totalmem() / 1024 ** 3, stagedSlipBytes: slipBytes.length, schoolStudentsPerRequest: 5,
-  serverMode: `Fastify loopback HTTP, ${onRailwayStaging ? 'Railway staging' : 'local'} PostgreSQL, mock disk bucket, integration workers off`,
+  serverMode: `Fastify loopback HTTP, ${onRailwayStaging ? 'Railway registration-load-test' : 'local'} PostgreSQL, mock disk bucket, integration workers off`,
   connectionMode: warm ? 'preconnected HTTP sockets per client' : 'shared agent, sockets opened as needed',
   startedAt: new Date().toISOString(), runs: [] };
 

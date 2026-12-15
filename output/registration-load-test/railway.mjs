@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { isolatedTestEnvironment } from '../../scripts/with-test-db.js';
 
-assert.equal(process.env.RAILWAY_ENVIRONMENT_NAME, 'staging');
+assert.equal(process.env.RAILWAY_ENVIRONMENT_NAME, 'registration-load-test');
 assert.ok(process.env.RAILWAY_ENVIRONMENT_ID);
 const url = new URL(process.env.LOAD_DATABASE_URL);
 assert.ok(['postgres:', 'postgresql:'].includes(url.protocol));
