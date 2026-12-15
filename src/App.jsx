@@ -15,7 +15,7 @@ import { BrandMark, Button, CivilDateInput, Field, Icon, PageHeading, StatusBadg
 import { getExamRoundType, isCivilDate } from "./examUtils.js";
 import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
-import { createHomeDemoApplications } from "./features/home/homeDesignFixtures.js";
+import { createHomeDemoApplications, createDemoResultWorkflows } from "./features/home/homeDesignFixtures.js";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
 import { AdminLoginPage, AdminShell, HomePage } from "./features/admin/AdminShell.jsx";
 import { AdminHomePage } from "./features/admin/AdminHomePage.jsx";
@@ -976,7 +976,7 @@ function App() {
   const [centerCatalog, setCenterCatalog] = useState(BACKEND_ENABLED ? [] : DEFAULT_CENTER_CATALOG);
   const [centerPosterVersion, setCenterPosterVersion] = useState(null);
   const [finalShirtImages, setFinalShirtImages] = useState({});
-  const [applications, setApplications] = useState([]);
+  const [applications, setApplications] = useState(() => BACKEND_ENABLED ? [] : createHomeDemoApplications(demoGoogleProfile, demoExamCatalog));
   const applicationDataRequests = useRef({ started: 0, applied: 0 });
   const [adminEditState, setAdminEditState] = useState(null);
   const [reviewMutationVersion, setReviewMutationVersion] = useState(0);
@@ -1012,7 +1012,7 @@ function App() {
   const [finalAccess, setFinalAccess] = useState(null);
   const [tempInviteToken, setTempInviteToken] = useState(() => new URLSearchParams(window.location.search).get("invite") || "");
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
-  const [resultWorkflows, setResultWorkflows] = useState({});
+  const [resultWorkflows, setResultWorkflows] = useState(() => BACKEND_ENABLED ? {} : createDemoResultWorkflows(createHomeDemoApplications(demoGoogleProfile, demoExamCatalog)));
   const [progressionResultsPublished, setProgressionResultsPublished] = useState(false);
   const [ownedResultState, setOwnedResultState] = useState(null);
   const adminPage = page.startsWith('admin-');
@@ -1342,14 +1342,13 @@ function App() {
       window.location.assign(`/api/auth/google/start?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       return;
     }
-    notify("โหมดตัวอย่างเป็นแบบอ่านอย่างเดียว โปรดเปิดใช้งาน Portal API เพื่อเข้าสู่ระบบและสมัครสอบจริง");
+    signInForHomePreview();
   }
 
   function signInForHomePreview() {
     if (BACKEND_ENABLED) return;
-    setPersona("candidate");
+    setPersona("coordinator");
     setAuthProfile(demoGoogleProfile);
-    setApplications(createHomeDemoApplications(demoGoogleProfile, examCatalog));
   }
 
   function signInForRegistration(source) {
@@ -1379,7 +1378,7 @@ function App() {
     applicationDataRequests.current.applied = applicationDataRequests.current.started;
     setAuthProfile(null);
     setPersona("coordinator");
-    setApplications([]);
+    if (BACKEND_ENABLED) setApplications([]);
     setAdminEditState(null);
     setOwnedResultState(null);
     setPublicEditApplication(null);
@@ -2579,7 +2578,7 @@ function App() {
   }
 
   if (persona !== "admin" && !page.startsWith("admin-")) {
-    const previewSignIn = !BACKEND_ENABLED && (page === "home" || page === "apply-heat");
+    const previewSignIn = !BACKEND_ENABLED;
     const pageBody = page === "home"
       ? (
         <LandingPage
@@ -2609,6 +2608,14 @@ function App() {
         toast={toast}
         setToast={setToast}
       >
+        {!BACKEND_ENABLED && <aside className="demo-data-guide" aria-label="ข้อมูลสำหรับทดลองใช้งาน">
+          <strong>ข้อมูลตัวอย่างสำหรับทดลองใช้งาน</strong>
+          <p>เข้าสู่ระบบด้วยบัญชีตัวอย่างเพื่อดูใบสมัครทั้งหมด การแก้ไขเก็บเฉพาะหน้านี้และเริ่มใหม่เมื่อรีเฟรช</p>
+          <p>ผลสอบเลือก HKISO · HEAT · 2026 เลขสอบ 010001 (รายบุคคล) หรือ 010002 (โรงเรียน)</p>
+          <p>ตรวจสถานะด้วยชื่อ Nicha Srisawat หรือ Pimchanok Suksai</p>
+          <p>ยืนยันแก้ไขด้วยชื่อ Nicha Srisawat / เบอร์ท้าย 1234 หรือ Pimchanok Suksai / 5678</p>
+          <div><button onClick={()=>navigate('results')}>ลองค้นผลสอบ</button><button onClick={()=>navigate('check-status')}>ตรวจสถานะ</button><button onClick={()=>navigate('edit-verify')}>แก้ไขรายบุคคล</button><button onClick={()=>{signInForHomePreview();navigate('applications')}}>ดูใบสมัครรายบุคคลและโรงเรียน</button></div>
+        </aside>}
         {pageBody}
       </PublicPortalLayout>
     );

@@ -133,3 +133,8 @@ html:has(.public-landing-home, .public-portal-page) { scroll-behavior: auto; }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-label { font-size: clamp(10px, 2.9vw, 12px); }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active .pc-mobile-nav-label { transform: none; }
 }
+.demo-data-guide {position:static;display:block;width:auto;inset:auto;margin:20px auto;padding:18px 22px;max-width:1100px;border:1px solid #bed3f4;border-radius:16px;background:#f2f7ff;color:#183966;font:14px Manrope,'Noto Sans Thai',sans-serif;}
+.demo-data-guide p{margin:7px 0;line-height:1.6}
+.demo-data-guide>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.demo-data-guide button{padding:9px 12px;border:1px solid #b5cbea;border-radius:9px;background:white;font:inherit;color:#1556dc}
+@media(max-width:740px){.demo-data-guide{margin:12px;padding:15px;font-size:12px}}
