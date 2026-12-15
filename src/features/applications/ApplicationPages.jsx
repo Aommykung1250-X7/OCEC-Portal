@@ -1,4 +1,4 @@
-import { formatGregorianCompetitionYear } from "../../competitionDisplay.js";
+import { formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
 import { useState } from "react";
 import { Button, Field, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
@@ -23,6 +23,17 @@ import {
 } from "./applicationUtils.js";
 
 function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [], today, authProfile, hasFinalApplication = false, onConfirmFinal }) {
+  const examItems = (application.competitions || []).map(item => {
+    const roundType = item.roundType || getApplicationRoundType(application);
+    const round = examCatalog.find(exam => exam.id === item.roundId)
+      || examCatalog.find(exam => exam.competitionId === item.id && String(exam.year) === String(application.year) && getApplicationRoundType({roundType: exam.roundType}) === roundType);
+    const short = getCompetitionDisplayMeta({competitionId:item.id || item.competitionId,title:item.name},{short:item.short}).short;
+    const title = [short, roundType.replaceAll("_", " "), formatGregorianCompetitionYear(round?.year || application.year)].filter(Boolean).join(" ");
+    const date = round?.examDate || item.examDate;
+    const start = round?.examStartTime || item.examStartTime;
+    const end = round?.examEndTime || item.examEndTime;
+    return {key:item.applicationItemId || item.id,title,date,time:start ? [start.slice(0,5),end?.slice(0,5)].filter(Boolean).join("–") + " น." : "ยังไม่กำหนดเวลา"};
+  });
   const resultState = getApplicationHeatResultState(application, resultRows, today);
   const finalRounds = getEligibleFinalRounds(application, examCatalog, resultRows, today);
   const nextRoundLabel = finalRounds.some((round) => round.roundType === "FINAL_X") ? "Final X" : "Final";
@@ -40,7 +51,7 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
       <div className="application-card-header flex flex-wrap items-start gap-2.5">
         <div className="candidate-avatar">{application.candidate.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
         <div className="application-card-title min-w-0 flex-1">
-          <p className="application-kind">{getApplicationRoundType(application) === "FINAL_X" ? "Final X" : application.kind} · {formatGregorianCompetitionYear(application.year)}</p>
+          <p className="application-kind">{examItems.map(item => item.title).join(", ") || application.exam}</p>
           <h3>{application.candidate}</h3>
           <p>{application.school}</p>
         </div>
@@ -59,8 +70,8 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
           <strong>{application.kind === "Final" ? (application.finalId || "รอจัดสรรเลขประจำตัวสอบ") : (application.heatId || "รอจัดสรรเลขประจำตัวสอบ")}</strong>
         </div>
         <div className="min-w-0 flex flex-col gap-1 max-[600px]:col-span-full">
-          <span>วันที่ส่งใบสมัคร</span>
-          <strong>{formatApplicationSubmittedAt(application.submitted)}</strong>
+          <span>วันที่และเวลาสอบ</span>
+          {examItems.length ? examItems.map(item => <strong key={item.key}>{examItems.length > 1 && <small>{item.title}<br /></small>}{formatThaiDate(item.date)}<br />{item.time}</strong>) : <strong>ยังไม่กำหนด</strong>}
         </div>
       </div>
       {resultStageLabel ? <div className="grid gap-[7px] -mt-0.5 mb-[13px]" aria-label="ผลการสอบแยกรายการ">
