@@ -10,7 +10,8 @@ import {
 const maxBytes = 10 * 1024 * 1024;
 const uploadSeconds = 300;
 const preparationConcurrency = 4;
-const maximumQueuedPreparations = 150;
+// Each of the 200 admitted submissions can queue up to three student photos at once.
+const maximumQueuedPreparations = 600;
 const uploadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const replacementTokenPattern = /^[A-Za-z0-9_-]{32,100}$/;
 const digestPattern = /^[0-9a-f]{64}$/;

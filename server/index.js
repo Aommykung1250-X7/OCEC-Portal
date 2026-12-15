@@ -105,7 +105,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
   const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: true });
   registerPortalMetrics(app);
   const staged = stagedStorageEnabled();
-  const admitSubmission = submissionAdmission(staged ? { maxInFlight: 32, maxPerIp: 24 } : { maxInFlight: 6, maxPerIp: 6 });
+  const admitSubmission = submissionAdmission(staged ? { maxInFlight: 200, maxPerIp: 24 } : { maxInFlight: 6, maxPerIp: 6 });
   const admitLargeEdit = submissionAdmission({ maxInFlight: 4, maxPerIp: 2 });
 
   const publicLookupAttempts = new Map();
