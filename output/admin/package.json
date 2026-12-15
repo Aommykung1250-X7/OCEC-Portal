@@ -1,0 +1,13 @@
+{
+  "name": "ocec-admin-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node check.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.475.0"
+  }
+}

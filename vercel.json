@@ -1,8 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm ci --prefix output/admin --legacy-peer-deps && npm run build && npm run build --prefix output/admin -- --base=/admin-preview/ --outDir=../../dist/admin-preview",
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|assets(?:/|$)|licenses(?:/|$)|\\.well-known(?:/|$)).*)",
+      "source": "/portal-admin/:path*",
+      "destination": "/admin-preview/index.html"
+    },
+    {
+      "source": "/((?!api(?:/|$)|assets(?:/|$)|admin-preview(?:/|$)|licenses(?:/|$)|\\.well-known(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]
