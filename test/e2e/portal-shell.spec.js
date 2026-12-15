@@ -37,14 +37,14 @@ test('homepage card titles show the configured round and years sort chronologica
   await expect(yearSelect.locator('option')).toHaveText(['ปีการศึกษา 2027', 'ปีการศึกษา 2026']);
   await expect(yearSelect.locator('option:checked')).toHaveText('ปีการศึกษา 2027');
   const titles = page.locator('#open-exams .home-round-code');
-  for (const title of ['TIMO HEAT ROUND 2027', 'HKIMO FINAL ROUND 2027', 'BBB FINAL X 2027', 'HKISO']) {
+  for (const title of ['TIMO HEAT 2027', 'HKIMO FINAL 2027', 'BBB FINAL X 2027', 'HKISO']) {
     await expect(titles.filter({ hasText: new RegExp(`^${title}$`) })).toHaveCount(1);
   }
-  await expect(page.locator('.flight-feature-name strong')).toHaveText('TIMO HEAT ROUND 2027');
+  await expect(page.locator('.flight-feature-name strong')).toHaveText('TIMO HEAT 2027');
   await expect(page.locator('.flight-year')).toContainText('ปีการศึกษา 2027');
   await expect(page.locator('.flight-feature')).not.toContainText('Paper / Online');
-  const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT ROUND 2027' });
-  const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL ROUND 2027' });
+  const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT 2027' });
+  const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL 2027' });
   await expect(heatCard.locator('.home-round-badge')).toHaveText('เปิดรับสมัคร');
   await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิด');
   await expect(heatCard.locator('.home-round-registration-dates')).toHaveText('23 ม.ค. 2027 - 30 ม.ค. 2027');

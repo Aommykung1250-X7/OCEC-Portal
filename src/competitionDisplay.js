@@ -1,4 +1,5 @@
-export { compareCompetitionYearsDescending, formatCompetitionRoundTitle, formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
+import { formatCompetitionRoundTitle as baseRoundTitle } from "../shared/competitionDisplay.js";
+export { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 
 const COMPETITION_META = {
   timo: {
@@ -31,3 +32,5 @@ export function getCompetitionDisplayMeta(exam, competition) {
   const featuredName = known?.englishName || exam?.description || name;
   return { id, short, name, featuredName };
 }
+
+export function formatCompetitionRoundTitle(name, exam) { return baseRoundTitle(name, exam).replace(/ (HEAT|FINAL) ROUND /g, " $1 "); }

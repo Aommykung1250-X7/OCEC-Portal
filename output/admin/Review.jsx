@@ -154,13 +154,17 @@ export function Detail({ row: r, decide, edit, Status }) {
           )}
         </dl>
       ))}
-      <h3>การชำระเงิน</h3>
+      <h3>ข้อสอบเก่า</h3>
       <dl>
-        <Pair label="ค่าสมัคร" value={'฿' + fmt(r.competitions.reduce((a, c) => a + c.fee, 0))} />
         <Pair label={'ข้อสอบเก่า · ' + r.pastPapers.length + ' ชุด'} value={'฿' + fmt(r.pastPapersTotal)} />
         {r.pastPapers.map((p) => (
           <small key={p.id}>{[p.title, p.detail, '฿' + fmt(p.fee)].filter(Boolean).join(' · ')}</small>
         ))}
+        {!r.pastPapers.length && <p>ไม่มีรายการข้อสอบเก่า</p>}
+      </dl>
+      <h3>การชำระเงิน</h3>
+      <dl>
+        <Pair label="ค่าสมัคร" value={'฿' + fmt(r.competitions.reduce((a, c) => a + c.fee, 0))} />
         {!!r.nonRefundableAdjustment && (
           <Pair label="ส่วนต่างที่ไม่คืน" value={'฿' + fmt(r.nonRefundableAdjustment)} />
         )}
