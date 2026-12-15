@@ -5,6 +5,7 @@ export const pageLabels = {
   applications: "ใบสมัครของฉัน",
   "school-application-group": "รายชื่อผู้สมัครผ่านโรงเรียน",
   "application-detail": "รายละเอียดใบสมัคร",
+  "registration-receipt": "สถานะคำขอส่งใบสมัคร",
   "lookup-choice": "ตรวจสอบ / แก้ไขใบสมัคร",
   "check-status": "ตรวจสอบสถานะ",
   "edit-method": "แก้ไขใบสมัคร",
@@ -47,6 +48,7 @@ const staticRoutePaths = {
 
 export function routeUrlFor(page, applicationId = "") {
   if (page === "school-application-group") return applicationId ? `/applications/school/${encodeURIComponent(applicationId)}` : "/applications";
+  if (page === "registration-receipt") return `/applications/submission/${encodeURIComponent(applicationId)}`;
   if (page === "application-detail") return applicationId ? `/applications/${encodeURIComponent(applicationId)}` : "/applications";
   if (page === "edit-application") return applicationId ? `/applications/${encodeURIComponent(applicationId)}/edit` : "/applications";
   if (page === "admin-review") return applicationId ? `${ADMIN_PORTAL_PATH}/applications/${encodeURIComponent(applicationId)}` : `${ADMIN_PORTAL_PATH}/review`;
@@ -74,6 +76,9 @@ export function routeFromLocation(location = window.location) {
   } else if (pathname.startsWith(`${ADMIN_PORTAL_PATH}/`)) {
     const pathPage = Object.entries(staticRoutePaths).find(([page, path]) => page.startsWith("admin-") && path === pathname)?.[0];
     if (pathPage) route = { page: pathPage === "admin-application-edit" ? "admin-review" : pathPage, applicationId: "" };
+  } else if (pathname.startsWith("/applications/submission/")) {
+    const match = pathname.match(/^\/applications\/submission\/([^/]+)$/);
+    if (match) route = { page: "registration-receipt", applicationId: decodePathSegment(match[1]) };
   } else if (pathname.startsWith("/applications/school/")) {
     const match = pathname.match(/^\/applications\/school\/([^/]+)$/);
     if (match) route = { page: "school-application-group", applicationId: decodePathSegment(match[1]) };

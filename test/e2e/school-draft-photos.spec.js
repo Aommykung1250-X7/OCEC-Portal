@@ -78,11 +78,14 @@ test('100 one-MiB school photos survive closing the form, reopening and submitti
 
   await reopened.getByLabel(/แนบหลักฐานการชำระเงิน/).setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
   await reopened.getByRole('checkbox', { name: /ข้าพเจ้าได้ตรวจสอบข้อมูลของผู้สมัครทุกคน/ }).check();
-  const submitted = reopened.waitForResponse((response) => new URL(response.url()).pathname === '/api/school-batches/submit');
+  const submitted = reopened.waitForResponse((response) => new URL(response.url()).pathname === '/api/school-batches/submit/queue');
   await reopened.getByRole('button', { name: 'ส่งใบสมัคร 100 คน', exact: true }).click();
   const response = await submitted;
-  expect(response.status(), await response.text()).toBe(201);
-  expect((await response.json()).batch.applicationIds).toHaveLength(100);
+  expect(response.status(), await response.text()).toBe(202);
+  const { receipt } = await response.json();
+  await expect(reopened.getByRole('heading', { name: 'ส่งใบสมัครสำเร็จ', exact: true })).toBeVisible();
+  const status = await reopened.request.get(`/api/registration-queue/${receipt.id}`);
+  expect((await status.json()).receipt.result.batch.applicationIds).toHaveLength(100);
   expect(response.request().postDataJSON().applicants.map((row) => row.certificatePhoto.uploadId))
     .toEqual(applicants.map((row) => row.certificatePhoto.uploadId));
   expect((await (await owner.request.get(key)).json()).draft).toBeNull();

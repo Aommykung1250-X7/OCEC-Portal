@@ -1,3 +1,4 @@
+import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
 import { createHash } from 'node:crypto';
 import fastifyStatic from '@fastify/static';
@@ -581,6 +582,24 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema },
   } } } }, async (request, reply) => reply.code(201).send({ batch: await createSchoolDraft(request.body, request.user.id, request.user.email) }));
+
+  if (staged) {
+    let registrationWorker;
+    app.addHook('onListen', async () => { registrationWorker = startRegistrationWorker(app.log); });
+    app.addHook('onClose', async () => { await registrationWorker?.stop(); });
+    const queueRegistration = (kind) => async (request, reply) => {
+      const receipt = await enqueueRegistration(kind, request.user, request.headers['idempotency-key'],
+        request.body, kind === 'individual' ? finalGrantTokenFromRequest(request) : null);
+      registrationWorker?.wake();
+      return reply.code(202).send({ receipt });
+    };
+    app.post('/api/applications/submit/queue', { bodyLimit: 64 * 1024, preHandler: requireUser,
+      schema: { headers: idempotencyHeaders, body: individualSubmissionSchema } }, queueRegistration('individual'));
+    app.post('/api/school-batches/submit/queue', { bodyLimit: 1024 * 1024, preHandler: requireUser,
+      schema: { headers: idempotencyHeaders, body: schoolSubmissionSchema } }, queueRegistration('school'));
+    app.get('/api/registration-queue/:id', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: { params: idParams } },
+      async (request) => ({ receipt: await registrationQueueStatus(request.user.id, request.params.id) }));
+  }
 
   app.post('/api/applications/submit', { onRequest: submissionHooks, bodyLimit: staged ? 64 * 1024 : 32 * 1024 * 1024,
     preHandler: requireUser, schema: { headers: idempotencyHeaders, body: individualSubmissionSchema } }, async (request, reply) => reply.code(201).send({

@@ -389,7 +389,7 @@ export async function validateTempRegistrationLink(rawToken, user = null) {
   };
 }
 
-export async function lockAndVerifyTempLinkInTx(client, rawToken, { roundIds = [], userEmail = '', isAdmin = false } = {}) {
+export async function lockAndVerifyTempLinkInTx(client, rawToken, { roundIds = [], userEmail = '', isAdmin = false, acceptedAt = null } = {}) {
   const token = String(rawToken || '').trim();
   if (!token) return null;
   const res = await client.query(
@@ -400,7 +400,7 @@ export async function lockAndVerifyTempLinkInTx(client, rawToken, { roundIds = [
   if (!row) throw httpError(403, 'ลิงก์สมัครสอบไม่ถูกต้อง');
   if (row.revoked_at) throw httpError(403, 'ลิงก์สมัครสอบนี้ถูกยกเลิกแล้ว');
   if (row.used_at) throw httpError(409, 'ลิงก์สมัครสอบนี้ถูกใช้งานไปแล้ว');
-  if (new Date(row.expires_at).getTime() <= Date.now()) throw httpError(403, 'ลิงก์สมัครสอบนี้หมดอายุแล้ว');
+  if (new Date(row.expires_at).getTime() <= (acceptedAt?.getTime() ?? Date.now())) throw httpError(403, 'ลิงก์สมัครสอบนี้หมดอายุแล้ว');
   if (!isAdmin && normalizeEmail(userEmail) !== normalizeEmail(row.recipient_email)) {
     throw httpError(403, 'บัญชีที่เข้าสู่ระบบไม่ตรงกับผู้มีสิทธิ์ของลิงก์สมัครสอบนี้');
   }

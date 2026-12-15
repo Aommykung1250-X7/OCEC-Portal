@@ -9,12 +9,16 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 
+export function submissionRequestHash(payload) {
+  return createHash('sha256').update(stableJson(payload)).digest('hex');
+}
+
 export async function submitWithReceipt(scope, requestId, payload, prepare, submit) {
   if (!requestId) {
     const assets = await prepare();
     return transaction((client) => submit(client, assets));
   }
-  const requestHash = createHash('sha256').update(stableJson(payload)).digest('hex');
+  const requestHash = submissionRequestHash(payload);
   const lookup = async (db) => {
     const { rows: [receipt] } = await db.query(
       'SELECT request_hash,response FROM application_submission_receipts WHERE scope=$1 AND request_id=$2',

@@ -21,7 +21,7 @@ import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
 import { formatFinalPrice, getAvailableFinalPackageOptions, getFinalPackageOptions, isConfiguredFinalPrice, resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
 import { useRegistrationDraft } from "./useRegistrationDraft.js";
 import { RegistrationDraftNotice } from "./RegistrationDraftNotice.jsx";
-import { stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
+import { stageRegistrationFile, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
 export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
   const isFinal = kind === "Final";
@@ -121,6 +121,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   }));
   const [fileName, setFileName] = useState("");
   const [slipFile, setSlipFile] = useState(null);
+  const [slipUploading, setSlipUploading] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [fileError, setFileError] = useState("");
   const birthDateControl = useRef(null);
   const [birthDateError, setBirthDateError] = useState("");
@@ -232,17 +234,22 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       setFileError("ขนาดไฟล์ต้องไม่เกิน 10 MB");
       return;
     }
-    setFileName("กำลังอ่านหลักฐานการชำระเงิน…");
+    setSlipUploading(true);
+    setFileName(backendEnabled ? "กำลังอัปโหลดหลักฐานการชำระเงิน…" : "กำลังอ่านหลักฐานการชำระเงิน…");
     setSlipFile(null);
     setFileError("");
     try {
-      setSlipFile({ name: file.name, type: fileType, dataUrl: await readFileAsDataUrl(file) });
+      const selected = { name: file.name, type: fileType, dataUrl: await readFileAsDataUrl(file) };
+      if (backendEnabled) await stageRegistrationFile(selected, { kind: "slip", fileName: file.name, mimeType: fileType, blob: file });
+      setSlipFile(selected);
       setFileName(file.name);
       setFileError("");
     } catch (error) {
       setFileName("");
       setSlipFile(null);
-      setFileError(error.message || "ไม่สามารถอ่านหลักฐานการชำระเงินได้");
+      setFileError(error.message || "ไม่สามารถอัปโหลดหลักฐานการชำระเงินได้");
+    } finally {
+      setSlipUploading(false);
     }
   }
   function toggleCompetition(id) {
@@ -306,7 +313,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
 
   async function submit(event) {
     event.preventDefault();
-    if (isSubmitting || !canRegister) return;
+    if (isSubmitting || slipUploading || photoUploading || !canRegister) return;
     if (step === APPLICATION_STEPS.student && (!isCivilDate(form.dateOfBirth) || form.dateOfBirth > getBangkokTodayISO())) {
       setBirthDateError("กรุณาเลือกวันเกิดจากปฏิทิน");
       birthDateControl.current?.focus();
@@ -569,7 +576,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} notify={notify} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
-              <input type="file" accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
+              <input type="file" disabled={slipUploading || isSubmitting} accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
               <span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={slipFile?.dataUrl ? "check" : "upload"} /></span>
               <span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{slipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : fileName || "แนบหลักฐานการชำระเงิน"}</strong>{slipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={fileName}>{fileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">รองรับ JPG, PNG หรือ PDF · ไม่เกิน 10 MB · ผู้ดูแลระบบจะเห็นหลักฐานการชำระเงินในใบสมัคร</small></span>
               <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
@@ -579,6 +586,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               <CertificatePhotoForm
                 value={certificatePhoto}
                 onChange={setCertificatePhoto}
+                uploadOnSelect={backendEnabled}
+                onBusyChange={setPhotoUploading}
                 required={isFinal}
                 isFinal={isFinal}
                 images={finalShirtImages}
@@ -607,7 +616,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
           <ApplicationStepActions onBack={step > firstStep && !review.editing ? () => {
             if (step === APPLICATION_STEPS.payment) update("confirmDetails", false);
             setStep(step - 1);
-          } : undefined} last={step === APPLICATION_STEPS.payment} editing={review.editing} submitting={isSubmitting}>
+          } : undefined} last={step === APPLICATION_STEPS.payment} editing={review.editing} disabled={slipUploading || photoUploading} submitting={isSubmitting}>
             {step === APPLICATION_STEPS.competition ? <ApplicationStepTotal label={`เลือก ${selectedCompetitions.length} รายการ · ค่าสอบ`} amount={registrationFee} /> : null}
             {step === APPLICATION_STEPS.papers ? <ApplicationStepTotal label="ยอดรวม" amount={totalPayment} /> : null}
           </ApplicationStepActions>

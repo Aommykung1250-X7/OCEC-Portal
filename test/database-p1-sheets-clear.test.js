@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { buildApp } from '../server/index.js';
+import { loadAdminPaymentSlip, reviewApplication } from '../server/applications.js';
+import { startRegistrationWorker } from '../server/registrationQueue.js';
+import { cleanupStagedUploads } from '../server/stagedUploads.js';
 import {
   APPLICATION_HEADERS,
   APPLICATION_HEADERS_WITH_MIDDLE,
@@ -626,4 +634,138 @@ if (!testUrl) {
       globalThis.fetch = originalFetch;
     }
   });
+  test('queued individual and school applications recover a stopped claim and sync each approved student to Sheets', async () => {
+    const db = getPool();
+    const mock = createStatefulSheetsMock();
+    mock.state.sheetTitle = "Queue Test - Heat Round";
+    const originalFetch = globalThis.fetch;
+    const originalBucket = process.env.PORTAL_BUCKET_MOCK_DIR;
+    const originalMode = process.env.PORTAL_STAGED_UPLOADS_ENABLED;
+    const folder = await mkdtemp(join(tmpdir(), 'ocec-queue-sheets-'));
+    process.env.PORTAL_BUCKET_MOCK_DIR = folder;
+    process.env.PORTAL_STAGED_UPLOADS_ENABLED = 'true';
+    const app = buildApp({ logger: false });
+    let worker;
+    try {
+      const { rows: [owner, reviewer] } = await db.query(`
+        INSERT INTO users(google_sub,email,display_name,is_admin)
+        VALUES('queue-sheets-owner','queue-sheets-owner@example.test','Queue Owner',false),
+        ('queue-sheets-admin','queue-sheets-admin@example.test','Queue Admin',true) RETURNING id
+      `);
+      const token = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
+      const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+      await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",
+        [sha256(token), owner.id]);
+      const headers = { cookie: 'ocec_session=' + token };
+      const roundId = 'bbb-heat-2569';
+      const gradeId = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
+      const centerId = (await db.query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
+      await db.query(`UPDATE exam_rounds SET schedule_confirmed=true, final_manually_closed=false,
+        open_date=(now() AT TIME ZONE 'Asia/Bangkok')::date-1,
+        close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date+1 WHERE id=$1`, [roundId]);
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+      async function stageSlip() {
+        const issued = await app.inject({ method: 'POST', url: '/api/uploads/staged', headers, payload: {
+          purpose:'registration', kind:'slip', fileName:'receipt.png', mimeType:'image/png',
+          byteLength:png.length, sha256:sha256(png),
+        } });
+        assert.equal(issued.statusCode, 200, issued.body);
+        const grant = issued.json();
+        const stored = await app.inject({ method:'PUT', url:grant.url, headers:grant.headers, payload:png });
+        assert.equal(stored.statusCode, 204, stored.body);
+        return { uploadId: grant.id };
+      }
+      function candidate(name) {
+        return { applicant: { firstNameEn:name, lastNameEn:'QueueTest', dateOfBirth:'2017-01-01',
+          schoolName:'Queue Test School', contactEmail:`${name.toLowerCase()}@example.test`, contactPhone:'0812345678' },
+          items:[{ roundId, gradeId, centerId, format:'paper' }] };
+      }
+      async function submit(url, payload) {
+        const args = { method:'POST', url, headers:{ ...headers, 'idempotency-key':randomUUID() }, payload };
+        const response = await app.inject(args);
+        assert.equal(response.statusCode, 202, response.body);
+        const { receipt } = response.json();
+        assert.equal((await app.inject(args)).json().receipt.id, receipt.id);
+        return receipt.id;
+      }
+      const single = await submit('/api/applications/submit/queue', { ...candidate('QueueIndividual'), slip:await stageSlip() });
+      const school = await submit('/api/school-batches/submit/queue', {
+        schoolName:'Queue Test School', source:'manual', applicants:[candidate('QueueStudentOne'), candidate('QueueStudentTwo')],
+        slip:await stageSlip(),
+      });
+      const mailCount = async () => (await db.query(`
+        SELECT count(*)::int AS n FROM integration_jobs
+        WHERE kind='gmail.send' AND dedupe_key IN
+          (SELECT 'application-submitted:'||id FROM applications WHERE owner_user_id=$1)`, [owner.id])).rows[0].n;
+      assert.equal(await mailCount(), 0);
+      await db.query(`UPDATE registration_queue SET status='processing',attempts=1,
+        lease_token=gen_random_uuid(),lease_until=now()-interval '1 second' WHERE id=$1`, [single]);
+
+      await db.query(`UPDATE staged_uploads SET expires_at=now()-interval '1 day'
+        WHERE id IN (SELECT upload_id FROM registration_queue_files WHERE queue_id=$1)`, [single]);
+      assert.equal((await cleanupStagedUploads()).failures, 0);
+      // Resume the persisted requests after the round's normal deadline.
+      await db.query(`UPDATE registration_queue SET accepted_at=now()-interval '24 hours' WHERE id=ANY($1::uuid[])`, [[single, school]]);
+      await db.query(`UPDATE exam_rounds SET close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date-1 WHERE id=$1`, [roundId]);
+      worker = startRegistrationWorker(app.log, { limit:1, intervalMs:25 });
+      async function waitForReceipt(id) {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const response = await app.inject({ url:'/api/registration-queue/' + id, headers });
+          assert.equal(response.statusCode, 200, response.body);
+          const { receipt } = response.json();
+          if (receipt.status === 'failed') assert.fail(receipt.error);
+          if (receipt.status === 'completed') return receipt.result;
+          await delay(25);
+        }
+        assert.fail('Queue did not finish');
+      }
+      const one = (await waitForReceipt(single)).application;
+      const group = (await waitForReceipt(school)).batch;
+      await worker.stop();
+      assert.equal(group.applicationIds.length, 2);
+      assert.equal(await mailCount(), 3);
+      const paymentIds = new Map([[one.id, one.paymentId], ...group.applicationIds.map(id => [id, group.paymentId])]);
+      for (const [id, paymentId] of paymentIds) {
+        const slip = (await db.query('SELECT id,version FROM payment_slips WHERE payment_id=$1', [paymentId])).rows[0];
+        await loadAdminPaymentSlip(slip.id, reviewer.id);
+        await reviewApplication(id, {decision:'approve',paymentId,slipId:slip.id,slipVersion:slip.version}, reviewer.id);
+      }
+
+      await db.query(`UPDATE google_workspace_spreadsheets SET drive_file_id=$1 WHERE academic_year='2569'`, [mock.state.spreadsheetId]);
+      await db.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
+        VALUES($1,'2569',$2,$3) ON CONFLICT (exam_round_id) DO UPDATE SET sheet_id=excluded.sheet_id,title=excluded.title`,
+      [roundId, mock.state.sheetId, mock.state.sheetTitle]);
+      const ids = [...paymentIds.keys()];
+      const { rows: items } = await db.query('SELECT id FROM application_items WHERE application_id=ANY($1::uuid[])', [ids]);
+      assert.equal(items.length, 3);
+      const submittedItemIds = items.map(item => item.id);
+      await db.query(`UPDATE integration_jobs SET next_attempt_at=now()+interval '1 day'
+        WHERE status IN ('pending','failed') AND NOT (kind='sheets.sync_item' AND payload->>'applicationItemId'=ANY($1::text[]))`, [submittedItemIds]);
+
+      // Simulate a Sheets outage, then allow the scheduled retry to run without waiting 30 seconds in this test.
+      globalThis.fetch = async (url, options) => new URL(url).hostname === 'sheets.googleapis.com'
+        ? new Response('Unavailable', { status:503 }) : mock.fetchMock(url, options);
+      assert.equal(await processIntegrationJob(), true);
+      assert.equal((await db.query(`SELECT count(*)::int AS n FROM integration_jobs
+        WHERE kind='sheets.sync_item' AND payload->>'applicationItemId'=ANY($1::text[]) AND status='failed'`, [submittedItemIds])).rows[0].n, 1);
+      await db.query(`UPDATE integration_jobs SET next_attempt_at=now()
+        WHERE kind='sheets.sync_item' AND payload->>'applicationItemId'=ANY($1::text[])`, [submittedItemIds]);
+      globalThis.fetch = mock.fetchMock;
+      for (const item of items) assert.equal(await processIntegrationJob(), true, item.id);
+      assert.deepEqual(new Set(mock.state.metadata.map(row => row.metadataValue)), new Set(submittedItemIds));
+      assert.equal(mock.state.rows.length, 3);
+      for (const item of items) await syncGoogleWorkspaceSheetItem(item.id);
+      assert.equal(mock.state.rows.length, 3);
+    } finally {
+      await worker?.stop();
+      await app.close();
+      globalThis.fetch = originalFetch;
+      if (originalBucket === undefined) delete process.env.PORTAL_BUCKET_MOCK_DIR;
+      else process.env.PORTAL_BUCKET_MOCK_DIR = originalBucket;
+      if (originalMode === undefined) delete process.env.PORTAL_STAGED_UPLOADS_ENABLED;
+      else process.env.PORTAL_STAGED_UPLOADS_ENABLED = originalMode;
+      await rm(folder, { recursive:true, force:true });
+    }
+  });
+
 }

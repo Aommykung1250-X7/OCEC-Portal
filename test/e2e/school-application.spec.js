@@ -6,6 +6,8 @@ import { clearMockHeatRegistrationDrafts, closeFixtures, completeMockSubmissionE
 test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
 
+const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
+
 test('mobile Excel upload fits and school confirmation shows all recipients and one applicant at a time', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=coordinator');
@@ -39,10 +41,11 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   });
   await page.locator('.confirm-check input').first().check();
   const submitted = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/school-batches/submit' && response.request().method() === 'POST');
+    new URL(response.url()).pathname === (staged ? '/api/school-batches/submit/queue' : '/api/school-batches/submit') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'ส่งใบสมัคร 10 คน', exact: true }).click();
   const response = await submitted;
-  expect(response.status(), await response.text()).toBe(201);
+  expect(response.status(), await response.text()).toBe(staged ? 202 : 201);
+  if (staged) await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
   const recipients = page.locator('.timeline-contact');
   for (const email of emails) await expect(recipients).toContainText(email);
   await expect(recipients.getByText('รอส่ง', { exact: true })).toHaveCount(10);
@@ -58,7 +61,10 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   await expect(page.locator('.detail-info-grid')).not.toContainText('arin@example.test');
   const notice = await page.getByText('สถานะ: บันทึกใบสมัคร', { exact: true }).boundingBox();
   expect(notice.y).toBeLessThan((await picker.boundingBox()).y);
-  const { batch } = await response.json();
+  const submission = await response.json();
+  const batch = staged
+    ? (await (await page.request.get(`/api/registration-queue/${submission.receipt.id}`)).json()).receipt.result.batch
+    : submission.batch;
   expect(await completeMockSubmissionEmails(batch.applicationIds)).toBe(10);
   await expect(recipients.getByText('ส่งแล้ว', { exact: true })).toHaveCount(10, { timeout: 10000 });
   await expect(page.locator('.detail-summary h2')).toHaveText('Bodin Example');
@@ -226,12 +232,29 @@ test('school application keeps applicant changes across steps and submits the re
   await expect(page.locator('.applicant-review-details')).toContainText('Ada Applicant');
   await expect(page.getByText('school-portrait.png')).toBeVisible();
   await expect(slip).toHaveValue('');
+  const granted = staged && page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/uploads/staged'
+    && response.request().postDataJSON()?.fileName === receipt.name);
   await slip.setInputFiles(receipt);
+  await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว', { exact: true })).toBeVisible();
+  const slipGrant = granted && await (await granted).json();
   await page.locator('.confirm-check input').first().check();
   const submitted = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/school-batches/submit' && response.request().method() === 'POST');
+    new URL(response.url()).pathname === (staged ? '/api/school-batches/submit/queue' : '/api/school-batches/submit') && response.request().method() === 'POST');
+  const started = Date.now();
   await page.getByRole('button', { name: 'ส่งใบสมัคร 1 คน', exact: true }).click();
   const response = await submitted;
-  expect(response.status(), await response.text()).toBe(201);
+  expect(response.status(), await response.text()).toBe(staged ? 202 : 201);
+  if (staged) {
+    const body = response.request().postDataJSON();
+    expect(body.slip).toEqual({ uploadId: slipGrant.id });
+    expect(body.applicants[0].certificatePhoto).toEqual({ uploadId: expect.any(String) });
+    const { receipt } = await response.json();
+    console.log('School receipt ms', Date.now() - started);
+    expect(Date.now() - started).toBeLessThan(5000);
+    await expect(page.getByText(receipt.id, { exact: true })).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
+  }
   await expect(page.getByRole('heading', { name: 'Ada Applicant' })).toBeVisible();
 });

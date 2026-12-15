@@ -209,6 +209,10 @@ export async function cleanupStagedUploads() {
     SELECT id FROM staged_uploads
     WHERE (verify_until IS NULL OR verify_until<now())
       AND (cleanup_retry_at IS NULL OR cleanup_retry_at<now())
+      AND NOT EXISTS (
+        SELECT 1 FROM registration_queue_files f JOIN registration_queue q ON q.id=f.queue_id
+        WHERE f.upload_id=staged_uploads.id AND q.status IN ('pending','processing')
+      )
       AND (
         (expires_at<now()-interval '5 minutes'
           AND (original_deleted_at IS NULL OR (consumed_at IS NULL AND expired_cleaned_at IS NULL)))

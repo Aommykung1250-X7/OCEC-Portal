@@ -3,6 +3,7 @@ import { FINAL_SHIRT_SIZES } from '../../../shared/finalShirts.js';
 import { readFileAsDataUrl } from './formUtils.js';
 import { FinalShirtImages } from '../../components/FinalShirtImages.jsx';
 import { Button, Icon } from '../../components/ui/index.jsx';
+import { stageRegistrationFile } from '../../stagedFileSubmission.js';
 
 export function CertificatePhotoForm({
   value,
@@ -15,6 +16,8 @@ export function CertificatePhotoForm({
   shirtItems = [],
   onChangeShirtSize = null,
   storePhoto = null,
+  uploadOnSelect = false,
+  onBusyChange,
   previewUrl = "",
 }) {
   const uploadHintId = useId();
@@ -33,6 +36,7 @@ export function CertificatePhotoForm({
       return;
     }
     setBusy(true);
+    onBusyChange?.(true);
     try {
       const stored = await storePhoto?.(file);
       if (stored) {
@@ -40,11 +44,14 @@ export function CertificatePhotoForm({
         return;
       }
       const data = await readFileAsDataUrl(file);
-      onChange({ fileName: file.name, mimeType: file.type, dataBase64: data.split(',')[1] });
+      const photo = { fileName: file.name, mimeType: file.type, dataBase64: data.split(',')[1] };
+      if (uploadOnSelect) await stageRegistrationFile(photo, { ...photo, kind: 'photo', blob: file });
+      onChange(photo);
     } catch (error) {
       setError(error.message || 'อ่านรูปภาพไม่สำเร็จ กรุณาเลือกไฟล์ใหม่');
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -90,7 +97,7 @@ export function CertificatePhotoForm({
               <Icon name={value ? 'upload' : 'image'} size={value ? 17 : 20} />
             </span>
             <span className="min-w-0">
-              <span className="block" aria-live="polite">{busy ? 'กำลังอ่านรูป…' : value ? 'เปลี่ยนรูป' : 'เลือกรูปนักเรียน'}</span>
+              <span className="block" aria-live="polite">{busy ? (uploadOnSelect ? 'กำลังอัปโหลดรูป…' : 'กำลังอ่านรูป…') : value ? 'เปลี่ยนรูป' : 'เลือกรูปนักเรียน'}</span>
               {!value ? <small id={uploadHintId} className="mt-0.5 block text-xs font-normal text-ocec-muted">JPG, PNG หรือ WebP · สูงสุด 10 MB</small> : null}
             </span>
             <input

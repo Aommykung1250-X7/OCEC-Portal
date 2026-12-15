@@ -1,3 +1,4 @@
+import { RegistrationReceiptPage } from './features/applications/RegistrationReceiptPage.jsx';
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "./competitionDisplay.js";
 import { FinalPackageFields } from './features/applications/FinalPackageFields.jsx';
 import { FINAL_ONSITE_CENTER,getFinalPackageOptions,resolveFinalPackageSelection } from '../shared/finalPackages.js';
@@ -7,7 +8,7 @@ import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineC
 import { downloadWorkbook, readWorkbook, worksheetRows } from "./excel.js";
 import { getApplicationHeatResultState } from "./application-results.js";
 import { getApplicationExamRound, getFormCompetitions } from "./applicationCatalog.js";
-import { prepareFileSubmission } from "./stagedFileSubmission.js";
+import { forgetRegistrationUploads, postQueuedRegistration, prepareFileSubmission } from "./stagedFileSubmission.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
@@ -2060,22 +2061,28 @@ function App() {
         };
         const slipFile = values.schoolBatch?.paymentSlipFile || applicants[0]?.slipFile;
         if (!slipFile?.dataUrl) throw new Error("โปรดแนบหลักฐานการชำระเงินก่อนส่งใบสมัคร");
-        const slipInput = { kind: "slip", fileName: slipFile.name || values.schoolBatch?.paymentSlipFileName || "payment-slip", mimeType: slipFile.type, dataBase64: slipFile.dataUrl.split(",")[1] || "" };
+        const slipInput = { source: slipFile, kind: "slip", fileName: slipFile.name || values.schoolBatch?.paymentSlipFileName || "payment-slip", mimeType: slipFile.type, dataBase64: slipFile.dataUrl.split(",")[1] || "" };
         const candidates = applicants.map(toCandidatePayload);
         const fields = values.schoolBatch
           ? { schoolName: applicants[0]?.school || applicants[0]?.studentInformation?.schoolName || "", source: values.schoolBatch.source || "manual", applicants: candidates }
           : { ...candidates[0], source: applicants[0].kind === "Final" ? "final" : applicants[0].source || "self" };
-        const photos = applicants.map((applicant) => applicant.certificatePhoto && { ...applicant.certificatePhoto, kind: "photo" });
-        const attempt = await prepareFileSubmission(submitAttempt, { ...fields, registrationDraftKey: values.registrationDraftKey, ownerId: authProfile?.id }, [slipInput, ...photos]);
+        const photos = applicants.map(({ certificatePhoto }) => certificatePhoto && { ...certificatePhoto, source: certificatePhoto, kind: "photo" });
+        const files = [slipInput, ...photos];
+        const attempt = await prepareFileSubmission(submitAttempt, { ...fields, registrationDraftKey: values.registrationDraftKey, ownerId: authProfile?.id }, files);
         const [slip, ...photoReferences] = attempt.files;
         const withPhoto = (candidate, index) => photoReferences[index] ? { ...candidate, certificatePhoto: photoReferences[index] } : candidate;
         const body = values.schoolBatch ? { ...fields, applicants: candidates.map(withPhoto), slip } : { ...withPhoto(fields, 0), slip };
-        const response = await fetch(values.schoolBatch ? '/api/school-batches/submit' : '/api/applications/submit', {
+        const endpoint = values.schoolBatch ? '/api/school-batches/submit' : '/api/applications/submit';
+        const request = {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'idempotency-key': attempt.key },
           body: JSON.stringify({ ...body, registrationDraftKey: values.registrationDraftKey }),
-        });
+        };
+        const response = attempt.staged ? await postQueuedRegistration(`${endpoint}/queue`, request) : await fetch(endpoint, request);
         const result = await response.json().catch(() => ({}));
-        if (["STAGED_UPLOAD_EXPIRED", "STAGED_UPLOAD_MISSING"].includes(result.code)) submitAttempt.current = null;
+        if (["STAGED_UPLOAD_EXPIRED", "STAGED_UPLOAD_MISSING"].includes(result.code)) {
+          forgetRegistrationUploads(files);
+          submitAttempt.current = null;
+        }
         if (!response.ok) {
           if (response.status === 409 && result.existingApplicationId) {
             await refreshApplicationData();
@@ -2086,6 +2093,11 @@ function App() {
             return { ok: true };
           }
           throw new Error(result.error || "ส่งใบสมัครไม่สำเร็จ");
+        }
+        if (response.status === 202 && result.receipt?.id) {
+          submitAttempt.current = null;
+          navigate("registration-receipt", result.receipt.id);
+          return { ok: true };
         }
         const firstId = values.schoolBatch ? result.batch?.applicationIds?.[0] : result.application?.id;
         if (!firstId) throw new Error("ส่งใบสมัครแล้ว แต่ระบบไม่ส่งเลขอ้างอิงกลับมา");
@@ -2555,6 +2567,12 @@ function App() {
         return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
       case "school-application-group":
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
+      case "registration-receipt":
+        return <RegistrationReceiptPage key={activeApplicationId} id={activeApplicationId} authProfile={authProfile}
+          onSignIn={signInWithGoogleDemo} onOpen={async (id) => {
+            await refreshApplicationData().catch(() => []);
+            navigate("application-detail", id);
+          }} />;
       case "application-detail":
         return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":

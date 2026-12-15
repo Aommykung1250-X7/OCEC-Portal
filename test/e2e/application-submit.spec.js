@@ -147,18 +147,37 @@ test('applicant can complete and submit a Heat application from the migrated for
   await confirmation.check();
 
   const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
+  let photoGrant;
   if (staged) {
+    const granted = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/uploads/staged'
+      && response.request().postDataJSON()?.fileName === 'staged-portrait.png');
     await photo.setInputFiles({ name: 'staged-portrait.png', mimeType: 'image/png', buffer: photoBuffer });
     await expect(page.getByText('staged-portrait.png', { exact: true })).toBeVisible();
+    photoGrant = await (await granted).json();
     await confirmation.check();
   }
-  const submission = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/applications/submit');
+  const lateUploads = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/uploads/staged') lateUploads.push(request);
+  });
+  const submission = page.waitForRequest((request) => new URL(request.url()).pathname === (staged ? '/api/applications/submit/queue' : '/api/applications/submit'));
+  const started = Date.now();
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
   const sent = await submission;
   if (staged) {
     expect(sent.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
     expect(sent.postDataJSON().slip).toEqual({ uploadId: expect.any(String) });
-    expect(sent.postDataJSON().certificatePhoto).toEqual({ uploadId: expect.any(String) });
+    expect(sent.postDataJSON().certificatePhoto).toEqual({ uploadId: photoGrant.id });
+    expect(lateUploads).toHaveLength(0);
+    const reply = await sent.response();
+    expect(reply.status()).toBe(202);
+    const { receipt } = await reply.json();
+    expect(receipt.id).toMatch(/^[0-9a-f-]{36}$/);
+    console.log('Individual receipt ms', Date.now() - started);
+    expect(Date.now() - started).toBeLessThan(5000);
+    await expect(page.getByText(receipt.id, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
   }
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();

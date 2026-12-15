@@ -362,7 +362,10 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     WHERE r.id=ANY($1::text[]) AND g.id=ANY($3::text[])`, [itemIds, centerIds, bookingItems.map((item) => item.gradeId)]);
   const resolved = [];
   let roundKey = '';
-  const todayResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
+  const todayResult = await client.query(
+    "SELECT (COALESCE($1::timestamptz, now()) AT TIME ZONE 'Asia/Bangkok')::date AS today",
+    [options.acceptedAt ?? null],
+  );
   const today = dateOnly(todayResult.rows[0].today);
   for (const item of bookingItems) {
     const round = result.rows.find((row) => row.id === item.roundId && row.grade_id === item.gradeId && row.center_id === item.centerId);
@@ -421,7 +424,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
         LEFT JOIN final_verification_grants fg ON fg.final_invitation_id=fi.id
           AND fg.heat_application_id=heat_application.id AND fg.heat_application_item_id=heat_item.id
           AND fg.token_hash=$6 AND fg.verified_user_id=$3
-          AND fg.expires_at>now() AND fg.claimed_at IS NULL
+          AND fg.expires_at>COALESCE($11::timestamptz, now()) AND fg.claimed_at IS NULL
         WHERE fi.final_exam_round_id=$1 AND heat_application.id=$2
           AND ((heat_round.round_type='HEAT' AND heat_application.source='self' AND heat_application.owner_user_id=$3)
             OR (heat_round.round_type='FINAL' AND heat_application.source IN ('final','self') AND heat_application.owner_user_id=$3)
@@ -464,6 +467,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
           round.round_type,
           tempLinkCoversRound ? tempLink.recipient_email : null,
           tempLinkCoversRound ? (tempLink.source_application_item_id || null) : null,
+          options.acceptedAt ?? null,
         ]);
       if (!invitation.rowCount) throw invalid('This application is not eligible for the selected Final round', 403);
       finalInvitationId = invitation.rows[0].id;
@@ -533,8 +537,10 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [p.firstNameEn.trim(), p.middleNameEn?.trim() || '', p.lastNameEn.trim(), p.firstNameTh || null, p.lastNameTh || null, p.dateOfBirth, p.schoolName.trim(), p.contactEmail.trim(), p.contactPhone.trim(), p.address || {}, p.gender || null, p.certificateSchoolName?.trim() || null]);
   const registration = items.reduce((sum, item) => sum + item.fee, 0);
   const paperTotal = papers.reduce((sum, paper) => sum + paper.price_satang, 0);
-  const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, candidate.sourceHeatApplicationId || null, Boolean(candidate.marketingConsent)]);
+  const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent,submitted_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::timestamptz,now())) RETURNING id`,
+  [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, candidate.sourceHeatApplicationId || null,
+    Boolean(candidate.marketingConsent), options.acceptedAt ?? null]);
   for (const { input, round, fee, key, finalInvitationId, finalGrantId, finalSelection } of items) {
     const centerName = ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online'
       ? (String(round.venue_name || '').trim() || round.center_name)
@@ -548,7 +554,8 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
       if (!claimed.rowCount) throw invalid('Final eligibility was already used by another application', 409);
       if (finalGrantId) {
         const consumed = await client.query(`UPDATE final_verification_grants SET claimed_at=now()
-          WHERE id=$1 AND verified_user_id=$2 AND expires_at>now() AND claimed_at IS NULL RETURNING id`, [finalGrantId, ownerId]);
+          WHERE id=$1 AND verified_user_id=$2 AND expires_at>COALESCE($3::timestamptz,now()) AND claimed_at IS NULL RETURNING id`,
+          [finalGrantId, ownerId, options.acceptedAt ?? null]);
         if (!consumed.rowCount) throw invalid('Final verification expired or already used', 403);
       }
     }
@@ -718,10 +725,11 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
           roundIds: (candidate.items || []).map((item) => item.roundId),
           userEmail,
           isAdmin,
+          acceptedAt: options.acceptedAt,
         });
       }
       const source = candidate.source === 'final' ? 'final' : candidate.source === 'guest' ? 'guest' : 'self';
-      const application = await insertDraft(client, candidate, ownerId, source, null, 'pending', finalGrantToken, { tempLink });
+      const application = await insertDraft(client, candidate, ownerId, source, null, 'pending', finalGrantToken, { tempLink, acceptedAt: options.acceptedAt });
       const totalSatang = Math.round(application.total * 100);
       const payment = await createPaymentWithSlip(client, {
         applicationId: application.id,
@@ -751,7 +759,7 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
   }
 }
 
-export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, requestId) {
+export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, requestId, options = {}) {
   let uploadedFileId = '';
   const uploadedPhotoIds = [];
   try {
@@ -767,7 +775,7 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, reques
       let totalSatang = 0;
       for (const [index, candidate] of batch.applicants.entries()) {
         if (normalize(candidate.applicant.schoolName) !== normalize(batch.schoolName)) throw invalid('School name must be the same for all applicants in a batch');
-        const application = await insertDraft(client, candidate, ownerId, 'school', schoolBatch.rows[0].id, 'pending');
+        const application = await insertDraft(client, candidate, ownerId, 'school', schoolBatch.rows[0].id, 'pending', null, options);
         applicationIds.push(application.id);
         totalSatang += Math.round(application.total * 100);
         if (photos[index]) {

@@ -25,6 +25,20 @@ async function uploadFile(file, replacementToken) {
 }
 
 let stagedAvailability;
+const registrationUploads = new WeakMap();
+const registrationUploadReuseMs = 28 * 60 * 1000;
+
+export async function stageRegistrationFile(source, file) {
+  if (!await stagedUploadsAvailable()) return;
+  const started = Date.now();
+  const reference = await uploadFile(file);
+  registrationUploads.set(source, { reference, started });
+}
+
+export function forgetRegistrationUploads(files) {
+  for (const file of files) if (file?.source) registrationUploads.delete(file.source);
+}
+
 async function stagedUploadsAvailable() {
   stagedAvailability ??= fetch("/api/uploads/staged/config", { cache: "no-store" })
     .then(async (response) => response.status === 404 ? false : (await jsonResponse(response, "ตรวจสอบระบบอัปโหลดไม่สำเร็จ")).enabled === true)
@@ -77,7 +91,10 @@ export async function prepareFileSubmission(ref, fields, files, replacementToken
       if (file.uploadId) return { uploadId: file.uploadId };
       const index = start + offset;
       if (!attempt.uploads.has(index)) {
-        attempt.uploads.set(index, uploadFile(file, replacementToken).catch((error) => {
+        const staged = file.source && registrationUploads.get(file.source);
+        const upload = staged && Date.now() - staged.started < registrationUploadReuseMs
+          ? Promise.resolve(staged.reference) : uploadFile(file, replacementToken);
+        attempt.uploads.set(index, upload.catch((error) => {
           attempt.uploads.delete(index);
           throw error;
         }));
@@ -85,5 +102,18 @@ export async function prepareFileSubmission(ref, fields, files, replacementToken
       return attempt.uploads.get(index);
     })));
   }
-  return { key: attempt.key, files: references };
+  return { key: attempt.key, files: references, staged: true };
+}
+
+export async function postQueuedRegistration(url, request) {
+  const retryDelays = [350, 900, 1800];
+  for (let index = 0; ; index++) {
+    try {
+      const response = await fetch(url, { ...request, signal: AbortSignal.timeout(5000) });
+      if (![429, 500, 502, 503, 504].includes(response.status) || index === retryDelays.length) return response;
+    } catch (error) {
+      if (index === retryDelays.length) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[index]));
+  }
 }
