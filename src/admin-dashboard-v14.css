@@ -3,3 +3,38 @@
 .admin-shell .eyebrow { color: #1d39a8; font-size: 11px; letter-spacing: .105em; }
 .admin-shell .section-heading h2 { color: var(--admin-ink, #0f1b44); font-size: 19px; }
 .admin-shell .page-description { color: var(--admin-muted, #5a6782); }
+
+.admin-shell {
+  --portal-font-family: Manrope, "Noto Sans Thai", sans-serif;
+  font-family: var(--portal-font-family);
+}
+.admin-live-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.admin-live-metric, .admin-live-trend {
+  min-width: 0;
+  background: white;
+  border: 1px solid #dce7f6;
+  border-radius: 20px;
+  padding: 20px;
+}
+.admin-live-metric span { display: flex; gap: 8px; align-items: center; font-weight: 650; }
+.admin-live-metric strong { display: block; margin-top: 12px; font-size: clamp(24px, 4vw, 42px); line-height: 1.1; }
+.admin-live-metric.is-all { color: white; background: linear-gradient(130deg, #184cdf, #3376f5); border-color: transparent; }
+.admin-live-metric.is-confirmed i { color: #08795c; }
+.admin-live-metric.is-pending i { color: #a85400; }
+.admin-live-metric.is-issue i { color: #b22642; }
+.admin-live-trend select { max-width: 100%; }
+.admin-live-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-block: 12px; }
+.admin-live-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #205bf1; margin-inline-end: 6px; }
+.admin-live-legend span:nth-child(2)::before { background: #13ad98; }
+.admin-live-bars { display: flex; align-items: stretch; gap: clamp(2px, 1vw, 10px); height: 130px; border-bottom: 1px solid #dce7f6; }
+.admin-live-day { display: flex; gap: 1px; flex: 1; align-items: end; min-width: 0; }
+.admin-live-day i { flex: 1; background: #205bf1; border-radius: 5px 5px 0 0; }
+.admin-live-day i:nth-child(2) { background: #13ad98; }
+@media (max-width: 740px) {
+  .admin-live-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-live-metric { padding: 13px; }
+}

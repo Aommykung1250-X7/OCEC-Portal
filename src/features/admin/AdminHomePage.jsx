@@ -1,13 +1,68 @@
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
+import { useState } from "react";
 import { Button, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { routeUrlFor } from "../../routes.js";
 import { getApplicationCompetitionFormat } from "../applications/applicationUtils.js";
+
+function exportApplications(applications) {
+  const csvCell = (value) => {
+    const text = String(value ?? "");
+    const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  const rows = applications.map(item => [
+    item.id, item.candidate, item.school, item.exam, item.year, item.submitted, item.status, item.totalPayment,
+  ]);
+  const headers = ["เลขที่ใบสมัคร", "ชื่อ", "โรงเรียน", "รายการสอบ", "ปี", "วันที่สมัคร", "สถานะ", "ยอดชำระ"];
+  const csv = [headers, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "ocec-applications.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const bangkokDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Bangkok", dateStyle: "short" });
+
+function ApplicationTrend({ applications }) {
+  const [range, setRange] = useState(14);
+  const days = Array.from({ length: range }, (_, index) => ({
+    date: bangkokDay.format(new Date(Date.now() - (range - index - 1) * 86400000)),
+    self: 0,
+    school: 0,
+  }));
+  const index = new Map(days.map(day => [day.date, day]));
+  for (const application of applications) {
+    const submitted = new Date(application.submitted);
+    if (!application.submitted || !Number.isFinite(submitted.getTime())) continue;
+    const day = index.get(bangkokDay.format(submitted));
+    if (day) day[application.source === "school" ? "school" : "self"] += 1;
+  }
+  const max = Math.max(1, ...days.map(day => Math.max(day.self, day.school)));
+  return <section className="surface admin-insight-card admin-live-trend" aria-labelledby="admin-trend-title">
+    <div className="section-heading">
+      <h2 id="admin-trend-title">แนวโน้มการสมัคร</h2>
+      <select aria-label="ช่วงเวลาแนวโน้มการสมัคร" value={range} onChange={event => setRange(Number(event.target.value))}>
+        {[7, 14, 30].map(count => <option key={count} value={count}>{count} วันล่าสุด</option>)}
+      </select>
+    </div>
+    <p className="admin-live-legend"><span>รายบุคคล</span><span>โรงเรียน</span></p>
+    <div className="admin-live-bars">
+      {days.map(day => <div key={day.date} className="admin-live-day" role="img"
+        aria-label={`${day.date} รายบุคคล ${day.self} โรงเรียน ${day.school}`}
+        title={`${day.date} · รายบุคคล ${day.self} · โรงเรียน ${day.school}`}>
+        <i style={{ height: `${day.self / max * 100}%` }} />
+        <i style={{ height: `${day.school / max * 100}%` }} />
+      </div>)}
+    </div>
+  </section>;
+}
 
 export function AdminHomePage({ applications, examCatalog, resultWorkflows, navigate, resultPublished, backendEnabled }) {
   const pendingPaymentsFor = (item) => (item.paymentRecords || []).filter((payment) => payment.status === "pending");
   const pendingApps = applications.filter((item) => item.status === "pending" || pendingPaymentsFor(item).length);
   const confirmedApps = applications.filter((item) => item.status === "confirmed");
-  const heatApps = applications.filter((item) => item.kind === "Heat");
   const finalApps = applications.filter((item) => item.kind === "Final");
   const issueApps = applications.filter((item) => item.slipIssue);
   const resultIssueCount = Object.values(resultWorkflows || {}).reduce((count, workflow) => count
@@ -33,15 +88,8 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
     groups[year].open += item.isOpen ? 1 : 0;
     return groups;
   }, {})).sort((left, right) => compareCompetitionYearsDescending(left.year, right.year));
-  const totalDue = pendingApps.reduce((sum, item) => {
-    const payments = pendingPaymentsFor(item);
-    return sum + (payments.length
-      ? payments.reduce((paymentSum, payment) => paymentSum + Number(payment.expectedAmount || 0), 0)
-      : Number(item.totalPayment || 0));
-  }, 0);
   const pendingStatusCount = applications.filter((item) => item.status === "pending").length;
   const otherStatusCount = Math.max(0, applications.length - confirmedApps.length - pendingStatusCount);
-  const confirmedPercent = applications.length ? Math.round(confirmedApps.length / applications.length * 100) : 0;
   const confirmedSlice = applications.length ? confirmedApps.length / applications.length * 100 : 0;
   const pendingSlice = applications.length ? pendingStatusCount / applications.length * 100 : 0;
   const competitionLeaders = Object.entries(competitionCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -55,7 +103,7 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
   return (
     <div className="page-stack admin-home-page gap-5 [&_.eyebrow]:text-[11px] [&_.eyebrow]:tracking-[.105em] [&_.eyebrow]:text-[#1d39a8] [&_.section-heading_h2]:text-[19px] [&_.section-heading_h2]:text-[#0f1b44] [&_.page-description]:text-[#5a6782]">
       <div className="admin-home-intro grid gap-[17px]">
-        <PageHeading className="!mb-0 !min-h-0 !p-0 [&::before]:hidden [&_h1]:mt-1 [&_h1]:text-[clamp(27px,2.5vw,36px)] [&_h1]:font-semibold [&_h1]:tracking-normal [&_h1]:text-[#0f1b44] [&_.eyebrow]:text-[#1d39a8] [&_.page-description]:text-[#5a6782] max-[600px]:items-start [&_.heading-action_.button]:w-full [&_.heading-action_.button]:justify-center" eyebrow={backendEnabled ? undefined : "โหมดตัวอย่าง"} title="ภาพรวมผู้ดูแลระบบ" action={<Button icon="calendar" onClick={() => navigate("admin-round")}>จัดการรายการสอบ</Button>} />
+        <PageHeading className="!mb-0 !min-h-0 !p-0 [&::before]:hidden [&_h1]:mt-1 [&_h1]:text-[clamp(27px,2.5vw,36px)] [&_h1]:font-semibold [&_h1]:tracking-normal [&_h1]:text-[#0f1b44] [&_.eyebrow]:text-[#1d39a8] [&_.page-description]:text-[#5a6782] max-[600px]:items-start [&_.heading-action_.button]:w-full [&_.heading-action_.button]:justify-center" eyebrow={backendEnabled ? undefined : "โหมดตัวอย่าง"} title="ภาพรวมผู้ดูแลระบบ" action={<Button icon="download" disabled={!applications.length} onClick={() => exportApplications(applications)}>ส่งออกรายงาน</Button>} />
         <nav className="admin-home-nav flex w-fit max-w-full gap-[3px] overflow-x-auto rounded-full border border-[#e2e8f4] bg-white p-[5px] shadow-[0_5px_18px_rgba(15,27,68,.04)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="ทางลัดสำหรับผู้ดูแลระบบ">
           <a href={routeUrlFor("admin-home")} className="active inline-flex min-h-9 shrink-0 items-center rounded-full bg-[#1d39a8] px-[17px] text-xs font-medium text-white no-underline whitespace-nowrap" aria-current="page">ภาพรวม</a>
           <a href={routeUrlFor("admin-review")} className="inline-flex min-h-9 shrink-0 items-center rounded-full px-[17px] text-xs font-medium text-[#5a6782] no-underline whitespace-nowrap hover:bg-[#eef3fc] hover:text-[#1d39a8]" onClick={(event) => openAdminPage(event, "admin-review")}>ตรวจใบสมัคร</a>
@@ -64,24 +112,18 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
           <a href={routeUrlFor("admin-sheets")} className="inline-flex min-h-9 shrink-0 items-center rounded-full px-[17px] text-xs font-medium text-[#5a6782] no-underline whitespace-nowrap hover:bg-[#eef3fc] hover:text-[#1d39a8]" onClick={(event) => openAdminPage(event, "admin-sheets")}>คิวระบบ</a>
         </nav>
       </div>
-      <section className="admin-home-hero grid min-h-[238px] grid-cols-[minmax(0,1.5fr)_minmax(260px,.62fr)] items-center gap-[22px] rounded-[24px] px-[clamp(25px,3.2vw,48px)] py-[30px] text-white max-[800px]:grid-cols-1 max-[800px]:gap-[18px] max-[800px]:rounded-[20px] max-[800px]:px-[21px] max-[800px]:py-6" aria-labelledby="admin-home-hero-title">
-        <div className="admin-hero-main max-w-[560px]">
-          <h2 className="mb-[7px] mt-[15px] text-[clamp(26px,2.75vw,39px)] font-semibold leading-[1.23] tracking-normal" id="admin-home-hero-title">ความคืบหน้าการรับสมัคร</h2>
-          <button type="button" className="admin-hero-action mt-[19px] inline-flex min-h-[40px] items-center gap-3 rounded-full bg-white px-[16px] text-xs font-semibold text-[#1d39a8] transition-colors hover:bg-[#eef3fc]" onClick={() => navigate("admin-review")}>เปิดคิวตรวจใบสมัคร <Icon name="arrow" size={15} /></button>
-        </div>
-        <div className="admin-hero-progress grid max-w-[380px] gap-[7px] rounded-[20px] border border-white/25 bg-white/12 px-[21px] py-5 backdrop-blur-[9px]">
-          <span className="text-xs text-white/90">ใบสมัครที่ยืนยันแล้ว</span>
-          <strong className="font-portal text-[clamp(37px,4vw,57px)] font-medium leading-none tabular-nums">{confirmedPercent}<small className="text-[.43em]">%</small></strong>
-          <div className="admin-hero-track h-[7px] overflow-hidden rounded-full bg-white/25" role="progressbar" aria-label="สัดส่วนใบสมัครที่ยืนยันแล้ว" aria-valuenow={confirmedPercent} aria-valuemin={0} aria-valuemax={100}><span className="block h-full rounded-full bg-white transition-[width] duration-[400ms]" style={{ width: `${confirmedPercent}%` }} /></div>
-          <small className="text-[11px] text-white/85">{confirmedApps.length.toLocaleString("th-TH")} จาก {applications.length.toLocaleString("th-TH")} ใบสมัคร</small>
-        </div>
-      </section>
-      <div className="admin-stat-grid grid grid-cols-4 gap-[14px] max-[1250px]:grid-cols-2 max-[600px]:gap-[9px] max-[420px]:grid-cols-1">
-        <div className="admin-stat-card relative block min-h-[150px] rounded-[20px] border border-[#e2e8f4] bg-white p-[22px_22px_18px] shadow-[0_6px_22px_rgba(15,27,68,.04)] [&::before]:hidden max-[600px]:min-h-[143px] max-[600px]:rounded-[16px] max-[600px]:p-[15px_13px_32px] max-[420px]:min-h-[125px]"><span className="admin-stat-icon stat-blue absolute right-[19px] top-[19px] grid size-9 place-items-center rounded-[12px] max-[600px]:right-[11px] max-[600px]:top-3 max-[600px]:size-[29px]"><Icon name="file" /></span><div className="grid min-w-0 gap-[3px] pr-10 max-[600px]:pr-[21px]"><span className="text-xs text-[#5a6782]">ใบสมัครทั้งหมด</span><strong className="mb-0 mt-[5px] text-[34px] font-semibold leading-[1.16] text-[#0f1b44] tabular-nums max-[600px]:text-[27px]">{applications.length}</strong><small className="text-[11px] text-[#6b7a96]">HEAT {heatApps.length} · Final {finalApps.length}</small></div><span className="stat-ok absolute bottom-[15px] right-[18px] inline-flex items-center gap-1 text-[11px] text-[#157a44] max-[600px]:bottom-2 max-[600px]:right-[11px]"><Icon name="users" size={13} />{applications.filter((item) => item.source === "school").length} ผ่านโรงเรียน</span></div>
-        <div className="admin-stat-card relative block min-h-[150px] rounded-[20px] border border-[#e2e8f4] bg-white p-[22px_22px_18px] shadow-[0_6px_22px_rgba(15,27,68,.04)] [&::before]:hidden max-[600px]:min-h-[143px] max-[600px]:rounded-[16px] max-[600px]:p-[15px_13px_32px] max-[420px]:min-h-[125px]"><span className="admin-stat-icon stat-amber absolute right-[19px] top-[19px] grid size-9 place-items-center rounded-[12px] max-[600px]:right-[11px] max-[600px]:top-3 max-[600px]:size-[29px]"><Icon name="clock" /></span><div className="grid min-w-0 gap-[3px] pr-10 max-[600px]:pr-[21px]"><span className="text-xs text-[#5a6782]">สลิปรอตรวจ</span><strong className="mb-0 mt-[5px] text-[34px] font-semibold leading-[1.16] text-[#0f1b44] tabular-nums max-[600px]:text-[27px]">{pendingApps.length}</strong><small className="text-[11px] text-[#6b7a96]">ยอดชำระที่อยู่ระหว่างตรวจสอบ ฿{totalDue.toLocaleString()}</small></div><button className="stat-link absolute bottom-[15px] right-[18px] inline-flex min-h-[29px] items-center gap-1 bg-transparent px-[5px] text-[11px] font-semibold text-[#1d39a8] max-[600px]:bottom-2 max-[600px]:right-[11px]" onClick={() => navigate("admin-review")}>เปิดคิวตรวจสอบ <Icon name="arrow" size={14} /></button></div>
-        <div className="admin-stat-card relative block min-h-[150px] rounded-[20px] border border-[#e2e8f4] bg-white p-[22px_22px_18px] shadow-[0_6px_22px_rgba(15,27,68,.04)] [&::before]:hidden max-[600px]:min-h-[143px] max-[600px]:rounded-[16px] max-[600px]:p-[15px_13px_32px] max-[420px]:min-h-[125px]"><span className="admin-stat-icon stat-green absolute right-[19px] top-[19px] grid size-9 place-items-center rounded-[12px] max-[600px]:right-[11px] max-[600px]:top-3 max-[600px]:size-[29px]"><Icon name="check" /></span><div className="grid min-w-0 gap-[3px] pr-10 max-[600px]:pr-[21px]"><span className="text-xs text-[#5a6782]">ยืนยันใบสมัครแล้ว</span><strong className="mb-0 mt-[5px] text-[34px] font-semibold leading-[1.16] text-[#0f1b44] tabular-nums max-[600px]:text-[27px]">{confirmedApps.length}</strong><small className="text-[11px] text-[#6b7a96]">พร้อมเชื่อมข้อมูลกับ Google Sheets</small></div><span className="stat-ok absolute bottom-[15px] right-[18px] inline-flex items-center gap-1 text-[11px] text-[#157a44] max-[600px]:bottom-2 max-[600px]:right-[11px]"><Icon name="check" size={13} />{applications.length ? Math.round(confirmedApps.length / applications.length * 100) : 0}%</span></div>
-        <div className="admin-stat-card relative block min-h-[150px] rounded-[20px] border border-[#e2e8f4] bg-white p-[22px_22px_18px] shadow-[0_6px_22px_rgba(15,27,68,.04)] [&::before]:hidden max-[600px]:min-h-[143px] max-[600px]:rounded-[16px] max-[600px]:p-[15px_13px_32px] max-[420px]:min-h-[125px]"><span className="admin-stat-icon stat-violet absolute right-[19px] top-[19px] grid size-9 place-items-center rounded-[12px] max-[600px]:right-[11px] max-[600px]:top-3 max-[600px]:size-[29px]"><Icon name="calendar" /></span><div className="grid min-w-0 gap-[3px] pr-10 max-[600px]:pr-[21px]"><span className="text-xs text-[#5a6782]">รอบที่เปิดรับ</span><strong className="mb-0 mt-[5px] text-[34px] font-semibold leading-[1.16] text-[#0f1b44] tabular-nums max-[600px]:text-[27px]">{openRounds.length}</strong><small className="text-[11px] text-[#6b7a96]">จากทั้งหมด {examCatalog.length} รายการ</small></div><button className="stat-link absolute bottom-[15px] right-[18px] inline-flex min-h-[29px] items-center gap-1 bg-transparent px-[5px] text-[11px] font-semibold text-[#1d39a8] max-[600px]:bottom-2 max-[600px]:right-[11px]" onClick={() => navigate("admin-round")}>จัดการ <Icon name="arrow" size={14} /></button></div>
+      <div className="admin-live-metrics">
+        {[
+          ["ใบสมัครทั้งหมด", applications.length, "file", "all"],
+          ["ยืนยันแล้ว", confirmedApps.length, "check", "confirmed"],
+          ["รอตรวจสลิป", pendingApps.length, "clock", "pending"],
+          ["สลิปมีปัญหา", issueApps.length, "info", "issue"],
+        ].map(([label, count, icon, status]) => <article className={`admin-live-metric is-${status}`} key={status}>
+          <span><Icon name={icon} size={19} />{label}</span>
+          <strong>{count.toLocaleString("th-TH")}</strong>
+        </article>)}
       </div>
+      <ApplicationTrend applications={applications} />
       <div className="admin-insight-grid grid grid-cols-2 gap-[14px] max-[1050px]:grid-cols-1">
         <section className="surface admin-insight-card min-h-[290px] rounded-[20px] border border-[#e2e8f4] p-[21px_23px] shadow-[0_6px_22px_rgba(15,27,68,.04)] max-[600px]:min-h-0 max-[600px]:p-[18px_16px]" aria-labelledby="admin-status-title">
           <div className="section-heading"><div><h2 id="admin-status-title">สถานะใบสมัคร</h2></div><span className="admin-insight-total">ทั้งหมด {applications.length.toLocaleString("th-TH")}</span></div>

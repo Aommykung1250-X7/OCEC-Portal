@@ -84,19 +84,18 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
   const adminItems = [
     { id: "admin-home", label: "ภาพรวมผู้ดูแลระบบ", icon: "grid" },
     { id: "admin-form-options", label: "ข้อมูลตัวเลือกในแบบฟอร์ม", icon: "settings" },
-    { id: "admin-results", label: "นำเข้าผลสอบ", icon: "award" },
-    { id: "admin-final-ids", label: "เลขประจำตัว Final", icon: "users" },
+    { id: "admin-results", label: "นำเข้าข้อมูลสอบ", icon: "award", active: ["admin-results", "admin-final-ids"].includes(page) },
     { id: "admin-mock-papers", label: "รายชื่อ Mock และข้อสอบเก่า", icon: "book" },
     { id: "admin-sheets", label: "Google Sheets", icon: "sync" },
   ];
   const renderItems = (items) => items.map((item) => (
     <a
       href={"#" + item.id}
-      className={`nav-link relative flex min-h-12 w-full items-center justify-start gap-3 overflow-hidden rounded-[14px] px-[13px] text-[13px] font-medium text-[#4a5975] transition-[width,background-color,color,transform] duration-200 hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${isAdmin ? adminNavWidthClass : "min-[801px]:w-[54px] min-[801px]:min-w-[54px] min-[801px]:justify-center min-[801px]:gap-3 min-[801px]:px-0 min-[801px]:group-hover:w-[230px] min-[801px]:group-focus-within:w-[230px] min-[801px]:group-hover:justify-start min-[801px]:group-focus-within:justify-start min-[801px]:group-hover:px-[14px] min-[801px]:group-focus-within:px-[14px]"} motion-reduce:transition-none ${page === item.id ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold shadow-none hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
+      className={`nav-link relative flex min-h-12 w-full items-center justify-start gap-3 overflow-hidden rounded-[14px] px-[13px] text-[13px] font-medium text-[#4a5975] transition-[width,background-color,color,transform] duration-200 hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${isAdmin ? adminNavWidthClass : "min-[801px]:w-[54px] min-[801px]:min-w-[54px] min-[801px]:justify-center min-[801px]:gap-3 min-[801px]:px-0 min-[801px]:group-hover:w-[230px] min-[801px]:group-focus-within:w-[230px] min-[801px]:group-hover:justify-start min-[801px]:group-focus-within:justify-start min-[801px]:group-hover:px-[14px] min-[801px]:group-focus-within:px-[14px]"} motion-reduce:transition-none ${(item.active || page === item.id) ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold shadow-none hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
       key={item.id}
       aria-label={isAdmin ? item.label : undefined}
       aria-describedby={adminTooltip?.label === item.label ? "admin-sidebar-tooltip" : undefined}
-      aria-current={page === item.id ? "page" : undefined}
+      aria-current={(item.active || page === item.id) ? "page" : undefined}
       onMouseEnter={(event) => showAdminTooltip(event, item.label)}
       onMouseLeave={hideAdminTooltip}
       onFocus={(event) => showAdminTooltip(event, item.label)}
@@ -222,6 +221,16 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                       }) : <p className={`px-3 py-2 text-[11px] leading-5 text-[#7a89a6] ${sidebarExpanded ? "min-[801px]:block" : "min-[801px]:hidden"} max-[800px]:block`}>ไม่พบรายการสอบ</p>}
                     </div>
                   </section>
+                  <button
+                    type="button"
+                    aria-label="รายการใบสมัคร"
+                    aria-current={page === "admin-review" && adminReviewStatusFilter === "all" && adminReviewSourceFilter === "all" ? "page" : undefined}
+                    className={`nav-link flex min-h-12 w-full items-center gap-3 rounded-[14px] px-[13px] text-[#4a5975] hover:bg-[#f2f6fd] ${adminNavWidthClass}`}
+                    onClick={() => navigate("admin-review", "", "", "all", { reviewStatus: "all" })}
+                  >
+                    <Icon name="users" size={18} />
+                    <span className={sidebarExpanded ? "" : "min-[801px]:sr-only"}>รายการใบสมัคร</span>
+                  </button>
                   <section className="grid min-w-0" aria-label="ตรวจใบสมัคร">
                     <div className="flex min-h-12 min-w-0 items-center gap-0">
                       <a
@@ -229,7 +238,7 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                         className={`nav-link relative flex min-h-12 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[14px] text-[13px] font-medium text-[#4a5975] transition-colors hover:bg-[#f2f6fd] hover:text-[#0f1b44] ${sidebarExpanded ? "min-[801px]:justify-start min-[801px]:gap-3 min-[801px]:px-[14px]" : "min-[801px]:justify-center min-[801px]:px-0"} ${page === "admin-review" ? "nav-link-active bg-[#eef3fc] text-[#1d39a8] font-semibold hover:bg-[#eef3fc] hover:text-[#1d39a8]" : ""}`}
                         aria-label="ตรวจใบสมัคร"
                         aria-describedby={adminTooltip?.label === "ตรวจใบสมัคร" ? "admin-sidebar-tooltip" : undefined}
-                        aria-current={page === "admin-review" && adminReviewSourceFilter === "all" ? "page" : undefined}
+                        aria-current={page === "admin-review" && adminReviewSourceFilter === "all" && adminReviewStatusFilter === "pending" ? "page" : undefined}
                         onMouseEnter={(event) => showAdminTooltip(event, "ตรวจใบสมัคร")}
                         onMouseLeave={hideAdminTooltip}
                         onFocus={(event) => showAdminTooltip(event, "ตรวจใบสมัคร")}
@@ -237,10 +246,10 @@ export function Sidebar({ page, persona, applications = [], competitionCatalog =
                         onClick={(event) => {
                           hideAdminTooltip();
                           event.preventDefault();
-                          if (page === "admin-review" && (sidebarExpanded || open)) {
+                          if (page === "admin-review" && adminReviewStatusFilter === "pending" && adminReviewSourceFilter === "all" && (sidebarExpanded || open)) {
                             setReviewMenuOpen((isOpen) => !isOpen);
                           } else {
-                            navigate("admin-review");
+                            navigate("admin-review", "", "", "all", { reviewStatus: "pending" });
                           }
                         }}
                       >

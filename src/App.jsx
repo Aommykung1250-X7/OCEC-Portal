@@ -960,6 +960,16 @@ function FinalAccessGate({ navigate }) {
   return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากค้นหาผลสอบด้วยเลขประจำตัวสอบในหน้าผลสอบ จากนั้นกดสมัครรอบถัดไปจากการ์ดผลสอบเพื่อดึงข้อมูลเดิมมาเติมในแบบฟอร์ม</p><Button icon="arrow" onClick={() => navigate("results")}>ไปยังหน้าผลสอบและยืนยันสิทธิ์</Button></section>;
 }
 
+function AdminExamImport({ page, navigate, children }) {
+  return <div className="page-stack">
+    <nav aria-label="นำเข้าข้อมูลสอบ" className="surface flex flex-wrap gap-2 p-2">
+      <Button variant={page === "admin-results" ? undefined : "outline"} onClick={() => navigate("admin-results")}>ผลสอบ</Button>
+      <Button variant={page === "admin-final-ids" ? undefined : "outline"} onClick={() => navigate("admin-final-ids")}>เลขประจำตัว Final</Button>
+    </nav>
+    {children}
+  </div>;
+}
+
 function App() {
   const confirmAction = useConfirm();
   const [page, setPage] = useState(() => routeFromLocation().page);
@@ -2562,9 +2572,9 @@ function App() {
       case "admin-form-options":
         return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
-        return <AdminResultsPage applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
+        return <AdminExamImport page={page} navigate={navigate}><AdminResultsPage applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} /></AdminExamImport>;
       case "admin-final-ids":
-        return <AdminFinalIdsPage applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} />;
+        return <AdminExamImport page={page} navigate={navigate}><AdminFinalIdsPage applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} /></AdminExamImport>;
       case "admin-sheets":
         return <AdminSheetsPage />;
       default:

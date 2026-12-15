@@ -376,3 +376,21 @@ test('public footer fits 320, 390, and 1280 pixel viewports', async ({ page }) =
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
 });
+
+test('admin overview metrics, review navigation and exam import tabs use the live portal routes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
+  await expect(page.locator('.admin-live-metric')).toHaveCount(4);
+  await page.getByRole('combobox', { name: 'ช่วงเวลาแนวโน้มการสมัคร' }).selectOption('7');
+  await expect(page.locator('.admin-live-day')).toHaveCount(7);
+
+  await page.getByRole('button', { name: 'รายการใบสมัคร', exact: true }).click();
+  await expect(page).toHaveURL(/\/portal-admin\/review$/);
+  await expect(page.locator('.admin-live-metrics')).toHaveCount(0);
+  await page.getByRole('link', { name: 'นำเข้าข้อมูลสอบ', exact: true }).click();
+  const tabs = page.getByRole('navigation', { name: 'นำเข้าข้อมูลสอบ' });
+  await tabs.getByRole('button', { name: 'เลขประจำตัว Final', exact: true }).click();
+  await expect(page).toHaveURL(/\/portal-admin\/final-ids$/);
+  await tabs.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
+  await expect(page).toHaveURL(/\/portal-admin\/results$/);
+});
