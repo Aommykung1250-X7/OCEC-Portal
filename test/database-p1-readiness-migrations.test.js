@@ -84,9 +84,12 @@ if (!testUrl) {
     try {
       return await work({ pool, databaseUrl: scratchUrl.toString() });
     } finally {
-      await pool.end().catch(() => {});
-      await admin.query(`DROP DATABASE "${dbName}" WITH (FORCE)`).catch(() => {});
-      await admin.end().catch(() => {});
+      try {
+        await pool.end();
+        await admin.query(`DROP DATABASE "${dbName}"`);
+      } finally {
+        await admin.end();
+      }
     }
   }
 
