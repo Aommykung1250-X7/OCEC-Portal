@@ -2608,14 +2608,6 @@ function App() {
         toast={toast}
         setToast={setToast}
       >
-        {!BACKEND_ENABLED && <aside className="demo-data-guide" aria-label="ข้อมูลสำหรับทดลองใช้งาน">
-          <strong>ข้อมูลตัวอย่างสำหรับทดลองใช้งาน</strong>
-          <p>เข้าสู่ระบบด้วยบัญชีตัวอย่างเพื่อดูใบสมัครทั้งหมด การแก้ไขเก็บเฉพาะหน้านี้และเริ่มใหม่เมื่อรีเฟรช</p>
-          <p>ผลสอบเลือก HKISO · HEAT · 2026 เลขสอบ 010001 (รายบุคคล) หรือ 010002 (โรงเรียน)</p>
-          <p>ตรวจสถานะด้วยชื่อ Nicha Srisawat หรือ Pimchanok Suksai</p>
-          <p>ยืนยันแก้ไขด้วยชื่อ Nicha Srisawat / เบอร์ท้าย 1234 หรือ Pimchanok Suksai / 5678</p>
-          <div><button onClick={()=>navigate('results')}>ลองค้นผลสอบ</button><button onClick={()=>navigate('check-status')}>ตรวจสถานะ</button><button onClick={()=>navigate('edit-verify')}>แก้ไขรายบุคคล</button><button onClick={()=>{signInForHomePreview();navigate('applications')}}>ดูใบสมัครรายบุคคลและโรงเรียน</button></div>
-        </aside>}
         {pageBody}
       </PublicPortalLayout>
     );
