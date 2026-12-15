@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/ui/index.jsx";
 import { IconAttribution } from "../../components/public/PublicPortalFooter.jsx";
-import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { getExamRoundType } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../applications/applicationUtils.js";
-import { formatShortThaiDate, splitThaiDate } from "./homeUtils.js";
+import { formatShortThaiDate } from "./homeUtils.js";
 import { compareCompetitionYearsDescending, formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { mountGuideReveal } from "./guideReveal.js";
+import flight from "../../public-theme/assets/flight.webp";
+import smallFlight from "../../public-theme/assets/flight-small.webp";
+import guide from "../../public-theme/assets/guide.webp";
 
-const HERO_DIVIDER_WAVES = 12;
-const HERO_WAVE_PATH = "M0 24 " + Array.from({ length: HERO_DIVIDER_WAVES }, (_, index) => {
-  const x = index * 120;
-  return `Q${x + 30} 6 ${x + 60} 24 Q${x + 90} 42 ${x + 120} 24`;
-}).join(" ") + " L1440 48 L0 48 Z";
 const COMPETITION_ORDER = ["timo", "bbb", "hkimo", "hkiso", "hkico"];
 const FACEBOOK_PAGES = [
   ["OCEC-TH", "https://www.facebook.com/OCECTH"],
@@ -20,114 +19,108 @@ const FACEBOOK_PAGES = [
 ];
 const HELP_URL = "https://lin.ee/3hzFg1z";
 
-function FeaturedExamCard({ featuredExam, featuredCompetition, onStartApplication, navigate }) {
-  const meta = getCompetitionDisplayMeta(featuredExam, featuredCompetition);
-  const isOpen = Boolean(featuredExam?.isOpen);
-  const roundType = featuredExam ? getExamRoundType(featuredExam) : "HEAT";
-  const dateParts = splitThaiDate(featuredExam?.examDate);
-  const closeDateText = featuredExam?.closeDate ? `ปิดรับสมัคร ${formatThaiDate(featuredExam.closeDate)}` : "ติดตามกำหนดการเปิดรับสมัคร";
+const logos = import.meta.glob("./exam-logos/*.png", { eager: true, import: "default" });
+const shortcuts = [
+  ["applications", "ใบสมัครของฉัน", "ดูใบสมัครและความคืบหน้า"],
+  ["check-status", "ตรวจสอบสถานะ", "ค้นหาได้โดยไม่ต้องเข้าสู่ระบบ"],
+  ["results", "ผลสอบ", "ดูผลและสิทธิ์สมัครรอบถัดไป"],
+];
 
-  const handleCardAction = () => {
-    if (isOpen) {
-      if (roundType === "HEAT") onStartApplication?.();
-      else navigate?.("results");
-      return;
+function Arrow({ forward = false }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={forward ? "M4 12h16m-7-7 7 7-7 7" : "m9 6 6 6-6 6"} />
+    </svg>
+  );
+}
+
+function ServiceDock({ navigate }) {
+  return (
+    <nav className="flight-dock" aria-label="ทางลัดบริการหลัก">
+      {shortcuts.map(([route, title, detail], index) => (
+        <button key={route} type="button" onClick={() => navigate(route)}>
+          <span className="flight-sticker" style={{ backgroundPositionX: (index * 50) + "%" }} aria-hidden="true" />
+          <span><strong>{title}</strong><small>{detail}</small></span>
+          <Arrow />
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function FeaturedRound({ exam, competition, onStartApplication, navigate }) {
+  if (!exam && !competition) return null;
+  const meta = getCompetitionDisplayMeta(exam, competition);
+  const logo = competition?.logoDataUrl || logos["./exam-logos/" + meta.id + ".png"];
+  const date = formatShortThaiDate(exam?.examDate);
+  const closeDate = formatShortThaiDate(exam?.closeDate);
+  const isOpen = exam?.isOpen;
+  function openRound() {
+    if (!isOpen) {
+      document.getElementById("open-exams")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    } else if (getExamRoundType(exam) === "HEAT") {
+      onStartApplication();
+    } else {
+      navigate("results");
     }
-    document.getElementById("open-exams")?.scrollIntoView({ behavior: "smooth" });
-  };
-
+  }
   return (
-    <div className="home-featured-card" role="button" tabIndex={0} onClick={handleCardAction} onKeyDown={(event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        handleCardAction();
-      }
-    }}>
-      <span className={`home-featured-pill${isOpen ? " is-open" : ""}`}>
-        {isOpen ? "กำลังเปิดรับสมัคร" : "รอบสอบล่าสุด"}
+    <button className="flight-feature" type="button" onClick={openRound}>
+      {logo && <img src={logo} alt="" width="64" height="64" />}
+      <span className="flight-feature-name">
+        <strong>{formatCompetitionRoundTitle(meta.short, exam)}</strong>
+        <small>{meta.featuredName}</small>
       </span>
-      <h2 className="home-featured-title">{formatCompetitionRoundTitle(meta.short, featuredExam)}</h2>
-      <p className="home-featured-subtitle">{meta.featuredName}</p>
-      <div className="home-featured-date">
-        {dateParts && <strong className="home-featured-day">{dateParts.day}</strong>}
-        <div className="home-featured-date-copy">
-          <span>{dateParts?.monthYear ?? "รอประกาศวันสอบ"}</span>
-        </div>
-      </div>
-      <p className="home-featured-close">{closeDateText}</p>
-    </div>
+      <span className="flight-feature-dates">
+        <strong>{date ? "วันสอบ " + date : "รอประกาศวันสอบ"}</strong>
+        <small>{closeDate ? "ปิดรับสมัคร " + closeDate : "ติดตามกำหนดการเปิดรับสมัคร"}</small>
+      </span>
+      <span className="flight-status" data-open={!!isOpen}>{isOpen ? "กำลังเปิดรับสมัคร" : "รอบสอบล่าสุด"}</span>
+      <Arrow />
+    </button>
   );
 }
 
-export function HomeHero({ featuredExam, featuredCompetition, onStartApplication, onLookup, navigate }) {
-  const displayYear = formatGregorianCompetitionYear(featuredExam?.year) || getBangkokTodayISO().slice(0, 4);
+export function HomeHero({ featuredExam, featuredCompetition, navigate, onStartApplication, onLookup }) {
+  const year = formatGregorianCompetitionYear(featuredExam?.year) || getBangkokTodayISO().slice(0, 4);
   return (
-    <section className="home-hero" aria-labelledby="homepage-title">
-      <div className="home-container home-hero-grid">
-        <div className="home-hero-copy">
-          <p className="home-kicker">OCEC TH • ปีการศึกษา {displayYear}</p>
-          <h1 id="homepage-title">ก้าวแรกของคุณ<br />สู่เวทีนานาชาติ</h1>
-          <p className="home-hero-lead">
-            สมัครสอบ ติดตามสถานะ และประกาศผล{" "}
-            <br className="home-lead-break" />
-            ครบจบในที่เดียว
-          </p>
-          <div className="home-hero-actions">
-            <button className="home-button home-button-primary" type="button" onClick={onStartApplication}>
-              <span>เข้าสู่การสมัครสอบ</span>
-              <span aria-hidden="true">→</span>
-            </button>
-            <button className="home-button home-button-secondary" type="button" onClick={onLookup}>
-              ตรวจสอบสถานะใบสมัคร
-            </button>
+    <>
+      <section className="hero hero--photo flight" aria-labelledby="homepage-title">
+        <div className="flight-sky">
+          <img className="hero__bg" src={flight} srcSet={smallFlight + " 850w, " + flight + " 1817w"}
+            sizes="(max-width: 700px) 158vw, (max-width: 860px) 130vw, 92vw"
+            width="1817" height="866" alt="" fetchPriority="high" />
+        </div>
+        <div className="wrap hero-text">
+          <div className="hero__text">
+            <p className="flight-year">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7" />
+              </svg>
+              OCEC TH <span /> ปีการศึกษา {year}
+            </p>
+            <h1 id="homepage-title">ก้าวแรกของคุณ<br /><span>สู่เวทีนานาชาติ</span></h1>
+            <p className="hero__lead">สมัครสอบ ติดตามสถานะ และดูผลสอบ<span>ของ OCEC TH</span><br />สำหรับนักเรียน ผู้ปกครอง และโรงเรียน</p>
+            <div className="btn-row">
+              <button type="button" className="btn btn--primary" onClick={onStartApplication}>เข้าสู่การสมัครสอบ <Arrow forward /></button>
+              <button type="button" className="btn btn--secondary" onClick={onLookup} aria-label="ตรวจสอบสถานะใบสมัคร">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                ตรวจสอบสถานะ
+              </button>
+            </div>
           </div>
-          <p className="home-hero-note">สำหรับผู้สมัคร ผู้ปกครอง และโรงเรียน</p>
+          <ServiceDock navigate={navigate} />
         </div>
-        <div className="home-hero-aside">
-          <FeaturedExamCard
-            featuredExam={featuredExam}
-            featuredCompetition={featuredCompetition}
-            onStartApplication={onStartApplication}
-            navigate={navigate}
-          />
-        </div>
+      </section>
+      <div className="wrap">
+        <FeaturedRound exam={featuredExam} competition={featuredCompetition} onStartApplication={onStartApplication} navigate={navigate} />
       </div>
-      <svg className="home-section-wave" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true" data-wave-count={HERO_DIVIDER_WAVES}>
-        <path d={HERO_WAVE_PATH} />
-      </svg>
-    </section>
+    </>
   );
 }
 
-export function HomeQuickActions({ navigate, applicationsSummary }) {
-  const items = [
-    { icon: "file", title: "ใบสมัครของฉัน", desc: "ดูใบสมัครและความคืบหน้า", to: "applications" },
-    { icon: "search", title: "ตรวจสอบสถานะ", desc: "ตรวจสอบได้โดยไม่ต้องเข้าสู่ระบบ", to: "check-status" },
-    { icon: "award", title: "ผลสอบ", desc: "ดูผลและสิทธิ์สมัครรอบถัดไป", to: "results" },
-  ];
-  return (
-    <section className="home-quick-section" aria-label="ทางลัดบริการหลัก">
-      <div className="home-container">
-        <div className="home-quick-grid">
-          {items.map((item) => (
-            <button
-              key={item.to}
-              type="button"
-              className="home-quick-card"
-              onClick={() => navigate(item.to)}
-            >
-              <span className="home-quick-icon"><Icon name={item.icon} size={18} /></span>
-              <span className="home-quick-copy">
-                <strong>{item.title}</strong>
-                <small>{item.desc}</small>
-              </span>
-            </button>
-          ))}
-        </div>
-        {applicationsSummary}
-      </div>
-    </section>
-  );
+export function HomeQuickActions({ applicationsSummary }) {
+  return applicationsSummary && <div className="wrap">{applicationsSummary}</div>;
 }
 
 function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
@@ -365,27 +358,25 @@ export function ExamRounds({
   );
 }
 
+const steps = [
+  ["เลือกรายการสอบ", "เข้าสู่ระบบ แล้วเลือกสมัครด้วยตัวเองหรือผ่านโรงเรียน"],
+  ["กรอกข้อมูลและชำระเงิน", "แนบหลักฐานการโอน ตรวจสอบข้อมูล แล้วส่งใบสมัคร"],
+  ["ติดตามสถานะและดูผลสอบ", "เมื่อผ่านเกณฑ์แล้ว ยืนยันสิทธิ์สมัครรอบ Final ได้ที่หน้าผลสอบ"],
+];
+
 export function Journey() {
-  const steps = [
-    ["01", "เลือกรายการสอบ", "เข้าสู่ระบบ เลือกรายการสอบ สมัครเองหรือสมัครผ่านโรงเรียน"],
-    ["02", "กรอกข้อมูลและชำระเงิน", "กรอกข้อมูล แนบหลักฐานการโอน และยืนยันการส่งใบสมัคร"],
-    ["03", "ติดตามและไปต่อรอบ FINAL", "ตรวจสอบสถานะ ดูผลสอบ และยืนยันสิทธิ์รอบถัดไป"],
-  ];
+  const section = useRef(null);
+  useEffect(() => mountGuideReveal(section.current), []);
   return (
-    <section className="home-journey-section" id="how-to-apply" aria-labelledby="how-to-apply-title">
-      <div className="home-container">
-        <h2 id="how-to-apply-title">สมัครง่าย ใน 3 ขั้นตอน</h2>
-        <ol className="home-steps-grid">
-          {steps.map(([number, title, description]) => (
-            <li key={number} className="home-step-item">
-              <span className="home-step-number">{number}</span>
-              <div className="home-step-copy">
-                <h3>{title}</h3>
-                <p>{description}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+    <section className="flight-guide" ref={section} id="how-to-apply" aria-labelledby="how-to-apply-title">
+      <div className="wrap">
+        <div>
+          <h2 id="how-to-apply-title">สมัครสอบใน <span>3 ขั้นตอน</span></h2>
+          <ol>
+            {steps.map(([title, text]) => <li key={title}><h3>{title}</h3><p>{text}</p></li>)}
+          </ol>
+        </div>
+        <img src={guide} alt="" loading="lazy" width="440" height="431" />
       </div>
     </section>
   );

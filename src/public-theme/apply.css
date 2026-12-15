@@ -1,0 +1,429 @@
+/* Scope only to the individual and school registration forms, including Final. */
+.pc-form-theme:has(.application-form-heading) {
+  --primary: var(--action);
+  --color-ocec-brand: var(--action);
+  --color-ocec-brand-dark: var(--pc-cobalt-hover);
+  --color-ocec-brand-soft: #edf5ff;
+  --color-ocec-accent: var(--action);
+  --color-ocec-accent-hover: #f2f7ff;
+  --color-ocec-ink: var(--ink);
+  --color-ocec-border: var(--pc-border);
+  --color-ocec-muted: var(--pc-muted);
+  --color-ocec-background: #f5f9ff;
+  --lift: 0 15px 38px #16457412, 0 3px 9px #11397306;
+
+  .public-page-main {
+    width: 100%;
+    max-width: none;
+    padding: 32px 0 60px;
+    background: linear-gradient(transparent 26%, white 100%) top / 100% 520px no-repeat,
+                linear-gradient(110deg, #d7eeff 4%, #bfe4ff 44%, #78c3ff 98%) top / 100% 520px no-repeat;
+  }
+  .page-stack {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    width: min(1000px, 100% - var(--edge) * 2);
+    gap: 24px;
+    margin: auto;
+  }
+  .page-stack > * { min-width: 0; max-width: none; }
+  .application-form-heading {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0;
+    gap: 12px;
+    min-height: 0;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    overflow: visible;
+    text-align: left;
+  }
+  .application-form-heading::after, .page-stack:has(input[name="source"], .registration-login-gate)::before {
+    content: "";
+    display: block;
+    background: url("./assets/apply.webp") center / contain no-repeat;
+    aspect-ratio: 1;
+    width: 144px;
+    flex: none;
+  }
+  .application-form-heading h1 {
+    position: relative;
+    width: fit-content;
+    margin: 0;
+    font: 800 clamp(31px, 3.4vw, 48px)/1.32 var(--pc-font);
+    letter-spacing: -.04em;
+    color: var(--ink);
+  }
+  @supports (background-clip: text) {
+    .application-form-heading h1 {
+      background: linear-gradient(90deg, var(--ink) 53%, var(--action) 68%);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+  .application-form-heading h1::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: -.06em;
+    width: 40%;
+    height: .2em;
+    background: var(--flight-stroke) center / 100% 100% no-repeat;
+  }
+  .application-form-heading .eyebrow {
+    font: 600 clamp(15px, 1.4vw, 19px)/1.5 var(--pc-font);
+    color: #344e76;
+    margin: 14px 0 0;
+    letter-spacing: 0;
+  }
+  .page-description { font-size: 15px; color: var(--pc-muted); margin-top: 6px; }
+  .registration-form, .registration-login-gate {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    padding: clamp(22px, 2.5vw, 36px);
+    border: 1px solid #e5effb;
+    border-radius: var(--radius);
+    box-shadow: var(--lift);
+    background: white;
+    margin: 0;
+  }
+
+  /* Leave the full width to the fields after sign-in. */
+  .page-stack:has(input[name="source"], .registration-login-gate) {
+    width: var(--content);
+    grid-template-columns: minmax(0, 57fr) minmax(0, 39fr);
+    column-gap: 4%;
+    padding-block: clamp(4px, 1.2vw, 22px) 10px;
+    &::before {
+      grid-area: 1 / 2 / 4;
+      align-self: center;
+      width: 112%;
+      margin-left: -5%;
+      animation: mascot-land .65s cubic-bezier(.22,1,.36,1);
+    }
+    > * { grid-column: 1; }
+    .application-form-heading { align-self: end; }
+    .application-form-heading h1 { font-size: clamp(38px, 4.4vw, 62px); }
+    .application-form-heading::after { content: none; }
+    .registration-form, .registration-login-gate { align-self: start; }
+  }
+  nav[aria-label="ขั้นตอนการสมัคร"] {
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    scroll-margin-top: calc(var(--head) + 18px);
+    outline: none;
+    > p { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    ol { counter-reset: stage; gap: 0; }
+    li {
+      position: relative;
+      counter-increment: stage;
+      justify-items: center;
+      align-content: start;
+      text-align: center;
+      gap: 9px;
+    }
+    li > span:first-child {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      background: white;
+      border: 1px solid #c8def5;
+      color: #536d90;
+      font: 750 16px/1 Manrope, sans-serif;
+    }
+    li > span:first-child::before { content: counter(stage); }
+    li > span:last-child { font-size: 14px; line-height: 1.4; color: #405980; text-wrap: balance; font-weight: 550; }
+    li:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: calc(50% + 24px);
+      width: calc(100% - 48px);
+      top: 17px;
+      height: 2px;
+      background: #accbeb;
+    }
+    li[aria-current] > span:first-child { background: var(--action); color: white; border-color: var(--action); box-shadow: 0 0 0 4px #ffffffa6; }
+    li[aria-current] > span:last-child { font-weight: 750; color: #0a43b7; }
+    li:has(~ [aria-current]) {
+      &::after, > span:first-child { background: #008265; border-color: #008265; }
+      > span:first-child::before {
+        content: "";
+        width: 15px;
+        height: 9px;
+        border: solid white;
+        border-width: 0 0 2px 2px;
+        transform: translateY(-2px) rotate(-45deg);
+      }
+    }
+  }
+  .button-primary, .button-outline {
+    border-radius: 999px;
+    font: 650 16px/1.4 var(--pc-font);
+    min-height: 50px;
+    padding: 10px 24px;
+    white-space: normal;
+    transition: background .18s, box-shadow .18s;
+  }
+  .button-primary:not(:disabled) { color: white; background: var(--action); border-color: var(--action); box-shadow: 0 6px 14px #1556dc20; }
+  .button-primary:hover:not(:disabled) { background: var(--pc-cobalt-hover); }
+  .button-primary:disabled { background: #dfebf9; color: #50668a; border-color: transparent; opacity: 1; box-shadow: none; }
+  .button-outline { border: 1px solid #8db1e5; background: white; color: var(--action); }
+  .button-outline:hover:not(:disabled) { background: #f3f8ff; }
+  .registration-form button[type="submit"] { flex-direction: row-reverse; min-width: 148px; }
+  .registration-form > fieldset {
+    legend { font: 750 clamp(21px, 1.8vw, 26px)/1.4 var(--pc-font); margin-bottom: 18px; color: var(--ink); }
+    > div { gap: 16px; }
+    label {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      align-content: start;
+      gap: 12px;
+      padding: clamp(16px, 1.45vw, 22px);
+      border: 1.5px solid #ccdcf1;
+      border-radius: 18px;
+      transition: background .18s, border-color .18s, box-shadow .18s;
+    }
+    label:hover { border-color: #739feb; }
+    label:has(:checked) { background: #f1f7ff; border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+    label:has(:focus-visible) { outline: 3px solid #2456aa; outline-offset: 3px; }
+    input { grid-area: 1 / 2; width: 21px; height: 21px; margin: 0; accent-color: var(--action); cursor: pointer; }
+    label > span:first-of-type { width: 48px; height: 48px; background: #e1efff; color: var(--action); border-radius: 50%; }
+    label:last-child > span:first-of-type { background: #daf8ee; color: #08765c; }
+    i::before { font-size: 23px; }
+    label > span:last-child { grid-column: 1 / -1; }
+    strong { font-size: clamp(18px, 1.55vw, 22px); font-weight: 750; color: var(--ink); }
+    small { font-size: 15px; line-height: 1.55; color: var(--pc-muted); text-wrap: pretty; }
+  }
+  .registration-form:has(input[name="source"]) > div:last-child { padding: 0; border: 0; margin-top: 22px; }
+  .registration-login-gate {
+    display: block;
+    text-align: left;
+    h2 { font-size: clamp(21px, 2vw, 26px); font-weight: 750; }
+    p { margin-top: 8px; color: var(--pc-muted); }
+    > div { margin-top: 24px; justify-content: space-between; }
+  }
+}
+
+.pc-form-theme:has(.application-form-heading) {
+  .form-zone { border: none; margin: 0; padding: 0; }
+  .form-progress { margin-bottom: 22px; padding-bottom: 18px; }
+  .form-progress strong, .form-zone-payment > h2 {
+    font: 750 clamp(20px, 2vw, 25px)/1.4 var(--pc-font);
+    color: var(--ink);
+    letter-spacing: -.02em;
+  }
+  .form-progress strong span { font: 600 18px/1.4 var(--pc-font); color: var(--action); }
+  .form-progress small { font-size: 15px; color: var(--pc-muted); }
+  .form-progress > span { font-size: 14px; }
+  .form-grid, .address-subzone-grid { gap: 18px 24px; }
+  .application-field > label, .field-title, .competition-format-picker legend {
+    font-size: 15px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .field-hint { font-size: 14px; line-height: 1.55; color: var(--pc-muted); }
+  .field-hint[role="alert"], .required-mark { color: #b31d36; }
+  .application-field > :is(input,select,textarea), .civil-date-field > button {
+    width: 100%;
+    min-width: 0;
+    min-height: 50px;
+    padding-inline: 15px;
+    font: 500 16px/1.5 var(--pc-font);
+    border: 1.5px solid #bfd0e6;
+    border-radius: 14px;
+    color: var(--ink);
+    background-color: white;
+    scroll-margin-block: 110px;
+    &::placeholder { color: #697e99; }
+    &:disabled { background-color: #f4f7fb; color: #61718b; }
+    &:focus { border-color: var(--action); box-shadow: 0 0 0 4px #1556dc1a; outline: none; }
+    &[aria-invalid="true"] { border-color: #c5334b; }
+  }
+  .application-field > select {
+    appearance: none;
+    padding-right: 36px;
+    text-overflow: ellipsis;
+    background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%231556dc' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m4 7 6 6 6-6'/%3E%3C/svg%3E") right 13px center / 19px no-repeat;
+  }
+  .gender-options { gap: 8px; align-items: center; }
+  .gender-options label {
+    display: flex;
+    flex: 1 0 76px;
+    white-space: nowrap;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    font-size: 15px;
+    min-height: 50px;
+    border: 1px solid #bfd0e6;
+    border-radius: 14px;
+  }
+  .gender-options label:last-child { flex: 1.6 0 138px; }
+  .gender-options input { flex-shrink: 0; }
+  .gender-options label:has(:checked), .confirm-check:has(:checked) { background: #f0f6ff; border-color: var(--action); color: var(--action); }
+  input[type=radio], input[type=checkbox] { accent-color: var(--action); scroll-margin-block: 104px; }
+  .gender-options input, .confirm-check input { width: 18px; height: 18px; }
+  .address-subzone, .school-import-panel, .payment-total-grid {
+    background: #f4f9ff;
+    border: 1px solid #dce9fa;
+    border-radius: 18px;
+    padding: clamp(16px, 2vw, 26px);
+  }
+  .address-subzone-heading h3, .school-import-copy h3, .form-zone-payment h3 { font-size: 17px; }
+  .address-subzone-heading p, .school-import-copy p, .school-applicant-copy strong, .school-applicant-copy small { font-size: 14px; }
+  .school-applicant-switcher { margin-top: 16px; }
+  .school-applicant-tab:only-child { grid-column: 1 / -1; }
+  .school-applicant-tab-active { background: #edf6ff; border-color: var(--action); }
+  .school-import-actions .button { font-size: 15px; }
+  .competition-card, .past-paper-group, .bank-payment-card {
+    background: white;
+    border: 1px solid #ccdcf1;
+    border-radius: 18px;
+    padding: clamp(16px, 1.6vw, 22px);
+  }
+  .competition-card-selected, .past-paper-group:has(:checked) { border-color: var(--action); background: #f5faff; }
+  .competition-card-title > strong { font-size: 17px; color: var(--ink); }
+  .competition-card-title small, .past-paper-group label, .competition-format-picker label { font-size: 14px; }
+  .competition-format-picker :is(strong, b), .competition-fee strong { font-size: 15px; }
+  .competition-fee small { font-size: 13px; color: var(--pc-muted); }
+  .competition-card-title > strong { white-space: normal; overflow-wrap: anywhere; }
+  .application-step-total, .payment-total-grand {
+    background: #e8f3ff;
+    color: #1146af;
+    padding: 14px 18px;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 600;
+    strong { font-size: 21px; color: inherit; }
+  }
+  .registration-slip { padding: 18px; border-radius: 16px; background: #f3f8ff; border-color: #88afe7; }
+  .file-select-label { color: var(--action); font-size: 14px; }
+  .form-zone-payment .button-text { color: var(--action); font-size: 15px; }
+  .confirm-check, .payment-total-grid { font-size: 15px; }
+  .registration-form > div:last-child { margin-top: 24px; padding-top: 20px; }
+
+  @media (max-width: 1100px) {
+    .page-stack:has(input[name="source"], .registration-login-gate) { grid-template-columns: minmax(0, 62fr) minmax(0, 34fr); }
+    nav[aria-label="ขั้นตอนการสมัคร"] li > span:last-child { font-size: 13px; }
+    .registration-form > fieldset > div { gap: 12px; }
+  }
+  @media (max-width: 900px) {
+    .public-page-main { padding-top: 20px; }
+    .page-stack:has(input[name="source"], .registration-login-gate) {
+      display: flex;
+      flex-direction: column;
+      max-width: 690px;
+      gap: 20px;
+      padding-top: 0;
+      &::before { width: min(31%, 20svh); margin: 0 auto -8px; }
+      .application-form-heading { align-self: center; text-align: center; }
+      .application-form-heading h1 { margin-inline: auto; font-size: clamp(30px, 8.5vw, 40px); }
+    }
+    .application-form-heading::after { width: 112px; }
+    .application-form-heading .eyebrow { margin-top: 8px; }
+  }
+  @media (max-width: 700px) {
+    .public-page-main { padding-block: 20px 42px; }
+    .page-stack { gap: 16px; }
+    .page-stack:has(input[name="source"], .registration-login-gate) { gap: 16px; }
+    .page-stack:has(input[name="source"], .registration-login-gate)::before { width: min(44%, 19svh); }
+    .application-form-heading::after { width: min(25vw, 110px); }
+    .application-form-heading h1 { font-size: clamp(23px, 6.5vw, 32px); }
+    .application-form-heading .eyebrow { font-size: 14px; }
+    .page-description { font-size: 14px; }
+    .registration-form, .registration-login-gate { padding: clamp(16px, 4.5vw, 22px); }
+    .registration-form > fieldset {
+      legend { margin-bottom: 14px; }
+      > div { grid-template-columns: 1fr; gap: 10px; }
+      label { grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; padding: 15px 12px; border-radius: 15px; }
+      input { grid-column: 3; width: 19px; height: 19px; }
+      label > span:first-of-type { width: 42px; height: 42px; }
+      label > span:last-child { grid-column: 2; }
+      small { margin-top: 3px; font-size: 14px; }
+      strong { font-size: 17px; }
+      i::before { font-size: 19px; }
+    }
+    nav[aria-label="ขั้นตอนการสมัคร"] {
+      gap: 9px;
+      scroll-margin-top: calc(var(--head) + 12px);
+      > p { position: static; width: auto; height: auto; clip-path: none; font-size: 15px; }
+      ol { gap: 6px; }
+      li { display: block; }
+      li::after, li > span:first-child::before { display: none; }
+      li > span:first-child { width: 100%; height: 7px; border: none; }
+      li > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      li[aria-current] > span:first-child { box-shadow: none; }
+    }
+    .button-primary, .button-outline { padding-inline: 16px; font-size: 15px; }
+    .registration-form button[type="submit"] { min-width: 0; }
+    .registration-form:has(input[name="source"]) button[type="submit"] { width: 100%; }
+    .registration-form:has(input[name="source"]) > div:last-child { margin-top: 16px; }
+    .registration-login-gate > div { flex-direction: column-reverse; gap: 10px; }
+    .form-progress { margin-bottom: 16px; padding-bottom: 14px; }
+    .form-progress strong span { font-size: 16px; }
+    .form-progress small, .form-progress > span, .field-hint { font-size: 13px; }
+    .form-progress strong span { display: inline-block; }
+    .form-grid, .address-subzone-grid { row-gap: 14px; }
+    .address-subzone, .school-import-panel { padding: 14px; }
+    .registration-slip { flex-wrap: wrap; gap: 8px; padding: 14px; }
+    .application-step-total, .payment-total-grand { font-size: 14px; padding: 12px; }
+  }
+  @media (max-width: 370px) {
+    .registration-form > fieldset {
+      label { gap: 8px; padding: 12px 10px; }
+      label > span:first-of-type { width: 34px; height: 34px; }
+      strong { font-size: 16px; }
+      small { font-size: 13px; }
+    }
+    .button-primary, .button-outline { padding-inline: 12px; }
+  }
+  @media (max-width: 550px) {
+    .application-form-heading:has(.page-description)::after { content: none; }
+    .application-form-heading:has(.page-description) h1 { font-size: 7.4vw; }
+    .school-applicant-tab { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px; }
+    .applicant-status { grid-column: 2; justify-self: start; }
+    .center-poster-preview > div { grid-template-columns: 27% minmax(0,1fr); gap: 12px; align-items: center; }
+    .center-poster-preview > div > div { text-align: left; }
+    .center-poster-preview > .button-outline { font-size: 14px; min-height: 44px; }
+    .competition-select { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; align-items: start; }
+    .competition-check-mark { margin-top: 4px; width: 20px; height: 20px; }
+    .competition-fee { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; text-align: left; white-space: normal; }
+    .competition-fee-options > span { display: grid; gap: 3px; }
+    .competition-fee-options > span:last-child { text-align: right; }
+    .competition-fee strong { color: var(--action); }
+    .competition-card-title > strong { font-size: 16px; }
+    .school-batch-form .student-entry-card { padding-inline: 0; border: none; }
+  }
+  @media (max-width: 370px) {
+    .form-progress { gap: 6px; }
+    .form-progress strong { font-size: 18px; }
+    .form-progress .applicant-count-chip { padding: 5px 8px; }
+    .school-import-actions .button { font-size: 14px; padding-inline: 8px; }
+  }
+  @media (max-height: 750px) and (max-width: 700px) {
+    .public-page-main { padding-top: 14px; }
+    .page-stack:has(input[name="source"], .registration-login-gate) {
+      gap: 12px;
+      &::before { content: none; }
+      .application-form-heading { width: 100%; text-align: left; }
+      .application-form-heading::after { content: ""; width: min(22vw, 11svh); }
+      .application-form-heading h1 { font-size: 7vw; margin: 0; }
+    }
+    .registration-form > fieldset legend { margin-bottom: 10px; }
+    .registration-form:has(input[name="source"]) > div:last-child { margin-top: 12px; }
+  }
+  @media (forced-colors: active) {
+    .application-form-heading h1 { color: CanvasText; }
+    nav [aria-current] { outline: 2px solid Highlight; }
+  }
+}

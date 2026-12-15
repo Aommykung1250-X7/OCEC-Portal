@@ -15,6 +15,13 @@ const ROUND_DISPLAY = {
   FINAL_X: "Final X",
 };
 
+function formatResultExamSummary(metaShort, item, sourceRoundLabel) {
+  const short = String(metaShort || item.competitionTitle || "").trim();
+  const roundUpper = String(sourceRoundLabel || "Heat").trim().toUpperCase();
+  const year = formatGregorianCompetitionYear(item.year);
+  return [short, roundUpper, year].filter(Boolean).join(" ");
+}
+
 function getAwardTone(award) {
   const value = String(award || "").toLowerCase();
   if (value.includes("gold") || value.includes("1st") || (value.includes("ทอง") && !value.includes("ทองแดง"))) return "gold";
@@ -692,6 +699,8 @@ export function PublicResultsPage({
                   const isVerifyOpen = verifyCard && cardKeyFor(verifyCard) === key;
                   const targetLabel = nextRound.targetRoundType === "FINAL_X" ? "Final X" : "Final";
                   const sourceRoundLabel = ROUND_DISPLAY[item.roundType] || item.round || "Heat";
+                  const examSummary = formatResultExamSummary(meta.short, item, sourceRoundLabel);
+                  const awardTone = getAwardTone(item.award);
                   const isSchoolVerified = schoolVerifiedKey === key;
 
                   return (
@@ -705,7 +714,7 @@ export function PublicResultsPage({
                     >
                       <div className="pc-result-card-top">
                         <span className="pc-result-round-badge">
-                          {meta.short} · ปี {formatGregorianCompetitionYear(item.year)} · รอบ {sourceRoundLabel}
+                          {examSummary}
                         </span>
                         <span className="pc-result-status-chip">ประกาศผลแล้ว</span>
                       </div>
@@ -718,21 +727,13 @@ export function PublicResultsPage({
                       ) : null}
 
                       <dl className="pc-result-meta-grid">
-                        <div>
+                        <div className="pc-result-meta-candidate">
                           <dt>เลขประจำตัวสอบ</dt>
                           <dd className="pc-results-mono">{item.candidateNo || item.examNumber || "—"}</dd>
                         </div>
                         <div>
                           <dt>รายการสอบ</dt>
-                          <dd>{item.competitionTitle || meta.short}</dd>
-                        </div>
-                        <div>
-                          <dt>ปีการศึกษา</dt>
-                          <dd>{formatGregorianCompetitionYear(item.year) || "—"}</dd>
-                        </div>
-                        <div>
-                          <dt>รอบสอบ</dt>
-                          <dd>รอบ {sourceRoundLabel}</dd>
+                          <dd>{examSummary}</dd>
                         </div>
                         <div>
                           <dt>ระดับชั้น</dt>
@@ -746,15 +747,12 @@ export function PublicResultsPage({
                         ) : null}
                       </dl>
 
-                      <div className="pc-result-award-box">
+                      <div className={`pc-result-award-box is-${awardTone}`}>
                         <span className="pc-result-award-round">
-                          {meta.short} {formatGregorianCompetitionYear(item.year)} • รอบ {sourceRoundLabel}
+                          {examSummary}
                         </span>
                         <div className="pc-result-award-row">
                           <strong className="pc-result-award-value">{item.award}</strong>
-                          <span className={`pc-award-pill is-${getAwardTone(item.award)}`}>
-                            {item.award}
-                          </span>
                         </div>
                         <span className="pc-result-award-elig">
                           {getEligibilityCardCopy(item, nextRound)}
@@ -840,7 +838,7 @@ export function PublicResultsPage({
                             <div>
                               <strong>ยืนยันสิทธิ์เพื่อสมัครสอบ {targetLabel}</strong>
                               <small>
-                                {meta.short} · ปี {formatGregorianCompetitionYear(item.year)} · รอบ {sourceRoundLabel} · เลขประจำตัวสอบ {item.candidateNo}
+                                {examSummary} · เลขประจำตัวสอบ {item.candidateNo}
                               </small>
                             </div>
                             <button

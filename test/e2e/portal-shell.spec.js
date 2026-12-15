@@ -40,9 +40,9 @@ test('homepage card titles show the configured round and years sort chronologica
   for (const title of ['TIMO HEAT ROUND 2027', 'HKIMO FINAL ROUND 2027', 'BBB FINAL X 2027', 'HKISO']) {
     await expect(titles.filter({ hasText: new RegExp(`^${title}$`) })).toHaveCount(1);
   }
-  await expect(page.locator('.home-featured-title')).toHaveText('TIMO HEAT ROUND 2027');
-  await expect(page.locator('.home-kicker')).toContainText('ปีการศึกษา 2027');
-  await expect(page.locator('.home-featured-card')).not.toContainText('Paper / Online');
+  await expect(page.locator('.flight-feature-name strong')).toHaveText('TIMO HEAT ROUND 2027');
+  await expect(page.locator('.flight-year')).toContainText('ปีการศึกษา 2027');
+  await expect(page.locator('.flight-feature')).not.toContainText('Paper / Online');
   const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT ROUND 2027' });
   const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL ROUND 2027' });
   await expect(heatCard.locator('.home-round-badge')).toHaveText('เปิดรับสมัคร');
@@ -121,9 +121,23 @@ test('homepage actions open the application and status routes', async ({ page })
   await expect(page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible();
 
   await page.goto('/');
-  await page.locator('.home-hero').getByRole('button', { name: 'ตรวจสอบสถานะใบสมัคร', exact: true }).click();
+  await page.getByRole('region', { name: /ก้าวแรกของคุณ/ }).getByRole('button', { name: 'ตรวจสอบสถานะใบสมัคร', exact: true }).click();
   await expect(page).toHaveURL(/\/status$/);
   await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
+});
+
+test('homepage shortcuts work with reduced motion and the application guide remains readable', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const guide = page.locator('#how-to-apply');
+  await guide.scrollIntoViewIfNeeded();
+  await expect(guide.getByRole('listitem')).toHaveCount(3);
+  await expect(guide.getByRole('heading').first()).toHaveCSS('opacity', '1');
+  const shortcuts = page.getByRole('navigation', { name: 'ทางลัดบริการหลัก' });
+  await expect(shortcuts.getByRole('button')).toHaveCount(3);
+  await shortcuts.getByRole('button', { name: /ผลสอบ/ }).click();
+  await expect(page).toHaveURL(/\/results$/);
+  await expect(page.locator('#results-exam-round')).toBeVisible();
 });
 
 test('desktop public navigation tracks the current route and underlines its tab', async ({ page }) => {
@@ -196,7 +210,7 @@ test('homepage populated and empty layouts fit mobile and desktop viewports', as
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    await expect(page.locator('.home-hero')).toBeVisible();
+    await expect(page.getByRole('region', { name: /ก้าวแรกของคุณ/ })).toBeVisible();
     await expect(page.locator('.home-round-card').first()).toBeVisible();
     await expect(page.locator('#how-to-apply')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

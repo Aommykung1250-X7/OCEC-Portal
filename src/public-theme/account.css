@@ -1,0 +1,244 @@
+/* Applicant dashboard, school roster and individual record. */
+.pc-pearl-main .pc-results-wrap:is(.pc-apps-page, .pc-app-detail-page) {
+  --sky-height: 470px;
+  --card-pad: clamp(20px, 2vw, 30px);
+  --tint: #f1f7ff;
+  --color-ocec-brand: var(--action);
+  --color-ocec-ink: var(--ink);
+  --color-ocec-muted: var(--pc-muted);
+  padding-block: 38px 64px;
+  overflow-wrap: anywhere;
+
+  .pc-results-container { max-width: 1140px; }
+  .pc-results-header { margin-bottom: 28px; gap: 20px; }
+  .pc-results-header h1 {
+    position: relative;
+    width: fit-content;
+    font-size: clamp(34px, 4vw, 54px);
+    color: var(--ink);
+    text-wrap: balance;
+  }
+  @supports (background-clip: text) {
+    .pc-results-header h1 {
+      background: linear-gradient(90deg, var(--ink) 48%, var(--action) 70%);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+  .pc-results-header h1::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: -.06em;
+    width: 40%;
+    height: .2em;
+    background: var(--flight-stroke) center / 100% 100% no-repeat;
+  }
+  .pc-results-lead { font-size: 17px; margin-top: 15px; }
+  .pc-results-eyebrow, .eyebrow { color: #1547ab; font-size: 15px; font-weight: 650; letter-spacing: 0; }
+  .pc-results-header:not(.pc-service-header-row) {
+    position: relative;
+    padding-right: 32%;
+    min-height: 165px;
+    display: grid;
+    align-content: center;
+    gap: 0;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -10px 1% -22px auto;
+      width: 31%;
+      background: url("./assets/documents.webp") center / contain no-repeat;
+      animation: mascot-land .65s cubic-bezier(.22,1,.36,1);
+    }
+  }
+  .pc-service-header-row > div { min-width: 0; }
+  .pc-service-outline-btn, .button, .school-application-open {
+    min-height: 46px;
+    padding: 10px 20px;
+    font: 650 15px/1.45 var(--pc-font);
+    border-radius: 999px;
+    white-space: normal;
+  }
+  .pc-service-outline-btn, .button-outline, .school-application-open {
+    background: white;
+    border: 1px solid #8ab1ed;
+    color: var(--action);
+    flex-shrink: 0;
+    &:hover { background: #edf6ff; }
+  }
+  .application-card .button-text, .button-primary, .school-application-card-action {
+    background: var(--action);
+    color: white;
+    border: 0;
+    box-shadow: 0 5px 12px #1556dc20;
+    &:hover { background: var(--pc-cobalt-hover); }
+  }
+  .application-card .button-text { flex-direction: row-reverse; }
+  .pc-apps-toolbar { gap: 14px; margin: 0 0 22px; align-items: center; }
+  .pc-apps-filter-group {
+    background: white;
+    border: 1px solid #deebfa;
+    padding: 5px;
+    border-radius: 999px;
+    box-shadow: 0 5px 18px #1645740c;
+    button {
+      min-height: 44px;
+      color: #425778;
+      font-size: 15px;
+      font-weight: 600;
+      border: none;
+      border-radius: inherit;
+      padding-inline: 20px;
+      &:hover { background: var(--tint); }
+      &[aria-pressed="true"] { color: white; background: var(--action); }
+    }
+  }
+  .pc-apps-count { color: #324b73; font-weight: 600; font-size: 15px; }
+  .pc-apps-grid { gap: 20px; }
+  .application-card, .school-application-card, .pc-results-card, .surface, .pc-results-empty-card {
+    min-width: 0;
+    padding: var(--card-pad);
+    border: 1px solid #dfeaf8;
+    border-radius: var(--radius);
+    background: white;
+    box-shadow: var(--lift);
+  }
+  .application-card { display: flex; flex-direction: column; }
+  .application-card > div:last-child { margin-top: auto; flex-wrap: wrap; gap: 14px; }
+  .application-card > div:last-child > div { flex-basis: 145px; }
+  .application-card-header { align-items: center; gap: 14px; }
+  .application-card-title { flex-basis: 155px; }
+  .candidate-avatar, .detail-avatar, .school-application-card-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #e5f1ff;
+    border: 0;
+    color: var(--action);
+    font: 800 20px/1 var(--pc-font);
+  }
+  .school-application-card-icon { background: #dbf8ef; color: #087358; }
+  .application-kind { color: var(--action); font-size: 14px; font-weight: 700; }
+  .application-card-title h3, .detail-ident h2, .section-heading h2, .timeline-card h2,
+  .school-application-card-heading strong, .certificate-photo-copy h2 {
+    color: var(--ink);
+    font: 750 21px/1.4 var(--pc-font);
+    letter-spacing: -.02em;
+    white-space: normal;
+  }
+  .application-card-title p:last-child, .detail-ident p, .muted-inline, .timeline-item small,
+  .school-application-card-heading small, .school-application-card-school, .timeline-contact {
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: normal;
+    color: var(--pc-muted);
+  }
+  .application-meta-grid, .exam-number-box, .timeline-contact, .detail-competition-item {
+    border-radius: 15px;
+    background: var(--tint);
+    border: 0;
+    padding: 16px;
+    gap: 12px;
+  }
+  .application-meta-grid { margin-block: 20px; grid-template-columns: 1fr 1.45fr 1fr; }
+  .application-meta-grid span, .detail-info-grid span, .exam-number-box span { font-size: 14px; color: var(--pc-muted); }
+  .application-meta-grid strong, .detail-info-grid strong, .timeline-item strong, .detail-competition-item strong {
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--ink);
+    white-space: normal;
+  }
+  .application-card-result-row { border-radius: 14px; padding: 12px; flex-wrap: wrap; }
+  .status-badge, .application-result-stage, .application-result-outcome { font-size: 13px; padding: 6px 12px; line-height: 1.5; }
+  .application-list-empty, .pc-results-empty-card { padding: 40px 20px; text-align: center; }
+  .pc-results-empty-card strong { font-size: 20px; }
+  .pc-results-empty-card small { font-size: 15px; }
+  .pc-results-empty-icon { display: none; }
+  .pc-results-empty-card::before {
+    content: "";
+    width: 80px;
+    aspect-ratio: 1;
+    background: url("./assets/services.webp") left center / 300% auto no-repeat;
+  }
+  .school-application-card { text-align: left; }
+  .school-application-card-summary { gap: 18px 14px; padding: 0; grid-template-columns: auto minmax(0,1fr) auto; }
+  .school-application-card-heading > span { color: var(--action); }
+  .school-application-card-count { background: #fff2cc; color: #824a03; }
+  .school-application-card-school { padding: 16px; background: var(--tint); border-radius: 14px; }
+  .school-application-card-school span { white-space: normal; }
+  .school-application-card-action { justify-self: end; border-radius: 999px; padding: 12px 22px; font-size: 15px; }
+  .school-application-table th { font-size: 14px; background: var(--tint); }
+  .school-application-table td { font-size: 15px; }
+  .school-application-open { padding-inline: 14px; white-space: nowrap; }
+  .detail-summary { gap: 16px; }
+  .exam-number-box { flex-wrap: wrap; }
+  .exam-number-box strong { color: var(--action); font-size: 17px; letter-spacing: 0; }
+  .detail-info-grid > div { min-width: 0; }
+  .detail-competition-item { flex-wrap: wrap; }
+  .detail-competition-item :is(span,small) { font-size: 14px; }
+  .timeline { gap: 16px; }
+  .timeline-item { gap: 12px; min-height: 0; }
+  .timeline-item > span { flex: none; height: 30px; width: 30px; border-radius: 50%; font-size: 14px; }
+  .timeline-item:not(:last-child)::after { top: 30px; left: 15px; height: calc(100% - 14px); }
+  .timeline-done > span { background: #dcfaee; color: #087358; }
+  .timeline-current > span { background: var(--action); color: white; }
+  .timeline-contact { margin-top: 22px; }
+  .field > label { font-size: 15px; color: var(--ink); }
+  .field select, .final-shirt-section select { font: 500 16px/1.5 var(--pc-font); min-height: 48px; border-radius: 14px; width: 100%; text-overflow: ellipsis; border: 1px solid #bfd0e6; padding-inline: 12px; }
+  .certificate-photo-copy :is(p, small), .certificate-photo-section .notice p, .final-shirt-section :is(p,small) { font-size: 14px; line-height: 1.6; }
+  .certificate-photo-icon { border-radius: 50%; color: var(--action); background: #e5f1ff; }
+  .final-booking-summary { background: var(--tint); padding: 18px; border-radius: 16px; }
+  .certificate-photo-upload { background: var(--tint); border-radius: 16px; }
+  .notice, .pc-service-notice { border-radius: 16px; }
+
+  @media (max-width: 960px) {
+    .pc-apps-grid { grid-template-columns: minmax(0,1fr); }
+    .timeline-item:not(:last-child)::after { display: none; }
+    .timeline { margin-block: 16px 0; }
+    .timeline-contact { margin-top: 14px; }
+    .school-application-table-wrap { border: 0; overflow: visible; }
+    .school-application-table, .school-application-table tbody { display: block; }
+    .school-application-table thead { display: none; }
+    .school-application-table tr { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; align-items: center; padding: 16px; margin-top: 12px; border: 1px solid var(--pc-border); border-radius: 16px; }
+    .school-application-table td { min-width: 0; padding: 0; border: 0; }
+    .school-application-table td:not(:last-child)::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--pc-muted); font-size: 13px; font-weight: 600; }
+  }
+  @media (max-width: 700px) {
+    --card-pad: 18px;
+    padding-block: 24px 44px;
+    .pc-results-header { margin-bottom: 20px; gap: 14px; }
+    .pc-results-header h1 { font-size: clamp(26px, 7vw, 36px); }
+    .pc-results-header:not(.pc-service-header-row) { min-height: 120px; padding-right: 33%; }
+    .pc-results-header:not(.pc-service-header-row)::after { inset: 0 0 0 auto; width: 33%; }
+    .pc-results-lead { font-size: 15px; margin-top: 10px; }
+    .pc-apps-toolbar { align-items: start; gap: 12px; margin-bottom: 12px; }
+    .pc-apps-filter-group { width: 100%; flex-wrap: nowrap; gap: 0; padding: 4px; }
+    .pc-apps-filter-group button { flex: 1 auto; padding-inline: 5px; min-width: 0; font-size: clamp(12px, 3.55vw, 15px); }
+    .application-card-header { gap: 10px; }
+    .application-card-status-group { margin-left: 0; }
+    .candidate-avatar, .detail-avatar, .school-application-card-icon { width: 46px; height: 46px; font-size: 17px; }
+    .application-card-title h3, .detail-ident h2, .section-heading h2, .timeline-card h2, .school-application-card-heading strong { font-size: 18px; }
+    .application-meta-grid { grid-template-columns: 1fr 1fr; padding: 12px; margin-block: 14px; }
+    .application-meta-grid > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+    .application-meta-grid > div:last-child { grid-column: 2; grid-row: 1; }
+    .application-card .button-text { width: 100%; }
+    .school-application-card-count { min-width: 42px; }
+    .school-application-card-summary { gap: 12px 9px; }
+    .school-application-table tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .pc-service-header-row h1::after { left: 0; right: auto; }
+    .school-application-table td:nth-child(2), .school-application-table td:nth-child(5) { grid-column: 1 / -1; }
+    .school-application-table td:nth-child(2) { grid-row: 1; }
+    .school-application-table td:nth-child(4) { grid-column: 1 / -1; }
+    .school-application-open { width: 100%; justify-content: center; }
+    .section-heading { flex-wrap: wrap; gap: 12px; }
+    .timeline-item strong { font-size: 15px; }
+    .timeline-item small, .timeline-contact { font-size: 13px; }
+    .timeline { grid-template-columns: minmax(0,1fr); gap: 12px; }
+    .timeline-card > .eyebrow { display: none; }
+  }
+  @media (forced-colors: active) { .pc-results-header h1 { color: CanvasText; } }
+}

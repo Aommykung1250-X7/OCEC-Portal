@@ -2071,12 +2071,10 @@ function App() {
           setPublicEditApplication(result.application);
           setPublicEditCredentials({ candidateName: result.application.candidate, phoneLast4: result.application.phoneLast4 });
           notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเดิม");
-          navigate("check-status");
           return { ok: true };
         }
         await refreshApplicationData();
         notify("บันทึกการแก้ไขลงฐานข้อมูลแล้ว โดยสถานะการอนุมัติยังคงเดิม");
-        navigate("application-detail", id);
         return { ok: true };
       } catch (error) {
         const message = error?.message || "บันทึกการแก้ไขไม่สำเร็จ";
@@ -2090,11 +2088,9 @@ function App() {
       setPublicEditApplication((current) => current?.id === id ? { ...current, ...updatedApplication } : current);
       setPublicEditCredentials({ candidateName: updatedApplication.candidate, phoneLast4: updatedApplication.phoneLast4 });
       notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเดิม");
-      navigate("check-status");
       return { ok: true };
     }
     notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเป็น “ยืนยันแล้ว”");
-    navigate("application-detail", id);
     return { ok: true };
   }
 
@@ -2587,15 +2583,12 @@ function App() {
     const pageBody = page === "home"
       ? (
         <LandingPage
-          applications={visibleApplications}
           today={calendarDay}
           navigate={navigate}
-          authProfile={authProfile}
           onStartApplication={startApplication}
           resultPublished={resultPublished}
           examCatalog={effectiveExamCatalog}
           competitionCatalog={competitionCatalog}
-          backendEnabled={BACKEND_ENABLED}
         />
       )
       : requiresRegistrationLogin

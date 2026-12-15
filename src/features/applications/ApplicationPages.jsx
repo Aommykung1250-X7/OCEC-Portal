@@ -234,9 +234,14 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
   const [form, setForm] = useState(() => getApplicantEditValues(application));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const editDeadline = getApplicationEditDeadline(application, examCatalog);
   const editable = isApplicationEditable(application, examCatalog);
-  const updateField = (key, value) => { setForm((current) => ({ ...current, [key]: value })); setError(""); };
+  const updateField = (key, value) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setError("");
+    setSaved(false);
+  };
   const editReason = application.status === "pending"
     ? "ใบสมัครอยู่ในสถานะบันทึกใบสมัครและเจ้าหน้าที่กำลังตรวจสอบข้อมูล คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้"
     : !application.canEdit
@@ -256,6 +261,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
     const studentInformation = { ...application.studentInformation, ...form, ...nameParts, school: form.school.trim(), email: form.email.trim(), phone: form.phone.trim() };
     setSaving(true);
     setError("");
+    setSaved(false);
     try {
       const result = await onSave(application.id, {
         candidate: `${nameParts.firstName} ${nameParts.lastName}`,
@@ -267,6 +273,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
         studentInformation,
       }, publicCredentials);
       if (result?.error) setError(result.error);
+      else if (result?.ok) setSaved(true);
     } catch (saveError) {
       setError(saveError?.message || "บันทึกการแก้ไขไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
     } finally {
@@ -304,12 +311,12 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               <span className="pc-edit-step-num"><Icon name="check" size={13} /></span>
               <span>ยืนยันตัวตน</span>
             </li>
-            <li className="pc-edit-step is-current" aria-current="step">
-              <span className="pc-edit-step-num">2</span>
+            <li className={`pc-edit-step ${saved ? "is-done" : "is-current"}`} aria-current={saved ? undefined : "step"}>
+              <span className="pc-edit-step-num">{saved ? <Icon name="check" size={13} /> : "2"}</span>
               <span>ตรวจสอบและแก้ไขข้อมูล</span>
             </li>
-            <li className="pc-edit-step">
-              <span className="pc-edit-step-num">3</span>
+            <li className={`pc-edit-step${saved ? " is-done" : ""}`} aria-current={saved ? "step" : undefined}>
+              <span className="pc-edit-step-num">{saved ? <Icon name="check" size={13} /> : "3"}</span>
               <span>บันทึกการเปลี่ยนแปลง</span>
             </li>
           </ol>
@@ -473,6 +480,16 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
             <div className="pc-results-error pc-service-alert" role="alert">
               <Icon name="info" size={16} />
               <span>{error}</span>
+            </div>
+          ) : null}
+
+          {saved ? (
+            <div className="pc-service-notice is-success pc-edit-saved-notice" role="status">
+              <Icon name="check" size={18} />
+              <div>
+                <strong>บันทึกการแก้ไขข้อมูลเรียบร้อยแล้ว</strong>
+                <p>ข้อมูลใบสมัครได้รับการอัปเดตแล้ว โดยสถานะใบสมัครยังคงเดิม</p>
+              </div>
             </div>
           ) : null}
 

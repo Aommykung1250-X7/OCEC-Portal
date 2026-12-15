@@ -3776,6 +3776,16 @@
   color: #92400e;
 }
 
+.public-landing.pc-pearl-page .pc-service-notice.is-success {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.public-landing.pc-pearl-page .pc-edit-saved-notice {
+  margin-bottom: 0;
+}
+
 .public-landing.pc-pearl-page .pc-service-notice .ocec-icon {
   flex-shrink: 0;
   margin-top: 2px;

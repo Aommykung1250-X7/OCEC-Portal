@@ -111,7 +111,7 @@ test('school application remains usable with long Thai validation text at mobile
   await nextApplicationStep(page);
   await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
 
-  for (const width of [320, 390, 1280]) {
+  for (const [width, headingSize] of [[320, '18px'], [390, '20px'], [1280, '25px']]) {
     await page.setViewportSize({ width, height: 900 });
     const metrics = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
@@ -122,8 +122,8 @@ test('school application remains usable with long Thai validation text at mobile
     }));
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.width);
     expect(metrics.inputFontSize).toBe('16px');
-    expect(metrics.headingFontSize).toBe(width >= 640 ? '28px' : '24px');
-    expect(metrics.labelFontSize).toBe('14px');
+    expect(metrics.headingFontSize).toBe(headingSize);
+    expect(metrics.labelFontSize).toBe('15px');
     await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
   }
 });

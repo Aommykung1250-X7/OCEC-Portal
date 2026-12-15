@@ -230,7 +230,8 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     const updatedSchool = 'Pearl Cobalt Academy';
     await page.getByLabel('โรงเรียน').fill(updatedSchool);
     await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
-    await expect(page).toHaveURL(/\/status$/);
+    await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
+    await expect(page.locator('.pc-edit-saved-notice')).toContainText('บันทึกการแก้ไขข้อมูลเรียบร้อยแล้ว');
     await expect(page.locator('.toast')).toContainText('บันทึกการแก้ไขแล้ว');
 
     // Re-verify to prove the saved change persisted in PostgreSQL
@@ -425,7 +426,7 @@ test('mobile bottom nav stays visible immediately on route change and Back/Forwa
   await expectNavHidden();
 
   // Click an in-page link on Home while navbar is hidden -> navigate to /status
-  await page.locator('.home-quick-card', { hasText: 'ตรวจสอบสถานะ' }).click();
+  await page.getByRole('navigation', { name: 'ทางลัดบริการหลัก' }).getByRole('button', { name: /ตรวจสอบสถานะ/ }).click();
   await expect(page).toHaveURL(/\/status$/);
   await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
   // Navbar must appear immediately on destination page without scrolling
