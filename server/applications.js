@@ -2164,7 +2164,7 @@ export async function searchPublicApplicationStatuses(name) {
   const escapedName = normalizedName.replace(/[!%_]/g, '!$&');
   const result = await getPool().query(`SELECT a.status AS application_status,a.review_note,a.submitted_at,
       concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate,
-      COALESCE((SELECT string_agg(concat_ws(' · ',CASE r.round_type WHEN 'HEAT' THEN 'HEAT ROUND' WHEN 'FINAL' THEN 'FINAL ROUND' ELSE 'FINAL X' END,r.year,c.short_name,g.label),', '
+      COALESCE((SELECT string_agg(concat_ws(' ',c.short_name,CASE r.round_type WHEN 'HEAT' THEN 'HEAT' WHEN 'FINAL' THEN 'FINAL' ELSE 'FINAL X' END,CASE WHEN r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END),', '
         ORDER BY r.year DESC,c.short_name,g.label)
         FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
         JOIN competitions c ON c.id=r.competition_id JOIN grade_catalog g ON g.id=ai.grade_id

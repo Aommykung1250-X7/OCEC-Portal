@@ -746,6 +746,7 @@ if (!testUrl) {
     assert.equal(matches.length, 1);
     assert.equal(matches[0].status, 'pending');
     assert.match(matches[0].candidate, /Candidate/);
+    assert.match(matches[0].exam, /^[A-Z]+ HEAT 20[0-9]{2}(, |$)/);
     await assert.rejects(getPublicApplicationForEdit(`${visible.applicant.firstNameEn} Candidate`, '0000'), (error) => error.statusCode === 403);
     const permitted = await getPublicApplicationForEdit(`${visible.applicant.firstNameEn} Candidate`, '5678');
     assert.equal(permitted.id, draft.id);

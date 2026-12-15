@@ -1,5 +1,16 @@
+import { formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
+import { getExamRoundType } from "../../examUtils.js";
 import { useEffect, useRef, useState } from "react";
 import { Field, Icon, StatusBadge } from "../../components/ui/index.jsx";
+
+function statusExamLabel(application) {
+  if (!application.competitions?.length) return application.exam || "ไม่ระบุรายการสอบ";
+  return application.competitions.map(item => {
+    const short = getCompetitionDisplayMeta({competitionId: item.id || item.competitionId, title:item.name}, {short:item.short}).short;
+    const round = getExamRoundType({...application,...item}).replaceAll("_", " ");
+    return [short, round, formatGregorianCompetitionYear(item.year || application.year)].filter(Boolean).join(" ");
+  }).join(", ");
+}
 
 function statusSummaryCopy(status) {
   if (status === "confirmed") {
@@ -189,7 +200,7 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
                       <div className="pc-status-card-top">
                         <div className="pc-status-card-ident">
                           <h3>{application.candidate}</h3>
-                          <p className="pc-status-card-exam">{application.exam || "ไม่ระบุรายการสอบ"}</p>
+                          <p className="pc-status-card-exam">{statusExamLabel(application)}</p>
                         </div>
                         <StatusBadge status={application.status} />
                       </div>
