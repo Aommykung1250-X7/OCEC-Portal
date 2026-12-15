@@ -38,3 +38,55 @@
   .admin-live-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-live-metric { padding: 13px; }
 }
+
+.admin-shell .admin-import-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #dce7f6;
+  border-radius: 16px;
+}
+.admin-shell .exam-import-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px;
+  margin-block: 14px;
+}
+.admin-shell :is(.exam-import-filters label, .admin-round-year) {
+  display: grid;
+  gap: 5px;
+  color: #4a5975;
+  font-size: 13px;
+  font-weight: 650;
+}
+.admin-shell .exam-import-filters select { min-height: 44px; width: 100%; }
+.admin-shell .admin-round-year {
+  grid-template-columns: auto auto;
+  align-items: center;
+  padding-inline: 8px;
+}
+.admin-shell .admin-round-year select { min-height: 40px; }
+.admin-shell [data-round-card] { border-top: 3px solid #205bf1; }
+.admin-shell [data-round-type="FINAL"] { border-top-color: #13ad98; }
+.admin-shell [data-round-type="FINAL_X"] { border-top-color: #8a60e0; }
+.admin-shell :is(.results-import-setup, .admin-mock-workspace, .sheets-status-card, .sheets-activity) {
+  border-color: #dce7f6;
+  border-radius: 18px;
+}
+.admin-shell .results-import-file-drop:not(.file-disabled) {
+  background: #f4f8ff;
+  border-color: #8daef4;
+}
+.admin-shell :is(.admin-mock-tab.active, .admin-mock-tab.active .ocec-icon) {
+  color: #205bf1;
+  border-bottom-color: #205bf1;
+}
+.admin-shell .admin-form-option-accordion { scroll-margin-top: 90px; }
+.admin-competition-share { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding-block: 10px; }
+.admin-share-ring { display: grid; place-items: center; width: 150px; aspect-ratio: 1; border-radius: 50%; margin-inline: auto; }
+.admin-share-ring span { display: grid; place-content: center; width: 72%; aspect-ratio: 1; border-radius: 50%; background: white; text-align: center; font-size: 12px; }
+.admin-share-ring strong { font-size: 22px; }
+.admin-competition-share ul { display: grid; gap: 8px; flex: 1 1 135px; margin: 0; padding: 0; list-style: none; }
+.admin-competition-share li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.admin-competition-share li i { display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 50%; }

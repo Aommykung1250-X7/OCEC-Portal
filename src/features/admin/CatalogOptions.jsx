@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { isOnlineCenter } from "../../centers.js";
 import { Button, Icon } from "../../components/ui/index.jsx";
 import { AdminFormOptionAccordion, CenterCatalogContent } from "./CatalogResources.jsx";
@@ -49,12 +50,27 @@ export function CatalogOptions({
   saveCatalogOptions,
   catalogSaveState,
 }) {
+  const optionsRef = useRef(null);
   const selectedHeatAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInHeatForm);
   const selectedFinalAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInFinalForm);
   const paymentCategoryLabel = (category) => category === "president" ? "บัญชีประธาน" : "บัญชีอื่น";
 
   return (
-    <section className="admin-form-options-accordions grid min-w-0 gap-3" aria-label="ตัวเลือกในแบบฟอร์มสมัคร">
+    <section ref={optionsRef} className="admin-form-options-accordions grid min-w-0 gap-3" aria-label="ตัวเลือกในแบบฟอร์มสมัคร">
+      <nav className="surface admin-import-tabs" aria-label="ทางลัดตัวเลือกในแบบฟอร์ม">
+        {[
+          ["payment-accounts-settings", "บัญชีรับชำระเงิน"],
+          ["center-catalog-settings", "ศูนย์สอบกลาง"],
+          ["past-paper-settings", "ข้อสอบเก่าและราคา"],
+          ["competition-catalog-settings", "รายการสอบทั้งหมด"],
+        ].map(([id, label]) => <Button key={id} variant="outline" onClick={() => {
+          const panel = optionsRef.current?.querySelector("#" + id);
+          if (!panel) return;
+          panel.open = true;
+          panel.querySelector("summary")?.focus({ preventScroll: true });
+          panel.scrollIntoView({ block: "start" });
+        }}>{label}</Button>)}
+      </nav>
       <AdminFormOptionAccordion
         id="payment-accounts-settings"
         title="บัญชีรับชำระเงิน"
@@ -190,6 +206,7 @@ export function CatalogOptions({
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion
+        id="past-paper-settings"
         title="ข้อสอบเก่าและราคา"
         description="ตั้งราคาและเปิดขาย"
         count={`${pastPaperCatalog.length} รายการ`}
@@ -284,6 +301,7 @@ export function CatalogOptions({
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion
+        id="center-catalog-settings"
         title="ศูนย์สอบกลาง"
         description="เพิ่มหรือนำเข้าศูนย์สอบ"
         count={`${centerCatalog.length + (centerCatalog.some(isOnlineCenter) ? 0 : 1)} ศูนย์`}
@@ -311,6 +329,7 @@ export function CatalogOptions({
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion
+        id="competition-catalog-settings"
         title="รายการสอบทั้งหมด"
         description="จัดการชื่อรายการสอบ"
         count={`${competitionCatalog.length} รายการ`}

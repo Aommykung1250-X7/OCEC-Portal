@@ -142,6 +142,7 @@ export function AdminRoundPage({
   );
 
   // Group exams by competitionId + year
+  const [groupYear, setGroupYear] = useState("");
   const yearlyGroups = useMemo(() => {
     const map = new Map();
     for (const exam of examCatalog) {
@@ -717,7 +718,7 @@ export function AdminRoundPage({
   return (
     <div className="page-stack">
       <PageHeading
-        title="รายการสอบและกำหนดการ"
+        title="จัดการรายการสอบ"
         action={
           <div className="flex flex-wrap items-center gap-2">
             {catalogSaveState?.status === "conflict" ? (
@@ -739,8 +740,20 @@ export function AdminRoundPage({
       {/* Yearly Competition Selector Bar */}
       {yearlyGroups.length > 0 ? (
         <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#e2e8f4] bg-white p-3 shadow-portal-card" aria-label="เลือกรายการสอบและปีการศึกษา">
-          <span className="px-2 text-xs font-semibold text-[#5a6782]">รายการสอบประจำปี:</span>
-          {yearlyGroups.map((group) => {
+          <label className="admin-round-year">ปีการศึกษา
+            <select value={groupYear} onChange={event => {
+              const year = event.target.value;
+              setGroupYear(year);
+              if (year && activeGroup?.year !== year) {
+                setSelectedGroupKey(yearlyGroups.find(group => group.year === year)?.key || "");
+                closeRoundEditor();
+              }
+            }}>
+              <option value="">ทุกปี</option>
+              {[...new Set(yearlyGroups.map(group => group.year))].map(year => <option key={year}>{year}</option>)}
+            </select>
+          </label>
+          {yearlyGroups.filter(group => !groupYear || group.year === groupYear || group.key === activeGroup?.key).map((group) => {
             const active = activeGroup?.key === group.key;
             return (
               <button

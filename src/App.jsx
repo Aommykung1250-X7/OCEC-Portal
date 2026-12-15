@@ -323,11 +323,15 @@ function AdminMockPapersPage({ applications, notify }) {
       notify("โปรดเปิดใช้งาน VITE_BACKEND_ENABLED และเชื่อมต่อฐานข้อมูลก่อนส่งออกรายงาน");
       return;
     }
-    const rows = [["APPLICATION ID", "CANDIDATE NAME", "EMAIL", "SCHOOL", "COMPETITION", "PAST PAPER", "DETAIL", "QUANTITY", "UNIT PRICE (THB)", "ACADEMIC YEAR"], ...paperRows.map(({ application, paper, quantity }) => [application.id, application.candidate, application.contactEmail, application.school, application.exam, paper.name, paper.detail || "", quantity, Number(paper.fee || 0), formatGregorianCompetitionYear(application.year)])];
+    const rows = tab === "mock"
+      ? [["วันที่สมัคร", "ชื่อ", "อีเมล", "โทรศัพท์", "โรงเรียน", "รายการสอบ", "ระดับชั้น"],
+        ...applicantRows.map(({ application, competition }) => [submissionDay(application.submitted), application.candidate,
+          application.contactEmail, getApplicationPhone(application), application.school, competition.short || competition.name, competition.grade])]
+      : [["APPLICATION ID", "CANDIDATE NAME", "EMAIL", "SCHOOL", "COMPETITION", "PAST PAPER", "DETAIL", "QUANTITY", "UNIT PRICE (THB)", "ACADEMIC YEAR"], ...paperRows.map(({ application, paper, quantity }) => [application.id, application.candidate, application.contactEmail, application.school, application.exam, paper.name, paper.detail || "", quantity, Number(paper.fee || 0), formatGregorianCompetitionYear(application.year)])];
     const yearPart = yearFilter === "all" ? "all-years" : formatGregorianCompetitionYear(yearFilter);
-    const fileName = `ocec-past-papers-${yearPart}.xlsx`;
+    const fileName = `ocec-${tab === "mock" ? "mock" : "past-papers"}-${yearPart}.xlsx`;
     try {
-      await downloadWorkbook([{ name: "Past Papers", rows }], fileName);
+      await downloadWorkbook([{ name: tab === "mock" ? "Mock" : "Past Papers", rows }], fileName);
       notify(`ส่งออกไฟล์เรียบร้อยแล้ว จำนวน ${rows.length - 1} รายการ`);
     } catch (error) {
       notify(error.message || "ไม่สามารถส่งออกรายงานได้");
@@ -336,7 +340,7 @@ function AdminMockPapersPage({ applications, notify }) {
 
   return (
     <div className="page-stack admin-mock-page">
-      <PageHeading title="รายชื่อผู้เข้าสอบ Mock และรายการข้อสอบเก่า" action={tab === "mock" ? <Button icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length} onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button> : <Button icon="download" disabled={!BACKEND_ENABLED || !paperRows.length} onClick={exportReport}>ส่งออก Excel</Button>} />
+      <PageHeading title="รายชื่อผู้เข้าสอบ Mock และรายการข้อสอบเก่า" action={tab === "mock" ? <div className="flex flex-wrap gap-2"><Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !applicantRows.length} onClick={exportReport}>ส่งออก Excel</Button><Button icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length} onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button></div> : <Button icon="download" disabled={!BACKEND_ENABLED || !paperRows.length} onClick={exportReport}>ส่งออก Excel</Button>} />
       <div className="admin-mock-stat-grid">
         <article className="admin-mock-stat"><span className="admin-mock-stat-icon mock-icon-violet"><Icon name="users" /></span><div><small>ผู้สมัครทั้งหมด</small><strong>{applications.length}</strong></div></article>
         <article className="admin-mock-stat"><span className="admin-mock-stat-icon mock-icon-pink"><Icon name="building" /></span><div><small>สมัครผ่านโรงเรียน</small><strong>{applications.filter((item) => item.source === "school").length}</strong></div></article>
@@ -610,13 +614,48 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
 
 function fmtAdminMoney(value) { return `฿${Number(value || 0).toLocaleString()}`; }
 
-function AdminResultsPage({ applications, examCatalog, resultWorkflows, onImportDraft, onResolveConflict, onPublishResult, notify, navigate }) {
+function ExamImportScope({ rounds, scope, onChange, disabled }) {
+  const years = [...new Set(rounds.map(round => formatGregorianCompetitionYear(round.year)).filter(Boolean))]
+    .sort(compareCompetitionYearsDescending);
+  const competitions = [...new Map(rounds.map(round => [round.competitionId, round.title]))];
+  return <div className="exam-import-filters">
+    <label>ปีการศึกษา
+      <select value={scope.year} disabled={disabled} onChange={event => onChange({ ...scope, year: event.target.value })}>
+        <option value="">ทุกปี</option>
+        {years.map(year => <option key={year}>{year}</option>)}
+      </select>
+    </label>
+    <label>รายการสอบ
+      <select value={scope.competitionId} disabled={disabled} onChange={event => onChange({ ...scope, competitionId: event.target.value })}>
+        <option value="">ทุกรายการสอบ</option>
+        {competitions.map(([id,title]) => <option key={id} value={id}>{title}</option>)}
+      </select>
+    </label>
+  </div>;
+}
+
+function filterExamImportRounds(rounds, scope) {
+  return rounds.filter(round => (!scope.year || formatGregorianCompetitionYear(round.year) === scope.year)
+    && (!scope.competitionId || round.competitionId === scope.competitionId));
+}
+
+async function downloadExamImportTemplate(final, notify) {
+  const columns = ["CANDIDATE NO", "GRADE", "SCHOOL NAME", "CANDIDATE NAME"];
+  if (!final) columns.push("AWARD");
+  try {
+    await downloadWorkbook([{ name: "Import", rows: [columns] }], final ? "ocec-final-ids-template.xlsx" : "ocec-results-template.xlsx");
+  } catch (error) {
+    notify(error?.message || "ดาวน์โหลดไฟล์ตัวอย่างไม่สำเร็จ");
+  }
+}
+
+function AdminResultsPage({ applications, examCatalog, scope, onScopeChange, resultWorkflows, onImportDraft, onResolveConflict, onPublishResult, notify, navigate }) {
   const [conflictsOpen, setConflictsOpen] = useState(false);
   const [busyImport, setBusyImport] = useState(false);
   const [manualMatches, setManualMatches] = useState({});
   const [targetId, setTargetId] = useState('');
   const selectedTarget = examCatalog.find((exam) => exam.id === targetId) || null;
-  const targetOptions = [...examCatalog].sort((left, right) => compareCompetitionYearsDescending(left.year, right.year) || left.title.localeCompare(right.title, 'th') || getExamRoundType(left).localeCompare(getExamRoundType(right)));
+  const targetOptions = filterExamImportRounds(examCatalog, scope).sort((left, right) => compareCompetitionYearsDescending(left.year, right.year) || left.title.localeCompare(right.title, 'th') || getExamRoundType(left).localeCompare(getExamRoundType(right)));
   const workflow = selectedTarget ? resultWorkflows[selectedTarget.id] || {} : {};
   const rows = workflow.rows || [];
   const nextRoundType = selectedTarget ? nextExamRoundType(selectedTarget.competitionId, getExamRoundType(selectedTarget)) : null;
@@ -652,9 +691,17 @@ function AdminResultsPage({ applications, examCatalog, resultWorkflows, onImport
   }
 
   return <div className="page-stack">
-    <PageHeading title="นำเข้าและประกาศผลสอบ" />
+    <PageHeading title="นำเข้าและประกาศผลสอบ" action={<Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(false, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button>} />
     <section className="surface results-import-setup" aria-label="เตรียมนำเข้าผลสอบ">
       <div className="results-import-setup-heading"><div><h2>อัปโหลดผลสอบ</h2></div><span className={isPublished ? 'schedule-open' : workflow.id ? 'draft-badge' : 'closed-badge'}>{isPublished ? 'ประกาศผลแล้ว' : workflow.id ? 'มีฉบับร่าง' : selectedTarget ? 'พร้อมอัปโหลด' : 'รอเลือกรายการสอบ'}</span></div>
+      <ExamImportScope rounds={examCatalog} scope={scope} disabled={busyImport} onChange={next => {
+        onScopeChange(next);
+        if (!filterExamImportRounds(examCatalog, next).some(round => round.id === targetId)) {
+          setTargetId("");
+          setConflictsOpen(false);
+          setManualMatches({});
+        }
+      }} />
       <div className="results-import-setup-steps">
         <div className="results-import-setup-step"><div className="results-import-step-heading"><span className="results-import-step-number">1</span><div><strong>เลือกรายการสอบและรอบ</strong></div></div><select aria-label="เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ" value={selectedTarget?.id || ''} onChange={(event) => { setTargetId(event.target.value); setConflictsOpen(false); setManualMatches({}); }} required><option value="">เลือกรายการสอบและรอบ</option>{targetOptions.map((exam) => <option key={exam.id} value={exam.id}>{exam.title} · {exam.round || EXAM_ROUND_LABELS[getExamRoundType(exam)]} · {formatGregorianCompetitionYear(exam.year)}</option>)}</select>{!targetOptions.length ? <small className="results-import-step-help">ยังไม่มีรายการสอบในระบบ กรุณาเพิ่มรายการสอบก่อน</small> : null}</div>
         <div className={`results-import-setup-step${!selectedTarget ? ' results-import-setup-step-locked' : ''}`}><div className="results-import-step-heading"><span className="results-import-step-number">2</span><div><strong>อัปโหลดไฟล์ผลสอบ</strong><small>{selectedTarget ? resultTargetLabel(selectedTarget) : 'เลือกรอบสอบก่อนอัปโหลด'}</small></div></div><label className={`file-drop file-drop-inline results-import-file-drop${!selectedTarget || isPublished ? ' file-disabled' : ''}`}><input type="file" accept=".xlsx,.csv" disabled={!selectedTarget || isPublished || busyImport} onChange={(event) => { const file = event.target.files?.[0]; importFile(file); event.target.value = ''; }} /><span className="file-drop-icon"><Icon name={selectedTarget ? 'upload' : 'file'} /></span><span className="file-drop-copy"><strong>{busyImport ? 'กำลังอ่านและจับคู่…' : workflow.fileName || (selectedTarget ? 'เลือกไฟล์ Excel ผลสอบ' : 'รอเลือกรายการสอบ')}</strong><small>ไฟล์ .xlsx หรือ .csv · CANDIDATE NO, GRADE, SCHOOL NAME, CANDIDATE NAME, AWARD</small></span><span className="file-select-label">{isPublished ? 'บันทึกแล้ว' : !selectedTarget ? 'รอเลือก' : workflow.id ? 'แทนที่ฉบับร่าง' : 'เลือกไฟล์'}</span></label></div>
@@ -685,7 +732,7 @@ function AdminResultsPage({ applications, examCatalog, resultWorkflows, onImport
   </div>;
 }
 
-function AdminFinalIdsPage({ applications, examCatalog, onImport, onResolveRow, onApply, notify, navigate }) {
+function AdminFinalIdsPage({ applications, examCatalog, scope, onScopeChange, onImport, onResolveRow, onApply, notify, navigate }) {
   const finalRounds = examCatalog.filter((exam) => ['FINAL', 'FINAL_X'].includes(getExamRoundType(exam)));
   const [roundId, setRoundId] = useState('');
   const target = finalRounds.find((exam) => exam.id === roundId) || null;
@@ -708,7 +755,7 @@ function AdminFinalIdsPage({ applications, examCatalog, onImport, onResolveRow, 
   const matchedCount = rows.length - conflicts.length;
 
   useEffect(() => {
-    if (!target || !BACKEND_ENABLED) { setWorkflow(null); return undefined; }
+    if (!target || !BACKEND_ENABLED) { setLoading(false); setWorkflow(null); return undefined; }
     let active = true;
     setLoading(true);
     const roundId = encodeURIComponent(target.id);
@@ -763,11 +810,18 @@ function AdminFinalIdsPage({ applications, examCatalog, onImport, onResolveRow, 
   }
 
   return <div className="page-stack">
-    <PageHeading title="นำเข้าและจับคู่เลขประจำตัวสอบ" />
+    <PageHeading title="นำเข้าและจับคู่เลขประจำตัวสอบ" action={<Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(true, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button>} />
     <section className="surface results-import-setup" aria-label="เตรียมนำเข้าเลขประจำตัวสอบรอบ Final">
       <div className="results-import-setup-heading"><div><h2>อัปโหลดไฟล์เลขประจำตัวสอบ</h2></div><span className={workflow?.applied ? 'schedule-open' : workflow?.id ? 'draft-badge' : 'closed-badge'}>{workflow?.applied ? 'บันทึกเลขประจำตัวสอบแล้ว' : workflow?.id ? `อยู่ระหว่างตรวจสอบ ${conflicts.length} รายการ` : target ? 'พร้อมอัปโหลด' : 'โปรดเลือกรายการสอบ'}</span></div>
+      <ExamImportScope rounds={examCatalog} scope={scope} disabled={fileBusy} onChange={next => {
+        onScopeChange(next);
+        if (!filterExamImportRounds(finalRounds, next).some(round => round.id === roundId)) {
+          setRoundId("");
+          setManualMatches({});
+        }
+      }} />
       <div className="results-import-setup-steps">
-        <div className="results-import-setup-step"><div className="results-import-step-heading"><span className="results-import-step-number">1</span><div><strong>เลือกรายการสอบและรอบ Final</strong></div></div><select aria-label="เลือกรายการสอบและรอบ Final" value={target?.id || ''} onChange={(event) => { setRoundId(event.target.value); setWorkflow(null); setManualMatches({}); }} required><option value="">เลือกรายการสอบและรอบ Final</option>{finalRounds.map((exam) => <option key={exam.id} value={exam.id}>{exam.title} · {exam.round || EXAM_ROUND_LABELS.FINAL} · {formatGregorianCompetitionYear(exam.year)}</option>)}</select>{!finalRounds.length ? <small className="results-import-step-help">ยังไม่มีรายการสอบรอบ Final ในระบบ</small> : null}</div>
+        <div className="results-import-setup-step"><div className="results-import-step-heading"><span className="results-import-step-number">1</span><div><strong>เลือกรายการสอบและรอบ Final</strong></div></div><select aria-label="เลือกรายการสอบและรอบ Final" value={target?.id || ''} onChange={(event) => { setRoundId(event.target.value); setWorkflow(null); setManualMatches({}); }} required><option value="">เลือกรายการสอบและรอบ Final</option>{filterExamImportRounds(finalRounds, scope).map((exam) => <option key={exam.id} value={exam.id}>{exam.title} · {exam.round || EXAM_ROUND_LABELS.FINAL} · {formatGregorianCompetitionYear(exam.year)}</option>)}</select>{!finalRounds.length ? <small className="results-import-step-help">ยังไม่มีรายการสอบรอบ Final ในระบบ</small> : null}</div>
         <div className={`results-import-setup-step${!target ? ' results-import-setup-step-locked' : ''}`}><div className="results-import-step-heading"><span className="results-import-step-number">2</span><div><strong>อัปโหลดเลขประจำตัวสอบรอบ Final</strong><small>{target ? `${target.title} · ปี ${formatGregorianCompetitionYear(target.year)}` : 'เลือกรอบสอบก่อนอัปโหลด'}</small></div></div><label className={`file-drop file-drop-inline results-import-file-drop${!target || workflow?.applied ? ' file-disabled' : ''}`}><input type="file" accept=".xlsx,.csv" disabled={!target || fileBusy || workflow?.applied} onChange={(event) => { const file = event.target.files?.[0]; chooseFile(file); event.target.value = ''; }} /><span className="file-drop-icon"><Icon name={target ? 'upload' : 'file'} /></span><span className="file-drop-copy"><strong>{fileBusy ? 'กำลังอ่านและจับคู่…' : workflow?.fileName || (target ? 'เลือกไฟล์ Excel เลขประจำตัวสอบรอบ Final' : 'โปรดเลือกรายการสอบรอบ Final')}</strong><small>ไฟล์ .xlsx หรือ .csv · CANDIDATE NO, CANDIDATE NAME, SCHOOL NAME และ GRADE (ถ้ามี)</small></span><span className="file-select-label">{workflow?.applied ? 'บันทึกแล้ว' : !target ? 'โปรดเลือก' : workflow?.id ? 'แทนที่ฉบับร่าง' : 'เลือกไฟล์'}</span></label></div>
       </div>
       {workflow?.id ? <div className="results-import-setup-summary import-summary"><span className="summary-icon summary-green"><Icon name="check" /></span><div><strong>{workflow.applied ? 'บันทึกเลขประจำตัวสอบแล้ว' : 'บันทึกฉบับร่างเรียบร้อยแล้ว'}</strong><small>จับคู่อัตโนมัติ {matchedCount} ราย · ต้องตรวจสอบด้วยตนเอง {conflicts.length} ราย</small></div><span className="summary-pill">{rows.length} ราย</span></div> : null}
@@ -928,7 +982,7 @@ function AdminSheetsPage() {
   const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
   return (
     <div className="page-stack">
-      <PageHeading title="สถานะการเชื่อมต่อ Google" description="ส่งเฉพาะใบสมัครที่อนุมัติแล้วไปยัง Google Sheets ข้อมูลบนเว็บแก้ไขได้ใน Portal" action={<Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>} />
+      <PageHeading title="Google Sheets" description="ส่งเฉพาะใบสมัครที่อนุมัติแล้วไปยัง Google Sheets ข้อมูลบนเว็บแก้ไขได้ใน Portal" action={<Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>} />
       {BACKEND_ENABLED ? <GoogleDriveConnectionCard /> : <div className="notice notice-amber"><Icon name="info" /><div><strong>ยังไม่ได้เปิดใช้งานระบบหลังบ้าน</strong></div></div>}
       {message ? <div className="notice notice-blue" role="status"><Icon name="info" /><div><p>{message}</p></div></div> : null}
       <div className="sheets-grid">
@@ -961,8 +1015,8 @@ function FinalAccessGate({ navigate }) {
 }
 
 function AdminExamImport({ page, navigate, children }) {
-  return <div className="page-stack">
-    <nav aria-label="นำเข้าข้อมูลสอบ" className="surface flex flex-wrap gap-2 p-2">
+  return <div className="page-stack admin-import-workspace">
+    <nav aria-label="นำเข้าข้อมูลสอบ" className="surface admin-import-tabs">
       <Button variant={page === "admin-results" ? undefined : "outline"} onClick={() => navigate("admin-results")}>ผลสอบ</Button>
       <Button variant={page === "admin-final-ids" ? undefined : "outline"} onClick={() => navigate("admin-final-ids")}>เลขประจำตัว Final</Button>
     </nav>
@@ -1022,6 +1076,7 @@ function App() {
   const [finalAccess, setFinalAccess] = useState(null);
   const [tempInviteToken, setTempInviteToken] = useState(() => new URLSearchParams(window.location.search).get("invite") || "");
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
+  const [examImportScope, setExamImportScope] = useState({ year: "", competitionId: "" });
   const [resultWorkflows, setResultWorkflows] = useState(() => BACKEND_ENABLED ? {} : createDemoResultWorkflows(createHomeDemoApplications(demoGoogleProfile, demoExamCatalog)));
   const [progressionResultsPublished, setProgressionResultsPublished] = useState(false);
   const [ownedResultState, setOwnedResultState] = useState(null);
@@ -2572,9 +2627,9 @@ function App() {
       case "admin-form-options":
         return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
-        return <AdminExamImport page={page} navigate={navigate}><AdminResultsPage applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} /></AdminExamImport>;
+        return <AdminExamImport page={page} navigate={navigate}><AdminResultsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} /></AdminExamImport>;
       case "admin-final-ids":
-        return <AdminExamImport page={page} navigate={navigate}><AdminFinalIdsPage applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} /></AdminExamImport>;
+        return <AdminExamImport page={page} navigate={navigate}><AdminFinalIdsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} /></AdminExamImport>;
       case "admin-sheets":
         return <AdminSheetsPage />;
       default:

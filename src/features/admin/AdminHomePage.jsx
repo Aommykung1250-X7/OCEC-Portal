@@ -59,6 +59,32 @@ function ApplicationTrend({ applications }) {
   </section>;
 }
 
+const competitionColors = ["#205bf1", "#13ad98", "#ffac32", "#fa7785", "#82c4f6"];
+
+function CompetitionShare({ counts }) {
+  const entries = Object.entries(counts).sort((left, right) => right[1] - left[1]);
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  let offset = 0;
+  const shares = entries.map(([name, count], index) => {
+    const start = offset;
+    offset += count / total * 100;
+    return { name, count, start, end: offset, color: competitionColors[index % competitionColors.length] };
+  });
+  const gradient = shares.map(({ color, start, end }) => `${color} ${start}% ${end}%`).join(", ");
+  return <section className="surface admin-insight-card admin-live-trend" aria-labelledby="admin-competition-title">
+    <div className="section-heading"><h2 id="admin-competition-title">สัดส่วนตามรายการสอบ</h2></div>
+    {total ? <div className="admin-competition-share">
+      <div className="admin-share-ring" aria-hidden="true" style={{ background: `conic-gradient(${gradient})` }}>
+        <span><strong>{total.toLocaleString("th-TH")}</strong> รายการสมัคร</span>
+      </div>
+      <ul>{shares.map(({ name, count, color }) => <li key={name}>
+        <span><i style={{ background: color }} />{name}</span>
+        <strong>{count.toLocaleString("th-TH")} · {Math.round(count / total * 100)}%</strong>
+      </li>)}</ul>
+    </div> : <p>ยังไม่มีข้อมูลการสมัคร</p>}
+  </section>;
+}
+
 export function AdminHomePage({ applications, examCatalog, resultWorkflows, navigate, resultPublished, backendEnabled }) {
   const pendingPaymentsFor = (item) => (item.paymentRecords || []).filter((payment) => payment.status === "pending");
   const pendingApps = applications.filter((item) => item.status === "pending" || pendingPaymentsFor(item).length);
@@ -92,8 +118,6 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
   const otherStatusCount = Math.max(0, applications.length - confirmedApps.length - pendingStatusCount);
   const confirmedSlice = applications.length ? confirmedApps.length / applications.length * 100 : 0;
   const pendingSlice = applications.length ? pendingStatusCount / applications.length * 100 : 0;
-  const competitionLeaders = Object.entries(competitionCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const largestCompetition = competitionLeaders[0]?.[1] || 1;
   const openAdminPage = (event, target) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -123,18 +147,17 @@ export function AdminHomePage({ applications, examCatalog, resultWorkflows, navi
           <strong>{count.toLocaleString("th-TH")}</strong>
         </article>)}
       </div>
-      <ApplicationTrend applications={applications} />
       <div className="admin-insight-grid grid grid-cols-2 gap-[14px] max-[1050px]:grid-cols-1">
+        <ApplicationTrend applications={applications} />
+        <CompetitionShare counts={competitionCounts} />
+      </div>
+      <div className="admin-insight-grid grid gap-[14px]">
         <section className="surface admin-insight-card min-h-[290px] rounded-[20px] border border-[#e2e8f4] p-[21px_23px] shadow-[0_6px_22px_rgba(15,27,68,.04)] max-[600px]:min-h-0 max-[600px]:p-[18px_16px]" aria-labelledby="admin-status-title">
           <div className="section-heading"><div><h2 id="admin-status-title">สถานะใบสมัคร</h2></div><span className="admin-insight-total">ทั้งหมด {applications.length.toLocaleString("th-TH")}</span></div>
           <div className="admin-status-body flex items-center justify-around gap-[26px] py-3 max-[600px]:gap-[15px]">
             <div className="admin-status-chart grid size-[178px] shrink-0 place-items-center rounded-full max-[600px]:size-[136px]" role="img" aria-label={`ยืนยันแล้ว ${confirmedApps.length} บันทึกใบสมัคร ${pendingStatusCount} สถานะอื่น ${otherStatusCount}`} style={{ background: applications.length ? `conic-gradient(#1d39a8 0 ${confirmedSlice}%, #f59e0b ${confirmedSlice}% ${confirmedSlice + pendingSlice}%, #cbd5e1 ${confirmedSlice + pendingSlice}% 100%)` : "#cbd5e1" }}><div className="grid size-[132px] content-center justify-items-center rounded-full bg-white max-[600px]:size-[102px]"><strong className="text-[30px] font-semibold leading-[1.2] text-[#0f1b44] tabular-nums max-[600px]:text-2xl">{applications.length.toLocaleString("th-TH")}</strong><span className="text-[11px] text-[#5a6782]">ใบสมัคร</span></div></div>
             <div className="admin-status-legend grid min-w-[140px] flex-1 gap-[15px] max-[600px]:min-w-0"><div className="flex items-center gap-2 text-xs text-[#5a6782]"><i className="status-confirmed-dot size-[9px] shrink-0 rounded-full bg-[#1d39a8]" /><span>ยืนยันแล้ว</span><strong className="ml-auto text-[13px] font-semibold text-[#0f1b44]">{confirmedApps.length.toLocaleString("th-TH")}</strong></div><div className="flex items-center gap-2 text-xs text-[#5a6782]"><i className="status-pending-dot size-[9px] shrink-0 rounded-full bg-[#f59e0b]" /><span>บันทึกใบสมัคร</span><strong className="ml-auto text-[13px] font-semibold text-[#0f1b44]">{pendingStatusCount.toLocaleString("th-TH")}</strong></div><div className="flex items-center gap-2 text-xs text-[#5a6782]"><i className="status-other-dot size-[9px] shrink-0 rounded-full bg-[#cbd5e1]" /><span>สถานะอื่น</span><strong className="ml-auto text-[13px] font-semibold text-[#0f1b44]">{otherStatusCount.toLocaleString("th-TH")}</strong></div></div>
           </div>
-        </section>
-        <section className="surface admin-insight-card min-h-[290px] rounded-[20px] border border-[#e2e8f4] p-[21px_23px] shadow-[0_6px_22px_rgba(15,27,68,.04)] max-[600px]:min-h-0 max-[600px]:p-[18px_16px]" aria-labelledby="admin-competition-title">
-          <div className="section-heading"><div><h2 id="admin-competition-title">รายการสอบที่เลือกมากที่สุด</h2></div><Icon name="grid" size={18} /></div>
-          {competitionLeaders.length ? <div className="admin-competition-bars mt-[19px] grid gap-[14px]">{competitionLeaders.map(([name, count]) => <div className="admin-competition-bar" key={name}><div className="flex justify-between gap-[15px] text-xs text-[#4a5975]"><span className="overflow-hidden text-ellipsis whitespace-nowrap" title={name}>{name}</span><strong className="text-xs font-semibold text-[#0f1b44]">{count.toLocaleString("th-TH")}</strong></div><div className="admin-bar-track mt-[7px] h-[7px] overflow-hidden rounded-full bg-[#eef2fa]"><span className="block h-full rounded-full bg-[linear-gradient(90deg,#3b66e0,#1d39a8)]" style={{ width: `${count / largestCompetition * 100}%` }} /></div></div>)}</div> : <p className="admin-insight-empty mb-0 mt-[52px] text-center text-[13px] text-[#5a6782]">ยังไม่มีข้อมูลรายการสอบ</p>}
         </section>
       </div>
       <div className="admin-home-grid grid grid-cols-[minmax(0,1.2fr)_minmax(330px,1fr)] gap-[14px] max-[1050px]:grid-cols-1">

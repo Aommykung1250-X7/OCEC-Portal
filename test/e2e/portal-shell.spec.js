@@ -394,3 +394,25 @@ test('admin overview metrics, review navigation and exam import tabs use the liv
   await tabs.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
   await expect(page).toHaveURL(/\/portal-admin\/results$/);
 });
+
+test('admin import keeps scope across tabs and provides workbook templates', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/results&testPersona=admin');
+  const year = page.getByRole('combobox', { name: 'ปีการศึกษา', exact: true });
+  const competition = page.getByRole('combobox', { name: 'รายการสอบ', exact: true });
+  await year.selectOption('2026');
+  await competition.selectOption('bbb');
+  const resultTargets = page.getByLabel('เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ');
+  await expect(resultTargets.locator('option[value="bbb-heat-2569"]')).toHaveCount(1);
+  await expect(resultTargets.locator('option[value="hkico-heat-2569"]')).toHaveCount(0);
+  const resultDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่าง' }).click();
+  expect((await resultDownload).suggestedFilename()).toBe('ocec-results-template.xlsx');
+
+  await page.getByRole('button', { name: 'เลขประจำตัว Final', exact: true }).click();
+  await expect(year).toHaveValue('2026');
+  await expect(competition).toHaveValue('bbb');
+  await expect(page.getByLabel('เลือกรายการสอบและรอบ Final').locator('option[value="bbb-heat-2569"]')).toHaveCount(0);
+  const idDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่าง' }).click();
+  expect((await idDownload).suggestedFilename()).toBe('ocec-final-ids-template.xlsx');
+});

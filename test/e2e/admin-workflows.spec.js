@@ -239,6 +239,14 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   await filters.getByLabel('วันที่เริ่มต้น').fill(today);
   await filters.getByLabel('วันที่สิ้นสุด').fill(today);
+  const visibleNames = await page.locator('.admin-mock-table-wrap tbody td:nth-child(2)').allTextContents();
+  const mockDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ส่งออก Excel', exact: true }).click();
+  const mockReport = await mockDownload;
+  expect(mockReport.suggestedFilename()).toBe('ocec-mock-2026.xlsx');
+  const mockSheets = await readXlsxFile(await readFile(await mockReport.path()));
+  expect(mockSheets[0].data.slice(1).map(row => row[1])).toEqual(visibleNames);
+
   let sent;
   await page.route('**/api/admin/mock-sheets/add', async (route) => {
     sent = route.request().postDataJSON();
