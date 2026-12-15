@@ -63,7 +63,7 @@ try {
   await page.locator('.review').waitFor();
   await page.keyboard.press('Escape');
   await desktop();
-  await click('ตรวจใบสมัคร');
+  await click('รายการใบสมัคร');
   await page.locator('.filter-btn').click();
   await page.locator('.filters select').nth(3).selectOption('Final');
   await page.locator('.who').first().click();

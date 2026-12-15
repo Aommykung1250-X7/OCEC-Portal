@@ -83,14 +83,14 @@ function Sidebar({ exams, view, go, filters, expandedList, jump, open, modal, co
         {link(LayoutDashboard, 'ภาพรวม', jump, null, !expandedList && view === 'home')}
         {link(
           ClipboardList,
-          'ตรวจใบสมัคร',
+          'รายการใบสมัคร',
           () => open({}),
           null,
           view === 'home' && expandedList && filters.status !== 'pending',
         )}
         {link(
           WalletCards,
-          'ตรวจสลิป',
+          'ตรวจใบสมัคร',
           () => open({ status: 'pending' }),
           <b>{counts.pending}</b>,
           view === 'home' && expandedList && filters.status === 'pending',
@@ -740,7 +740,7 @@ function App() {
             <>
               <div className="title">
                 <div>
-                  <h1>ภาพรวมการสมัคร</h1>
+                  <h1>{expanded ? (filters.status === 'pending' ? 'ตรวจใบสมัคร' : 'รายการใบสมัคร') : 'ภาพรวมการสมัคร'}</h1>
                   <p>
                     <span className="sample">ข้อมูลตัวอย่าง · </span>อัปเดตล่าสุด 15 ธันวาคม {year} เวลา 14:39
                     น.
@@ -764,11 +764,11 @@ function App() {
                   </button>
                 </div>
               </div>
-              <Metrics year={year} rows={rows} open={open} />
+              {!expanded && <><Metrics year={year} rows={rows} open={open} />
               <div className="charts">
                 <Trend key={year} rows={rows} year={year} open={open} />
                 <Breakdown exams={exams} rows={rows} open={open} />
-              </div>
+              </div></>}
               <Applications
                 {...{ exams, year, list, filters, change, page, setPage, expanded, stage }}
                 show={modal}

@@ -59,12 +59,12 @@ try {
   await el('dialog').waitFor();
   await button('ยืนยันสลิป').click();
   await button('ยืนยันการชำระเงิน').click();
-  assert.equal(await count('.pending strong'), pending - 1);
+  assert.equal(await count('#table-title small'), pending - 1);
   await click('.who');
   await button('แจ้งปัญหา').click();
   await el('textarea').fill('สลิปไม่ชัด');
   await button('บันทึกปัญหา').click();
-  assert.equal(await count('.pending strong'), pending - 2);
+  assert.equal(await count('#table-title small'), pending - 2);
   await click('.bell');
   await click('.popover button:last-child');
   assert.equal(await text('tbody .badge'), 'สลิปมีปัญหา');
@@ -77,8 +77,11 @@ try {
   await click('.series-keys button:last-child');
   await click('.hit:last-of-type');
   assert.equal(await count('#table-title small'), 94);
+  assert.equal(await el('.metrics,.charts').count(),0);
+  await button('ภาพรวม').click();
+  const examCount=await count('.exam-legend b');
   await click('.exam-legend button');
-  assert.equal(await count('#table-title small'), await count('.exam-legend b'));
+  assert.equal(await count('#table-title small'), examCount);
   await click('.filter-btn');
   await el('.filters select').first().selectOption('confirmed');
   await button('หน้าถัดไป').click();
@@ -110,7 +113,7 @@ try {
   await click('.mobile-toggle');
   await click('dialog .nav-item[aria-expanded]');
   await click('dialog .sub button');
-  assert.equal(await count('#table-title small'), await count('.exam-legend b'));
+  assert.equal(await count('#table-title small'), examCount);
   await click('.who');
   assert.equal(await el('dialog').evaluate((d) => d.scrollWidth - d.clientWidth), 0);
   await page.keyboard.press('Escape');
