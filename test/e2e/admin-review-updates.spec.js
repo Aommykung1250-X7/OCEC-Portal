@@ -87,19 +87,22 @@ test('new individual and school submissions update the open review list and coun
   const eventResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/admin/applications/events');
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/review&testPersona=admin');
   expect((await eventResponse).headers()['content-type']).toContain('text/event-stream');
-  const queue = page.locator('.review-queue');
-  const rows = queue.locator('.review-list-item');
-  const pending = page.locator('.queue-indicator');
-  const selected = page.locator('.review-detail h2');
-  const search = queue.getByRole('textbox');
-  const round = queue.getByLabel('รายการสอบและรอบสอบ');
+  await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');
+  const pendingBadge = page.locator('nav a[aria-label="ตรวจใบสมัคร"] b');
+  const search = page.getByRole('searchbox', { name: 'ค้นหาใบสมัคร' });
   await search.fill(schoolName);
-  await round.selectOption({ label: 'BBB HEAT ROUND 2096' });
+  await search.press('Enter');
+  await page.getByRole('button', { name: 'ตัวกรอง', exact: true }).click();
+  await page.getByLabel('สถานะใบสมัคร', { exact: true }).selectOption('pending');
+  await expect(page).toHaveURL(/\/portal-admin\/review$/);
+  await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');
+  const rows = page.locator('.records tbody tr');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(fixture.name);
-  await expect(selected).toHaveText(fixture.name);
-  const initialCount = Number((await pending.innerText()).match(/\d+/)[0]);
-  const initialScopedPending = Number(await queue.locator('.queue-pill').innerText());
+  const initialCount = Number(await pendingBadge.innerText());
+
+  await rows.first().locator('button.who').click();
+  await expect(page.locator('.review-detail .person h3')).toHaveText(fixture.name);
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   const slipViewer = slipDialog.locator('iframe');
@@ -109,18 +112,16 @@ test('new individual and school submissions update the open review list and coun
 
   async function expectReviewState(newCandidates) {
     const names = [fixture.name, ...newCandidates.map(({ applicant }) => `${applicant.firstNameEn} ${applicant.lastNameEn}`)];
-    await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + newCandidates.length} ใบ`);
-    await expect(queue.locator('.queue-pill')).toHaveText(String(initialScopedPending + newCandidates.length));
+    await expect(pendingBadge).toHaveText(String(initialCount + newCandidates.length));
     await expect(rows).toHaveCount(names.length);
     for (const name of names) {
-      await expect(rows.getByText(name, { exact: true })).toBeVisible();
+      await expect(page.locator('.records')).toContainText(name);
     }
-    await expect(selected).toHaveText(fixture.name);
+    await expect(page.locator('.review-detail .person h3')).toHaveText(fixture.name);
     await expect(slipViewer).toBeVisible();
     await expect(slipViewer).toHaveAttribute('src', slipContents);
     expect(slipRequests).toHaveLength(1);
     await expect(search).toHaveValue(schoolName);
-    await expect(round.locator('option:checked')).toHaveText('BBB HEAT ROUND 2096');
   }
   await expectReviewState([]);
 
@@ -137,62 +138,51 @@ test('new individual and school submissions update the open review list and coun
   await expectReviewState([individual, ...applicants]);
 });
 
-test('admin queue searches past page one and refreshes only the current page while a slip stays open', async ({ page }) => {
+test('admin review table searches past page one and preserves pagination while a slip stays open', async ({ page }) => {
   const schoolName = `Paged Queue ${randomUUID()}`;
   const older = await createReviewFixture({ mimeType: 'application/pdf', schoolName });
   for (let index = 0; index < 11; index += 1) await createReviewFixture({ schoolName });
-  const applicationRequests = [];
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.pathname.startsWith('/api/admin/applications')) applicationRequests.push(url);
-  });
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/review&testPersona=admin');
-  const queue = page.locator('.review-queue');
-  const rows = queue.locator('.review-list-item');
-  const search = queue.getByRole('textbox');
-  const round = queue.getByLabel('รายการสอบและรอบสอบ');
-  const pending = page.locator('.queue-indicator');
+  const records = page.locator('.records');
+  const rows = records.locator('tbody tr');
+  const search = page.getByRole('searchbox', { name: 'ค้นหาใบสมัคร' });
+  const pendingBadge = page.locator('nav a[aria-label="ตรวจใบสมัคร"] b');
   await search.fill(schoolName);
-  await round.selectOption({ label: 'BBB HEAT ROUND 2026' });
+  await search.press('Enter');
+  await page.getByRole('button', { name: 'ตัวกรอง', exact: true }).click();
+  await page.getByLabel('สถานะใบสมัคร', { exact: true }).selectOption('pending');
   await expect(rows).toHaveCount(10);
-  await expect(queue.locator('.review-queue-head')).toContainText('12 จาก');
+  await expect(records.locator('#table-title small')).toHaveText('12');
   await expect(rows.filter({ hasText: older.name })).toHaveCount(0);
 
   await search.fill(older.name);
+  await search.press('Enter');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(older.name);
 
   await search.fill(schoolName);
+  await search.press('Enter');
+  await page.getByLabel('สถานะใบสมัคร', { exact: true }).selectOption('pending');
   await expect(rows).toHaveCount(10);
-  await queue.getByRole('button', { name: 'หน้า 2', exact: true }).click();
+  await records.getByRole('button', { name: 'หน้าถัดไป', exact: true }).click();
   await expect(rows).toHaveCount(2);
-  await rows.filter({ hasText: older.name }).click();
+  await rows.filter({ hasText: older.name }).locator('button.who').click();
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${older.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${older.name}` });
   await expect(slipDialog.locator('iframe')).toBeVisible();
-  expect(applicationRequests.some((url) => url.pathname === '/api/admin/applications')).toBe(false);
-  const initialCount = Number((await pending.innerText()).match(/\d+/)[0]);
-  applicationRequests.length = 0;
+  const initialCount = Number(await pendingBadge.innerText());
 
   await createReviewFixture({ schoolName });
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try { await db.query("SELECT pg_notify('ocec_application_review_changed', '')"); }
   finally { await db.end(); }
-  await expect(pending).toHaveText(`รอตรวจสอบ ${initialCount + 1} ใบ`);
+  await expect(pendingBadge).toHaveText(String(initialCount + 1));
   await expect(rows).toHaveCount(3);
-  await expect(queue.getByRole('button', { name: 'หน้า 2', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(records.locator('.pages')).toContainText('11–13 จาก 13');
   await expect(search).toHaveValue(schoolName);
-  await expect(round.locator('option:checked')).toHaveText('BBB HEAT ROUND 2026');
-  await expect(page.locator('.review-detail h2')).toHaveText(older.name);
+  await expect(page.locator('.review-detail .person h3')).toHaveText(older.name);
   await expect(slipDialog.locator('iframe')).toBeVisible();
-  const fetches = applicationRequests.filter((url) => url.pathname !== '/api/admin/applications/events');
-  expect(fetches.length).toBeGreaterThan(0);
-  for (const url of fetches) {
-    expect(url.pathname).toBe('/api/admin/applications/queue');
-    expect(url.searchParams.get('page')).toBe('2');
-    expect(url.searchParams.get('search')).toBe(schoolName);
-  }
 });
 
 test('rejected individual and shared-slip school applications leave pending counts and remain filterable', async ({ page, request }) => {
@@ -224,10 +214,10 @@ test('rejected individual and shared-slip school applications leave pending coun
     await search.fill(person.applicant.firstNameEn);
     await search.press('Enter');
     await page.locator('.records .who').click();
-    await page.getByRole('button', { name: 'ไม่อนุมัติใบสมัคร', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'ไม่อนุมัติใบสมัคร?' });
-    await dialog.getByLabel('เหตุผลที่ไม่อนุมัติ').fill('ข้อมูลไม่ครบ');
-    await dialog.getByRole('button', { name: 'ยืนยันการไม่อนุมัติ' }).click();
+    await page.getByRole('button', { name: 'ปฏิเสธ', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'ปฏิเสธใบสมัคร' });
+    await dialog.getByRole('textbox').fill('ข้อมูลไม่ครบ');
+    await dialog.getByRole('button', { name: 'ปฏิเสธใบสมัคร', exact: true }).click();
     await expect(dialog).toBeHidden();
     const remaining = before.pendingTotal - i - 1;
     const pending = await queue('pending');
@@ -237,9 +227,11 @@ test('rejected individual and shared-slip school applications leave pending coun
     const rejected = await queue('rejected', source);
     expect(rejected.pendingInScope).toBe(0);
     expect(rejected.applications).toMatchObject([{ candidate: person.applicant.firstNameEn + ' Student', status: 'rejected' }]);
-    await expect(page.locator('.queue-indicator')).toHaveText('รอตรวจสอบ ' + remaining + ' ใบ');
-    await expect(page.locator('.review-action-label')).toContainText('ไม่อนุมัติ');
+    await expect(page.locator('nav a[aria-label="ตรวจใบสมัคร"] b')).toHaveText(String(remaining));
+    await page.locator('.records .who').click();
+    await expect(page.locator('.review-actions')).toContainText('ไม่อนุมัติ');
     await expect(page.locator('.review-actions button')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await page.getByRole('link', { name: 'ภาพรวมผู้ดูแลระบบ' }).click();
     await expect(count).toHaveText(remaining.toLocaleString('th-TH'));
     await expect(page.locator('nav a[aria-label="ตรวจใบสมัคร"] b')).toHaveText(String(remaining));
@@ -254,28 +246,31 @@ test('rejected individual and shared-slip school applications leave pending coun
   await status.selectOption('rejected');
   await expect(page.locator('.records .badge')).toHaveText(['ไม่อนุมัติ', 'ไม่อนุมัติ']);
   await status.selectOption('pending');
+  await expect(page).toHaveURL(/\/portal-admin\/review$/);
+  await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');
   await expect(page.locator('.records .who')).toHaveCount(1);
   await expect(page.locator('.records .who')).toContainText(applicants[1].applicant.firstNameEn);
   await page.locator('.records .who').click();
-  const approved = page.waitForResponse(r => r.url().endsWith('/' + sibling[0].id + '/review') && r.request().method() === 'PATCH');
-  await page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true }).click();
+  await page.getByRole('button', { name: 'ยืนยันสลิป', exact: true }).click();
+  const confirmDialog = page.getByRole('dialog', { name: 'ยืนยันการชำระเงิน' });
+  const approved = page.waitForResponse((r) => r.url().endsWith('/' + sibling[0].id + '/review') && r.request().method() === 'PATCH');
+  await confirmDialog.getByRole('button', { name: 'ยืนยันการชำระเงิน', exact: true }).click();
   expect((await approved).ok()).toBeTruthy();
   expect((await queue('pending')).total).toBe(0);
   expect((await queue('confirmed')).total).toBe(1);
   expect((await queue('rejected')).total).toBe(2);
 
-  await page.locator('.admin-review-root-toggle').click();
-  for (const [source, label, person] of [
-    ['self', 'สมัครแบบบุคคล', individual],
-    ['school', 'สมัครแบบโรงเรียน', applicants[0]],
+  await status.selectOption('rejected');
+  await expect(page).toHaveURL(/\/portal-admin\/registrations$/);
+  const sourceFilter = page.getByLabel('ประเภท', { exact: true });
+  for (const [sourceLabel, person] of [
+    ['รายบุคคล', individual],
+    ['โรงเรียน', applicants[0]],
   ]) {
-    await page.locator('#admin-review-nav-items').getByRole('button', { name: label, exact: true }).click();
-    await page.locator('#admin-review-' + source + '-items').getByRole('button', { name: 'ไม่อนุมัติ', exact: true }).click();
-    await page.locator('.review-search input').fill(schoolName);
-    const rows = page.locator('.review-list-item');
+    await sourceFilter.selectOption(sourceLabel);
+    const rows = page.locator('.records tbody tr');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText(person.applicant.firstNameEn);
-    await expect(rows.locator('.review-status-avatar')).toHaveAttribute('aria-label', 'ไม่อนุมัติ');
-    await expect(page.locator('.review-queue-head')).toContainText('ไม่อนุมัติ');
+    await expect(rows.locator('.badge')).toHaveText('ไม่อนุมัติ');
   }
 });

@@ -528,20 +528,18 @@ test('pending status displays as บันทึกใบสมัคร across 
   await expect(page.locator('.detail-summary .status-badge')).toHaveText('บันทึกใบสมัคร');
   await expect(page.locator('.notice-amber')).toContainText('เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน');
 
-  // 3) Admin dashboard & review detail preserve บันทึกใบสมัคร badge while sidebar filters pending via รอตรวจสอบ
+  // 3) Admin dashboard preserves บันทึกใบสมัคร in chart legend while review filters pending via รอตรวจสลิป
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
   await expect(page.locator('.admin-status-legend')).toContainText('บันทึกใบสมัคร');
 
   await page.goto('/portal-admin/review');
-  const expandAdminSidebar = page.getByRole('button', { name: 'ขยายแถบเมนู' });
-  if (await expandAdminSidebar.isVisible()) await expandAdminSidebar.click();
-  await page.getByRole('button', { name: 'ขยายเมนูตรวจใบสมัคร' }).click();
-  await page.getByRole('button', { name: 'สมัครแบบบุคคล' }).click();
-  await page.locator('#admin-review-self-items').getByRole('button', { name: 'รอตรวจสอบ', exact: true }).click();
-  await expect(page.locator('.review-list')).toContainText(pendingFixture.name);
-  await expect(page.locator('.review-list')).not.toContainText(approvedFixture.name);
-  await page.locator('.review-list-item').filter({ hasText: pendingFixture.name }).click();
-  await expect(page.locator('.review-detail .status-badge')).toHaveText('บันทึกใบสมัคร');
+  await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');
+  await page.getByRole('button', { name: 'ตัวกรอง', exact: true }).click();
+  await page.getByLabel('ประเภท', { exact: true }).selectOption('รายบุคคล');
+  await expect(page.locator('.records')).toContainText(pendingFixture.name);
+  await expect(page.locator('.records')).not.toContainText(approvedFixture.name);
+  await page.locator('.records tbody tr').filter({ hasText: pendingFixture.name }).click();
+  await expect(page.locator('.review-detail .badge')).toHaveText('รอตรวจสลิป');
 });
 
 test('login popup uses Pearl & Cobalt palette, preserves Google sign-in, and handles Escape/close/backdrop cleanly', async ({ page }) => {

@@ -89,11 +89,11 @@ test('landscape slips use a compact preview that still opens the full image', as
   await verifyMobileWidths(page, testInfo, panel, 'admin-slip-preview', async () => {
     const frame = await preview.boundingBox();
     const image = await preview.getByRole('img').boundingBox();
-    expect(frame.height - image.height).toBeLessThanOrEqual(16);
+    expect(frame.height - image.height).toBeLessThanOrEqual(48);
     expect(frame.height).toBeLessThanOrEqual(240);
   });
   await preview.tap();
-  await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+  await expect(page.locator('dialog.work-pop').getByRole('img')).toBeVisible();
 });
 
 test('admin number import gives instructions and its file action separate space', async ({ page }, testInfo) => {

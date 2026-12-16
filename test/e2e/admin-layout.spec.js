@@ -10,11 +10,15 @@ test('ten live admin routes fit desktop, tablet and phone widths', async ({ page
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
   const routes = ['dashboard', 'registrations', 'exams', 'form-options', 'results', 'final-ids',
-    'mock-papers', 'integrations/sheets', 'review', 'applications/' + fixture.id + '/edit'];
+    'mock-papers', 'integrations/sheets', 'review', 'applications/' + fixture.id, 'applications/' + fixture.id + '/edit'];
   for (const route of routes) {
     if (route !== 'dashboard') await page.goto('/portal-admin/' + route);
     await expect(page.locator('.portal-admin main h1')).toBeVisible();
-    if (route === 'review') await expect(page.locator('.review-detail')).toBeVisible();
+    if (route === 'review') {
+      await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');
+      await expect(page.locator('.records .who').first()).toBeVisible();
+    }
+    if (route === 'applications/' + fixture.id) await expect(page.locator('.review-detail')).toBeVisible();
     if (route === 'registrations') await expect(page.locator('.records .who').first()).toBeVisible();
     for (const width of [1440, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 940 });

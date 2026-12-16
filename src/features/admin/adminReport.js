@@ -33,17 +33,18 @@ export function reportRow(item) {
   const competitions = item.competitions || [];
   const numbers = competitions.map(c => c.examNumber).filter(Boolean);
   const code = 'OC-' + item.year + '-' + item.id.toUpperCase();
+  const roundType = item.roundType || competitions[0]?.roundType;
   return {
     ...item, code, name: item.candidate, logo: examLogo(competitions[0]?.id),
     number: numbers.join(', ') || item.finalId || item.heatId,
     academicYear: formatGregorianCompetitionYear(item.year),
     source: sources[item.source === 'school' ? 1 : 0],
-    round: item.roundType === 'FINAL_X' ? 'Final X' : item.kind,
+    round: roundType === 'FINAL_X' ? 'Final X' : item.kind,
     status: reviewStatus(item),
     day: Number.isFinite(time) ? dayOf(Date.now()) - dayOf(time) : null,
     time: Number.isFinite(time) ? clock.format(time) : '',
     search: [code, item.candidate, [item.studentInformation?.thaiFirstName, item.studentInformation?.thaiLastName].filter(Boolean).join(" "),
-      item.contactEmail, item.studentInformation?.phone, item.batchId,
+      item.contactEmail, item.phone, item.studentInformation?.phone, item.batchId,
       item.school, item.heatId, item.finalId, ...numbers].filter(Boolean).join(' ').toLowerCase(),
     original: item,
   };

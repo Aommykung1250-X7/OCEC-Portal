@@ -20,7 +20,7 @@ import { createHomeDemoApplications, createDemoResultWorkflows } from "./feature
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
 import { AdminLoginPage, AdminShell, HomePage } from "./features/admin/AdminShell.jsx";
 import { AdminHomePage } from "./features/admin/AdminHomePage.jsx";
-import { AdminReviewPage } from "./features/admin/AdminReviewPage.jsx";
+import { useApplicationReviewUpdates } from "./features/admin/useApplicationReviewUpdates.js";
 import { AdminRoundPage } from "./features/admin/AdminRoundPage.jsx";
 import { DEFAULT_COMPETITION_CATALOG } from "./features/admin/adminCatalogDefaults.js";
 import { getApplicationsForResultTarget } from "./features/admin/adminUtils.js";
@@ -1050,11 +1050,6 @@ function App() {
   const [adminPortalPath, setAdminPortalPath] = useState(isAdminPortalPath);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedAdminCompetitionId, setSelectedAdminCompetitionId] = useState("");
-  const [adminReviewNavigation, setAdminReviewNavigation] = useState(() => ({
-    source: "all",
-    status: routeFromLocation().applicationId ? "all" : "pending",
-    revision: 0,
-  }));
   const [calendarDay, setCalendarDay] = useState(getBangkokTodayISO);
   const [centerCatalog, setCenterCatalog] = useState(BACKEND_ENABLED ? [] : DEFAULT_CENTER_CATALOG);
   const [centerPosterVersion, setCenterPosterVersion] = useState(null);
@@ -1101,8 +1096,7 @@ function App() {
   const [ownedResultState, setOwnedResultState] = useState(null);
   const adminPage = page.startsWith('admin-');
   const [adminUpdatedAt, setAdminUpdatedAt] = useState(null);
-  const [reviewPending, setReviewPending] = useState(null);
-  const adminCollectionPage = ['admin-list', 'admin-home', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
+  const adminCollectionPage = ['admin-list', 'admin-home', 'admin-review', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
   const applicationEndpoint = adminPage ? (adminCollectionPage ? '/api/admin/applications' : '') : '/api/applications/mine';
   const authUserId = authProfile?.id;
 
@@ -1131,6 +1125,11 @@ function App() {
     });
     return () => controller.abort();
   }, [authUserId, authProfile?.isAdmin, adminPage, applicationEndpoint, refreshApplicationData]);
+
+  useApplicationReviewUpdates(
+    BACKEND_ENABLED && Boolean(authProfile?.isAdmin) && ['admin-home', 'admin-list', 'admin-review'].includes(page),
+    (signal) => refreshApplicationData(signal),
+  );
 
   useEffect(() => {
     if (!BACKEND_ENABLED || !authProfile?.isAdmin || page !== 'admin-application-edit' || !activeApplicationId) return undefined;
@@ -1326,9 +1325,6 @@ function App() {
       setPage(route.page);
       setTempInviteToken(new URLSearchParams(window.location.search).get("invite") || "");
       setActiveApplicationId(route.applicationId || "");
-      if (route.page === "admin-review" && route.applicationId) {
-        setAdminReviewNavigation((current) => ({ ...current, source: "all", status: "all" }));
-      }
       if (route.page !== "edit-application") {
         setPublicEditApplication(null);
         setPublicEditCredentials(null);
@@ -1374,26 +1370,6 @@ function App() {
     if (resolvedPage !== "edit-application") {
       setPublicEditApplication(null);
       setPublicEditCredentials(null);
-    }
-    if (resolvedPage === "admin-review") {
-      setAdminReviewNavigation((current) => {
-        const keepCurrent = page === "admin-application-edit" || (page === "admin-review" && reviewSource === undefined && options?.reviewStatus === undefined && !applicationId);
-        const nextSource = reviewSource !== undefined
-          ? reviewSource
-          : applicationId
-            ? "all"
-            : (keepCurrent ? current.source : "all");
-        const nextStatus = options?.reviewStatus !== undefined
-          ? options.reviewStatus
-          : applicationId
-            ? "all"
-            : (keepCurrent ? current.status : "pending");
-        return {
-          source: nextSource,
-          status: nextStatus,
-          revision: current.revision + 1,
-        };
-      });
     }
     setSelectedAdminCompetitionId(resolvedPage === "admin-round" ? competitionId : "");
     if (applicationId !== undefined) setActiveApplicationId(applicationId || "");
@@ -2017,10 +1993,7 @@ function App() {
   }, [detailBatchId, hasPendingSchoolEmail, refreshApplicationData]);
 
   async function refreshApplicationsAfterAdminMutation() {
-    if (page === 'admin-review') {
-      setReviewMutationVersion((value) => value + 1);
-      return '';
-    }
+    setReviewMutationVersion((value) => value + 1);
     try {
       await refreshApplicationData();
       return "";
@@ -2242,14 +2215,15 @@ function App() {
         }
         const refreshWarning = await refreshApplicationsAfterAdminMutation();
         notify((result.paymentOnly ? 'ยืนยันยอดชำระเพิ่มแล้ว' : result.waitingPayments ? 'Portal API ยังใช้เงื่อนไขอนุมัติเวอร์ชันเก่า · กรุณารีสตาร์ต API แล้วดำเนินการอีกครั้ง' : 'อนุมัติใบสมัครแล้ว') + refreshWarning);
-        return;
+        return true;
       } catch (error) {
         notify(error?.message || 'อนุมัติใบสมัครไม่สำเร็จ กรุณาดำเนินการอีกครั้ง');
-        return;
+        return false;
       }
     }
     updateApplication(id, { status: "confirmed", canEdit: true });
     notify("อนุมัติใบสมัครแล้ว อีเมลแจ้งผลส่งไปยัง " + (item?.contactEmail || "อีเมลผู้เข้าสอบ"));
+    return true;
   }
 
   async function rejectApplication(id, reason) {
@@ -2299,14 +2273,15 @@ function App() {
         notify((result.emailRecipient === 'coordinator'
           ? 'บันทึกปัญหาเกี่ยวกับหลักฐานการชำระเงินแล้ว · สร้างลิงก์ใช้ครั้งเดียวและเข้าคิวแจ้งผู้ประสานงาน'
           : 'บันทึกปัญหาเกี่ยวกับหลักฐานการชำระเงินแล้ว · สร้างลิงก์ใช้ครั้งเดียวและเข้าคิวส่งอีเมล') + refreshWarning);
-        return;
+        return true;
       } catch (error) {
         notify(error?.message || 'ไม่สามารถบันทึกปัญหาเกี่ยวกับหลักฐานการชำระเงินได้ กรุณาดำเนินการอีกครั้ง');
-        return;
+        return false;
       }
     }
     updateApplication(id, { slipIssue: issue });
     notify("ส่งเทมเพลต “" + issue + "” พร้อมลิงก์อัปโหลดไปยัง " + (item?.contactEmail || "อีเมลผู้เข้าสอบ"));
+    return true;
   }
 
   async function generateHeatIds(examId) {
@@ -2653,9 +2628,26 @@ function App() {
         );
       case "admin-list":
       case "admin-home":
-        return <AdminHomePage expanded={page === "admin-list"} updatedAt={adminUpdatedAt} applications={applications} examCatalog={effectiveExamCatalog} resultWorkflows={resultWorkflows} navigate={navigate} resultPublished={resultPublished} backendEnabled={BACKEND_ENABLED} />;
       case "admin-review":
-        return <AdminReviewPage onPendingChange={setReviewPending} key={`${adminReviewNavigation.revision}:${activeApplicationId}`} sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} onApprove={approveApplication} onReject={rejectApplication} onDelete={deleteAdminApplicationHandler} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} mutationVersion={reviewMutationVersion} />;
+        return (
+          <AdminHomePage
+            expanded={page === "admin-list" || page === "admin-review"}
+            activeApplicationId={page === "admin-review" ? activeApplicationId : ""}
+            updatedAt={adminUpdatedAt}
+            applications={applications}
+            examCatalog={effectiveExamCatalog}
+            resultWorkflows={resultWorkflows}
+            navigate={navigate}
+            resultPublished={resultPublished}
+            backendEnabled={BACKEND_ENABLED}
+            onApprove={approveApplication}
+            onReject={rejectApplication}
+            onDelete={deleteAdminApplicationHandler}
+            onSlipIssue={notifySlipIssue}
+            notify={notify}
+            mutationVersion={reviewMutationVersion}
+          />
+        );
       case "admin-application-edit":
         return loadedAdminEdit?.application
           ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
@@ -2721,14 +2713,12 @@ function App() {
   const shellPersona = page.startsWith("admin-") ? "admin" : persona;
   return <AdminShell
     page={page}
+    activeApplicationId={activeApplicationId}
     title={pageTitle}
     persona={shellPersona}
     applications={applications}
     competitionCatalog={competitionCatalog}
     selectedAdminCompetitionId={selectedAdminCompetitionId}
-    reviewPending={reviewPending}
-    adminReviewSourceFilter={adminReviewNavigation.source}
-    adminReviewStatusFilter={adminReviewNavigation.status}
     navigate={navigate}
     menuOpen={menuOpen}
     setMenuOpen={setMenuOpen}

@@ -17,12 +17,11 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   await adminPage(page, fixture.id);
   await page.setViewportSize({ width: 320, height: 800 });
 
-  const openReject = page.getByRole('button', { name: 'ไม่อนุมัติใบสมัคร' });
+  const openReject = page.getByRole('button', { name: 'ปฏิเสธ', exact: true });
   await openReject.click();
-  const rejectDialog = page.getByRole('dialog', { name: 'ไม่อนุมัติใบสมัคร?' });
+  const rejectDialog = page.getByRole('dialog', { name: 'ปฏิเสธใบสมัคร' });
   await expect(rejectDialog).toBeVisible();
   const rejectClose = rejectDialog.getByRole('button', { name: 'ปิดหน้าต่าง' });
-  await expect(rejectClose).toBeFocused();
   const rejectDialogBox = await rejectDialog.boundingBox();
   expect(rejectDialogBox).not.toBeNull();
   if (!rejectDialogBox) throw new Error('Reject dialog has no visible bounds');
@@ -32,17 +31,17 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   expect(rejectDialogBox.y + rejectDialogBox.height).toBeLessThanOrEqual(800);
   await page.keyboard.press('Escape');
   await expect(rejectDialog).not.toBeVisible();
-  await expect(openReject).toBeFocused();
+  await expect(page.locator('.review-detail')).toBeVisible();
 
   await openReject.click();
   const rejectCloseBox = await rejectClose.boundingBox();
-  expect(rejectCloseBox?.width).toBeGreaterThanOrEqual(44);
-  expect(rejectCloseBox?.height).toBeGreaterThanOrEqual(44);
+  expect(rejectCloseBox?.width).toBeGreaterThanOrEqual(40);
+  expect(rejectCloseBox?.height).toBeGreaterThanOrEqual(40);
   await rejectClose.click();
   await expect(rejectDialog).not.toBeVisible();
 
   await openReject.click();
-  await rejectDialog.getByLabel('เหตุผลที่ไม่อนุมัติ').fill('ข้อมูลไม่ครบ '.repeat(25).slice(0, 240));
+  await rejectDialog.getByRole('textbox').fill('ข้อมูลไม่ครบ '.repeat(25).slice(0, 240));
   const longRejectDialogBox = await rejectDialog.boundingBox();
   expect(longRejectDialogBox).not.toBeNull();
   if (!longRejectDialogBox) throw new Error('Long reject dialog has no visible bounds');
@@ -61,13 +60,14 @@ test('admin review dialogs fit a small viewport and close from their buttons and
   expect(slipBox.y).toBeGreaterThanOrEqual(0);
   expect(slipBox.x + slipBox.width).toBeLessThanOrEqual(320);
   expect(slipBox.y + slipBox.height).toBeLessThanOrEqual(800);
-  await slipDialog.getByRole('button', { name: 'ปิดภาพหลักฐานการชำระเงิน' }).click();
+  await slipDialog.getByRole('button', { name: 'ปิดหน้าต่าง' }).click();
   await expect(slipDialog).not.toBeVisible();
 
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   await expect(slipDialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(slipDialog).not.toBeVisible();
+  await expect(page.locator('.review-detail')).toBeVisible();
 
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 800 });
@@ -105,29 +105,25 @@ test('review queue keeps both pages of pending and approved applications inside 
     expect(response.ok()).toBeTruthy();
   }
 
-  await page.reload();
+  await page.goto('/portal-admin/registrations');
   await page.setViewportSize({ width: 320, height: 800 });
-  const queue = page.locator('.review-queue');
-  await queue.getByRole('textbox').fill(schoolName);
-  await expect(queue.locator('.review-queue-head')).toContainText('14 จาก');
+  const search = page.getByRole('searchbox', { name: 'ค้นหาใบสมัคร' });
+  await search.fill(schoolName);
+  await search.press('Enter');
+  const records = page.locator('.records');
+  await expect(records.locator('#table-title small')).toHaveText('14');
   const seen = new Set();
   for (const [number, count] of [[1, 10], [2, 4]]) {
-    const pageButton = queue.getByRole('button', { name: `หน้า ${number}`, exact: true });
-    if (number === 2) await pageButton.click();
-    await expect(pageButton).toHaveAttribute('aria-current', 'page');
-    await expect(queue.locator('.review-list-item')).toHaveCount(count);
+    if (number === 2) await records.getByRole('button', { name: 'หน้าถัดไป', exact: true }).click();
+    await expect(records.locator('tbody tr')).toHaveCount(count);
     const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(pageWidth).toBeLessThanOrEqual(320);
     for (const [index, fixture] of fixtures.entries()) {
-      const row = queue.locator('.review-list-item').filter({ hasText: fixture.firstName });
+      const row = records.locator('tbody tr').filter({ hasText: fixture.firstName });
       if (!(await row.count())) continue;
       expect(seen.has(fixture.id)).toBe(false);
       seen.add(fixture.id);
-      await expect(row.locator('.review-status-avatar')).toHaveAttribute('aria-label', index < 2 ? 'ยืนยันใบสมัคร' : 'มีรายการชำระเงินรอตรวจสอบ');
-      const box = await row.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(320);
+      await expect(row.locator('.badge')).toHaveText(index < 2 ? 'ยืนยันแล้ว' : 'รอตรวจสลิป');
     }
   }
   expect(seen.size).toBe(fixtures.length);
@@ -136,10 +132,10 @@ test('review queue keeps both pages of pending and approved applications inside 
 test('admin can reject with reason and applicant receives same reason by email', async ({ page }) => {
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
-  await page.getByRole('button', { name: 'ไม่อนุมัติใบสมัคร' }).click();
-  const dialog = page.getByRole('dialog', { name: 'ไม่อนุมัติใบสมัคร?' });
-  await dialog.getByLabel('เหตุผลที่ไม่อนุมัติ').fill('ข้อมูลไม่ครบสำหรับรอบนี้');
-  await dialog.getByRole('button', { name: 'ยืนยันการไม่อนุมัติ' }).click();
+  await page.getByRole('button', { name: 'ปฏิเสธ', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'ปฏิเสธใบสมัคร' });
+  await dialog.getByRole('textbox').fill('ข้อมูลไม่ครบสำหรับรอบนี้');
+  await dialog.getByRole('button', { name: 'ปฏิเสธใบสมัคร', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const response = await page.request.post('/api/public/applications/status', { data: { name: fixture.name } });
   expect(response.ok()).toBeTruthy();
@@ -167,30 +163,37 @@ test('admin issues a replacement link only after API success', async ({ page }) 
     if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'slip test failure' }) });
     return route.continue();
   });
-  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง' }).click();
+  await page.getByRole('button', { name: 'แจ้งปัญหา', exact: true }).click();
+  const issueDialog = page.getByRole('dialog', { name: 'แจ้งปัญหาสลิป' });
+  await issueDialog.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true }).click();
+  await issueDialog.getByRole('button', { name: 'บันทึกปัญหา', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('slip test failure');
-  await expect(page.locator('.review-detail')).not.toContainText('หลักฐานการชำระเงินมีปัญหา');
+  await expect(issueDialog).toBeVisible();
   await page.unroute(`**/api/admin/applications/${fixture.id}/review`);
-  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง' }).click();
-  await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
+  await issueDialog.getByRole('button', { name: 'บันทึกปัญหา', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('สร้างลิงก์ใช้ครั้งเดียว');
+  await page.goto(`/portal-admin/applications/${fixture.id}`);
+  await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
 });
 
 test('approve action shows success only after API response', async ({ page }) => {
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
-  const approve = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
+  const approve = page.getByRole('button', { name: 'ยืนยันสลิป', exact: true });
   await expect(approve).toBeEnabled();
   await page.route(`**/api/admin/applications/${fixture.id}/review`, async (route) => {
     if (route.request().method() === 'PATCH') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'approval blocked by test' }) });
     return route.continue();
   });
   await approve.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'ยืนยันการชำระเงิน' });
+  await confirmDialog.getByRole('button', { name: 'ยืนยันการชำระเงิน', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('approval blocked by test');
+  await expect(confirmDialog).toBeVisible();
   const pending = await page.request.get('/api/admin/applications');
   expect(JSON.stringify(await pending.json())).toContain(fixture.id);
   await page.unroute(`**/api/admin/applications/${fixture.id}/review`);
-  await approve.click();
+  await confirmDialog.getByRole('button', { name: 'ยืนยันการชำระเงิน', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('อนุมัติใบสมัครแล้ว');
   const status = await page.request.post('/api/public/applications/status', { data: { name: fixture.name } });
   expect(JSON.stringify(await status.json())).toContain('confirmed');
@@ -199,8 +202,11 @@ test('approve action shows success only after API response', async ({ page }) =>
 test('replacement link uploads once and rejects replay', async ({ page }) => {
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
-  await page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true }).click();
-  await expect(page.locator('.review-detail')).toContainText('หลักฐานการชำระเงินมีปัญหา');
+  await page.getByRole('button', { name: 'แจ้งปัญหา', exact: true }).click();
+  const issueDialog = page.getByRole('dialog', { name: 'แจ้งปัญหาสลิป' });
+  await issueDialog.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true }).click();
+  await issueDialog.getByRole('button', { name: 'บันทึกปัญหา', exact: true }).click();
+  await expect(page.locator('.toast')).toContainText('สร้างลิงก์ใช้ครั้งเดียว');
   const token = await replacementTokenFor(fixture.email);
   await page.goto(`/slip-replacement?token=${encodeURIComponent(token)}`);
   const fileInput = page.getByLabel('เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่');

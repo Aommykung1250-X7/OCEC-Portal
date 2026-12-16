@@ -6,15 +6,20 @@ export function Dialog({ title, close, children, side = false, menu = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
   }, []);
   return (
     <dialog
       className={menu ? 'drawer menu' : side ? 'drawer' : 'dialog'}
       aria-label={title}
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
@@ -23,8 +28,8 @@ export function Dialog({ title, close, children, side = false, menu = false }) {
         {!menu && (
           <div className="dialog-title">
             <h2>{title}</h2>
-            <button className="icon" onClick={close} aria-label="ปิด">
-              <X />
+            <button type="button" className="icon" onClick={close} aria-label="ปิด">
+              <X aria-hidden="true" />
             </button>
           </div>
         )}
@@ -34,7 +39,41 @@ export function Dialog({ title, close, children, side = false, menu = false }) {
   );
 }
 
-function Status({ value }) {
+export function Popup({ title, ariaLabel, close, children, wide = false, busy = false }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={'work-pop' + (wide ? ' wide' : '')}
+      onCancel={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!busy) close();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current && !busy) close();
+      }}
+      aria-label={ariaLabel || title}
+    >
+      <div className="box-title">
+        <h2>{title}</h2>
+        <button type="button" className="icon" disabled={busy} onClick={close} aria-label="ปิดหน้าต่าง">
+          <X aria-hidden="true" />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function Status({ value }) {
   return (
     <span className={'badge ' + value}>
       <i />

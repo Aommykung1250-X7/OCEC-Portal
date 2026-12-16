@@ -11,14 +11,18 @@ test('admin approves directly after previewing an image slip end-to-end against 
   await expect(page.locator('.review-detail')).toBeVisible();
 
   await expect(page.locator('.review-slip-image')).toBeVisible();
-  const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
+  const approveButton = page.getByRole('button', { name: 'ยืนยันสลิป', exact: true });
   await expect(approveButton).toBeEnabled();
   await expect(page.getByRole('button', { name: /ยืนยันว่าตรวจ/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'แจ้งปัญหา', exact: true })).toBeEnabled();
+
+  await approveButton.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'ยืนยันการชำระเงิน' });
+  await expect(confirmDialog).toBeVisible();
 
   const [approveResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/applications/${fixture.id}/review`) && response.request().method() === 'PATCH'),
-    approveButton.click(),
+    confirmDialog.getByRole('button', { name: 'ยืนยันการชำระเงิน', exact: true }).click(),
   ]);
   expect(approveResponse.status()).toBe(200);
   const approveBody = await approveResponse.json();
@@ -70,7 +74,7 @@ test('admin must open PDF slip document viewer before approving against real API
 
   // 1) Showing only the PDF icon card MUST NOT enable approval, and MUST NOT record server inspection
   await expect(page.locator('.review-slip-pdf-card')).toBeVisible();
-  const approveButton = page.getByRole('button', { name: 'อนุมัติใบสมัคร', exact: true });
+  const approveButton = page.getByRole('button', { name: 'ยืนยันสลิป', exact: true });
   await expect(approveButton).toBeDisabled();
   await expect(page.getByRole('button', { name: 'ยืนยันว่าตรวจหลักฐานการชำระเงินแล้ว' })).toHaveCount(0);
 
@@ -97,12 +101,15 @@ test('admin must open PDF slip document viewer before approving against real API
   await expect(slipDialog.locator('iframe.review-slip-dialog-pdf')).toBeVisible();
 
   await expect(slipDialog.getByRole('button', { name: /ยืนยันว่าตรวจ/ })).toHaveCount(0);
-  await slipDialog.getByRole('button', { name: 'ปิดภาพหลักฐานการชำระเงิน' }).click();
+  await slipDialog.getByRole('button', { name: 'ปิดหน้าต่าง' }).click();
   await expect(slipDialog).not.toBeVisible();
   await expect(approveButton).toBeEnabled();
+  await approveButton.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'ยืนยันการชำระเงิน' });
+  await expect(confirmDialog).toBeVisible();
   const [approveResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/applications/${fixture.id}/review`) && response.request().method() === 'PATCH'),
-    approveButton.click(),
+    confirmDialog.getByRole('button', { name: 'ยืนยันการชำระเงิน', exact: true }).click(),
   ]);
   expect(approveResponse.status()).toBe(200);
   await expect(page.locator('.toast')).toContainText('อนุมัติใบสมัครแล้ว');
