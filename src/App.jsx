@@ -1493,13 +1493,17 @@ function App() {
     if (!current) return;
     const next = { ...current, ...updates };
     const displayCompetitions = (application) => (application.competitions || []).map((item) => `${item.short || item.name} (${item.grade || "ไม่ระบุชั้น"} · ${getApplicationCompetitionFormat(application, item) === "Online" ? `Online Exam · ${getApplicationCompetitionExamEmail(application, item) || "ไม่มีอีเมล"}` : "Paper-Based"} · ${getApplicationCompetitionCenter(application, item) || "—"})`).join(", ") || "ไม่มีรายการ";
-    const displayAddress = (information = {}) => [information.address1, information.address2, information.city, information.province, information.postalCode].filter(Boolean).join(" ") || "—";
+    const normalizeAddress = (information = {}) => Object.fromEntries(
+      ["address1", "address2", "city", "province", "postalCode"]
+        .map((key) => [key, String(information?.[key] ?? "").trim()])
+        .filter(([, value]) => value),
+    );
     const fields = [
       ["ชื่อภาษาอังกฤษ", current.candidate, next.candidate],
       ["โรงเรียน", current.school, next.school],
       ["อีเมลติดต่อ", current.contactEmail, next.contactEmail],
       ["หมายเลขโทรศัพท์", getApplicationPhone(current), getApplicationPhone(next)],
-      ["ที่อยู่", displayAddress(current.studentInformation), displayAddress(next.studentInformation)],
+      ["ที่อยู่", JSON.stringify(normalizeAddress(current.studentInformation)), JSON.stringify(normalizeAddress(next.studentInformation))],
       ["รายการสอบและรายละเอียด", displayCompetitions(current), displayCompetitions(next)],
       ["รูปแบบสอบ", getApplicationFormatSummary(current), getApplicationFormatSummary(next)],
       ["ศูนย์สอบ", getApplicationCenterSummary(current), getApplicationCenterSummary(next)],
@@ -1511,7 +1515,7 @@ function App() {
     const changes = fields.filter(([, oldValue, newValue]) => oldValue !== newValue).map(([label, oldValue, newValue]) => ({ label, oldValue: oldValue || "—", newValue: newValue || "—" }));
     if (updates.additionalSlipFileName && updates.additionalSlipFileName !== current.additionalSlipFileName) changes.push({ label: "หลักฐานการชำระเงินเพิ่มเติม", oldValue: current.additionalSlipFileName || "ไม่มีไฟล์", newValue: updates.additionalSlipFileName });
     if (!changes.length) { notify("ไม่มีข้อมูลที่เปลี่ยนแปลง"); return; }
-    const at = new Intl.DateTimeFormat("th-TH", { calendar: "gregory", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date());
+    const at = new Date().toISOString();
     const entry = { id: `audit-${Date.now()}`, editor: "ผู้ดูแลระบบ · Aommy", at, changes };
     updateApplication(id, { ...updates, phoneLast4: (updates.phone || "").replace(/\D/g, "").slice(-4), changeHistory: [entry, ...(current.changeHistory || [])] });
     notify("บันทึกตัวอย่างการแก้ไขแล้ว · ระบบบันทึกผู้แก้ไข เวลา และค่าก่อนและหลังแก้ไข");

@@ -1164,6 +1164,15 @@ function dateOnly(value) {
   return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 }
 
+function normalizeAddressObject(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  return Object.fromEntries(
+    Object.entries(input)
+      .map(([key, value]) => [String(key), String(value ?? '').trim()])
+      .filter(([, value]) => value),
+  );
+}
+
 function adminAddress(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('Address must be an object');
   const entries = Object.entries(input).map(([key, value]) => [String(key).slice(0, 80), String(value ?? '').trim()]).filter(([, value]) => value);
@@ -1461,8 +1470,9 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         ['โรงเรียน', application.school_name, nextProfile.school], ['อีเมลติดต่อ', application.contact_email, nextProfile.email],
         ['เบอร์โทรศัพท์', application.contact_phone, nextProfile.phone],
       ].filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
-      if (!isDeepStrictEqual(application.address || {}, nextProfile.address)) {
-        profileChanges.push(['ที่อยู่', JSON.stringify(application.address || {}), JSON.stringify(nextProfile.address)]);
+      const previousAddress = normalizeAddressObject(application.address);
+      if (!isDeepStrictEqual(previousAddress, nextProfile.address)) {
+        profileChanges.push(['ที่อยู่', JSON.stringify(previousAddress), JSON.stringify(nextProfile.address)]);
       }
       const changedApplicationIds = [];
       const schoolChanged = String(application.school_name || '').trim() !== nextProfile.school;
@@ -1665,8 +1675,11 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
       ['นามสกุลภาษาอังกฤษ', target.last_name_en, next.lastName], ['ชื่อภาษาไทย', target.first_name_th || '', next.thaiFirstName],
       ['นามสกุลภาษาไทย', target.last_name_th || '', next.thaiLastName], ['โรงเรียน', target.school_name, next.schoolName],
       ['อีเมลติดต่อ', target.contact_email, next.contactEmail], ['เบอร์โทรศัพท์', target.contact_phone, next.contactPhone],
-      ['ที่อยู่', JSON.stringify(target.address || {}), JSON.stringify(next.address)],
     ].filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
+    const previousTargetAddress = normalizeAddressObject(target.address);
+    if (!isDeepStrictEqual(previousTargetAddress, next.address)) {
+      targetChanges.push(['ที่อยู่', JSON.stringify(previousTargetAddress), JSON.stringify(next.address)]);
+    }
     if (!targetChanges.length) return { id: applicationId, status: 'approved', editDeadline: deadline.rows[0].edit_deadline };
 
     for (const row of affected) {

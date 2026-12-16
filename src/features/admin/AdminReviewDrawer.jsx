@@ -11,6 +11,7 @@ import {
 import { DemoTransferSlip } from './ReviewDialogs.jsx';
 import { Dialog, Popup, Status } from './AdminRecords.jsx';
 import { fmt, reviewStatus } from './adminReport.js';
+import { formatChangeHistoryChange, formatChangeHistoryDateTime } from './changeHistoryUtils.js';
 
 const PACKAGE_LABELS = {
   onsite: 'Competition Only',
@@ -522,23 +523,42 @@ export function AdminReviewDrawer({
               <History size={16} />
               ประวัติการแก้ไข · {(selected.changeHistory || []).length} ครั้ง
             </summary>
-            {selected.changeHistory?.length ? selected.changeHistory.map((entry) => (
-              <article className="review-history-item" key={entry.id}>
-                <header>
-                  <strong>{entry.editor}</strong>
-                  <time>{entry.at}</time>
-                </header>
-                {(entry.changes || []).map((change, index) => (
-                  <div className="review-history-change" key={`${entry.id}-${index}`}>
-                    <span>{change.label}</span>
-                    <div>
-                      <del>{change.oldValue || '—'}</del>
-                      <strong>{change.newValue || '—'}</strong>
+            {selected.changeHistory?.length ? selected.changeHistory.map((entry) => {
+              const formattedChanges = (entry.changes || [])
+                .map(formatChangeHistoryChange)
+                .filter(Boolean);
+              return (
+                <article className="review-history-item" key={entry.id}>
+                  <header>
+                    <strong>{entry.editor}</strong>
+                    <time dateTime={entry.at}>{formatChangeHistoryDateTime(entry.at)}</time>
+                  </header>
+                  {formattedChanges.length ? formattedChanges.map((change, index) => (
+                    <div className="review-history-change" key={`${entry.id}-${index}`}>
+                      <span className="review-history-label">{change.label}</span>
+                      <div className="review-history-diff">
+                        <div className="review-history-group review-history-before">
+                          <span className="review-history-group-title">ก่อนแก้</span>
+                          <ul className="review-history-list">
+                            {change.beforeItems.map((item, itemIndex) => (
+                              <li key={itemIndex}>- {item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="review-history-group review-history-after">
+                          <span className="review-history-group-title">หลังแก้</span>
+                          <ul className="review-history-list">
+                            {change.afterItems.map((item, itemIndex) => (
+                              <li key={itemIndex}>- {item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </article>
-            )) : <p>ยังไม่มีการแก้ไข</p>}
+                  )) : <p>ไม่มีรายละเอียดการเปลี่ยนแปลง</p>}
+                </article>
+              );
+            }) : <p>ยังไม่มีการแก้ไข</p>}
           </details>
 
           {!backendEnabled ? (
