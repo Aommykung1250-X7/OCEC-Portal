@@ -94,14 +94,6 @@ function Navigation(props) {
           <button className="icon mobile-toggle" aria-label="ปิดแถบเมนู" onClick={() => setMenuOpen(false)}>
             <X />
           </button>
-          <button
-            className="icon desktop-toggle"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'ย่อแถบเมนู' : 'ขยายแถบเมนู'}
-            onClick={toggle}
-          >
-            <PanelLeft />
-          </button>
         </div>
         <nav aria-label="เมนูแอดมิน">
           <p>เมนูหลัก</p>
@@ -184,7 +176,7 @@ function Navigation(props) {
   );
 }
 
-function Header({ menuOpen, setMenuOpen, authProfile, onSignOut, activeYear, navigate, openList, pending, query, help }) {
+function Header({ menuOpen, setMenuOpen, expanded, toggle, authProfile, onSignOut, activeYear, navigate, openList, pending, query, help }) {
   const [drop, setDrop] = useState('');
   const tools = useRef(null);
   const input = useRef(null);
@@ -204,6 +196,14 @@ function Header({ menuOpen, setMenuOpen, authProfile, onSignOut, activeYear, nav
   }, [setMenuOpen]);
   return (
     <header inert={menuOpen}>
+      <button
+        className="icon desktop-toggle"
+        aria-expanded={expanded}
+        aria-label={expanded ? 'ย่อแถบเมนู' : 'ขยายแถบเมนู'}
+        onClick={toggle}
+      >
+        <PanelLeft />
+      </button>
       <button className="icon mobile-toggle" aria-label="เปิดเมนู" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
         <Menu />
       </button>
@@ -406,7 +406,8 @@ export function AdminShell(props) {
           <Header
             key={overview ? 'overview' : page}
             {...props}
-            {...{ pending, openList, help }}
+            {...{ pending, expanded, openList, help }}
+            toggle={() => setExpanded(!expanded)}
             query={overview ? report.filters.query : ''}
           />
           {guide && (

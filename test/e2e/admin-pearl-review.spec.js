@@ -101,7 +101,7 @@ test('admin login and sidebar display OCEC logo and Pearl & Cobalt styling acros
   const sidebarLogo = sidebar.locator('img.admin-brand-logo-img[src="/ocec-logo.png"]');
   await expect(sidebarLogo).toBeVisible();
   expect(await sidebarLogo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
-  const collapse = sidebar.getByRole('button', { name: 'ย่อแถบเมนู' });
+  const collapse = page.locator('header').getByRole('button', { name: 'ย่อแถบเมนู' });
   if (await collapse.isVisible()) await collapse.click();
   const collapsedWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();
   expect(collapsedWrapBox).not.toBeNull();

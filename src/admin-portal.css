@@ -2322,7 +2322,6 @@ textarea {
 .portal-admin .sidebar { padding: 0; box-shadow: none; gap: 0; z-index: 32; transform: none; }
 .portal-admin .sidebar nav { padding-inline: 12px; }
 .portal-admin .sidebar .nav-item { text-decoration: none; font-size: 14px; gap: 11px; height: auto; min-height: 44px; line-height: 1.45; text-align: left; }
-.portal-admin .sidebar .brand { padding-inline: 20px 12px; }
 .portal-admin .brand .admin-brand-logo-img { max-width: none; height: auto; object-fit: initial; }
 .portal-admin .branch { display: flex; align-items: center; }
 .portal-admin .branch a { flex: 1; padding-right: 6px; }
@@ -2365,25 +2364,300 @@ textarea {
 .portal-admin .button-outline:hover:not(:disabled) { background: #f5f8fd; }
 .portal-admin .button-text { color: var(--accent); }
 .portal-admin .section-heading h2, .portal-admin .surface h2 { font-weight: 730; color: var(--ink); }
-.portal-admin .admin-round-picker { display: flex; flex-wrap: wrap; gap: 12px; }
+.portal-admin .admin-round-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
 .portal-admin .admin-round-picker button {
-  display: flex; flex: 1 1 168px; align-items: center; gap: 12px; justify-content: center; min-height: 76px; padding: 10px;
-  border-radius: 16px; border: 1px solid var(--outline); background: white; font-size: 14px; color: var(--ink); font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 14px;
+  border-radius: 15px;
+  border: 1px solid var(--outline);
+  background: white;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink);
+  font-weight: 780;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
-.portal-admin .admin-round-picker img { object-fit: contain; width: 44px; height: 40px; }
-.portal-admin .admin-round-picker button:is(:hover,[aria-pressed=true]) { background: #f8fbff; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 12px #205bf114; color: var(--accent); }
-.portal-admin .admin-round-year { flex-basis: 100%; justify-content: end; }
-.portal-admin .admin-round-year select, .portal-admin .exam-import-filters select, .portal-admin .admin-mock-filters select {
-  border: 1px solid #d9e1ef; border-radius: 10px; padding: 6px 12px; background: white; color: var(--ink); min-width: 0;
+.portal-admin .admin-round-picker button:hover {
+  border-color: #a7bff5;
 }
-.portal-admin .admin-round-cards { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit,minmax(min(300px,100%),1fr)); }
-.portal-admin [data-round-card] { border-top: 3px solid var(--accent); }
-.portal-admin [data-round-type=FINAL] { border-top-color: #12b99c; }
-.portal-admin [data-round-type=FINAL_X] { border-top-color: #8a60e0; }
-.portal-admin [data-round-card] dl { padding: 0; border: none; background: white; font-size: 14px; }
-.portal-admin [data-round-card] dl > div { padding: 7px 0; border-bottom: 1px solid #edf1f7; }
-.portal-admin [data-round-card] dl > div:first-child { padding: 15px; background: #f5f8fd; border: none; border-radius: 12px; }
-.portal-admin [data-round-card] dd { overflow-wrap: anywhere; }
+.portal-admin .admin-round-picker button[aria-pressed="true"] {
+  background: #f9fbff;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 5px 18px #225af018;
+  color: var(--accent);
+}
+.portal-admin .admin-round-picker img {
+  object-fit: contain;
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.portal-admin .admin-round-picker-fallback {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: #edf3ff;
+  color: var(--accent);
+  flex: none;
+}
+.portal-admin .admin-round-picker button > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.portal-admin .admin-round-picker strong {
+  font-weight: 780;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.portal-admin .admin-round-picker small {
+  display: block;
+  font-size: 12px;
+  font-weight: 530;
+  color: #50627e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.portal-admin .admin-round-workspace {
+  display: grid;
+  gap: 18px;
+}
+.portal-admin .admin-round-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 4px;
+}
+.portal-admin .admin-round-heading > div:first-child {
+  margin-right: auto;
+}
+.portal-admin .admin-round-heading h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 730;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.portal-admin .admin-round-heading > div:first-child span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: #50627e;
+}
+.portal-admin .admin-round-heading-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.portal-admin .admin-round-year {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #50627e;
+}
+.portal-admin .admin-round-year select,
+.portal-admin .exam-import-filters select,
+.portal-admin .admin-mock-filters select {
+  border: 1px solid #d9e1ef;
+  border-radius: 12px;
+  min-height: 40px;
+  padding: 6px 34px 6px 14px;
+  background: white;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.portal-admin .admin-round-cards {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.portal-admin [data-round-card] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: 24px 26px;
+  border-top: 3px solid #4077f9;
+}
+.portal-admin [data-round-card].is-editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px #205bf124, 0 5px 20px #294b780a;
+}
+.portal-admin [data-round-type="FINAL"] {
+  border-top-color: #15baa3;
+}
+.portal-admin [data-round-type="FINAL_X"] {
+  border-top-color: #f6b346;
+}
+.portal-admin .admin-round-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.portal-admin .admin-round-card-head h3 {
+  margin: 0 auto 0 0;
+  font-size: 21px;
+  font-weight: 730;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.portal-admin .admin-round-stamp {
+  width: 39px;
+  height: 39px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: #edf3ff;
+  color: var(--accent);
+}
+.portal-admin [data-round-type="FINAL"] .admin-round-stamp {
+  background: #e1f8f2;
+  color: #04856f;
+}
+.portal-admin [data-round-type="FINAL_X"] .admin-round-stamp {
+  background: #fff3dc;
+  color: #985209;
+}
+.portal-admin .admin-round-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 5px 11px;
+  border-radius: 22px;
+  font-size: 12px;
+  font-weight: 670;
+  line-height: 1.5;
+  background: #edf3ff;
+  color: #2253b9;
+  flex: none;
+}
+.portal-admin .admin-round-flag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.portal-admin .admin-round-flag.is-open {
+  background: #def8ef;
+  color: #04694f;
+}
+.portal-admin .admin-round-flag.is-closed {
+  background: #ffebec;
+  color: #b72740;
+}
+.portal-admin .admin-round-flag.is-draft,
+.portal-admin .admin-round-flag.is-waiting_source_results {
+  background: #fff4da;
+  color: #945711;
+}
+.portal-admin .admin-round-dates {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 14px;
+  background: #f4f7fd;
+  border-radius: 13px;
+  padding: 16px 18px;
+  color: #50627e;
+  font-size: 12px;
+}
+.portal-admin .admin-round-dates strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 730;
+  color: var(--ink);
+  margin-top: 3px;
+}
+.portal-admin .admin-round-facts {
+  list-style: none;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  color: #50627e;
+  font-size: 14px;
+}
+.portal-admin .admin-round-facts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 41px;
+  padding: 6px 0;
+  border-bottom: 1px solid #edf1f7;
+}
+.portal-admin .admin-round-facts li:last-child {
+  border-bottom: 0;
+}
+.portal-admin .admin-round-facts svg {
+  width: 17px;
+  height: 17px;
+  color: #6180b3;
+  flex: none;
+}
+.portal-admin .admin-round-facts > li > span {
+  flex: none;
+}
+.portal-admin .admin-round-facts b {
+  margin-left: auto;
+  text-align: right;
+  color: var(--ink);
+  font-weight: 650;
+  max-width: 68%;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.portal-admin .admin-round-context {
+  display: grid;
+  gap: 3px;
+  margin: auto 0 0;
+  padding: 13px 16px;
+  border-radius: 13px;
+  background: #f4f7fd;
+  color: #425575;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.portal-admin .admin-round-context small {
+  font-size: 12px;
+  opacity: 0.88;
+}
+.portal-admin .admin-round-context.is-warning {
+  background: #fff7e6;
+  color: #8c4f0a;
+}
+.portal-admin .admin-round-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.portal-admin .admin-round-actions .button {
+  flex: 1 1 150px;
+  min-height: 42px;
+}
 .portal-admin .admin-import-tabs { display: flex; gap: 4px; padding: 6px; border-radius: 13px; background: #e9eff9; border: none; }
 .portal-admin .admin-import-tabs .button { flex: 1 1 155px; border: none; color: #4d6285; background: none; box-shadow: none; }
 .portal-admin .admin-import-tabs .button:is(.button-primary,[aria-pressed=true],:hover) { background: white; color: var(--accent); box-shadow: 0 2px 5px #12274e0a; }
@@ -2400,24 +2674,34 @@ textarea {
 .portal-admin .responsive-table td { color: #23385b; border-color: #edf1f7; font-size: 13px; }
 @media (min-width: 961px) {
   .portal-admin.compact-admin { --rail-width: 82px; }
-  .portal-admin.compact-admin .brand { height: auto; padding: 18px 0 0; flex-direction: column; }
-  .portal-admin.compact-admin .desktop-toggle { margin: 0; }
+  .portal-admin.compact-admin .brand { justify-content: center; }
   .portal-admin.compact-admin .branch-toggle { display: none; }
   .portal-admin.compact-admin .branch a { padding-right: 14px; }
   .portal-admin.compact-admin .sidebar .nav-item { gap: 0; }
 }
-@media (max-width: 1160px) { .portal-admin { --inset: 18px; } }
+@media (max-width: 1160px) {
+  .portal-admin { --inset: 18px; }
+  .portal-admin .admin-round-picker { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+}
 @media (max-width: 960px) {
   .portal-admin { --rail-width: 0px; }
   .portal-admin .sidebar.sidebar-open { display: flex; width: min(280px, calc(100vw - 48px)); z-index: 61; }
   .portal-admin .sidebar-scrim { display: block; background: #10234960; position: fixed; inset: 0; z-index: 60; }
 }
+@media (max-width: 820px) {
+  .portal-admin .admin-round-cards { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 740px) {
   .portal-admin { --inset: 14px; }
   .portal-admin > main { padding-top: 18px; }
   .portal-admin .page-stack { gap: 14px; }
-  .portal-admin .admin-round-picker button { flex-basis: 128px; gap: 6px; font-size: 12px; }
-  .portal-admin .admin-round-picker img { width: 30px; }
+  .portal-admin .admin-round-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .portal-admin .admin-round-picker button { padding: 12px 10px; gap: 8px; font-size: 14px; }
+  .portal-admin .admin-round-picker img,
+  .portal-admin .admin-round-picker-fallback { width: 34px; height: 34px; }
+  .portal-admin [data-round-card] { padding: 18px 16px; gap: 14px; }
+  .portal-admin .admin-round-dates { padding: 12px 14px; gap: 8px; }
+  .portal-admin .admin-round-dates strong { font-size: 14px; }
   .portal-admin .admin-import-tabs .button { flex-basis: 120px; font-size: 12px; white-space: normal; padding: 6px; }
   .portal-admin .admin-home-nav a { padding-inline: 10px; }
 }

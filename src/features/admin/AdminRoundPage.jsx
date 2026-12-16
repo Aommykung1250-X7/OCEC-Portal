@@ -1,10 +1,11 @@
 import { examLogo } from "./adminReport.js";
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useMemo, useState } from "react";
+import { CalendarDays, ChevronRight, Clock3, GraduationCap, Link2, MapPin, PencilLine, Tag, Ticket } from "lucide-react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
 import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
 import { readWorkbook, worksheetRows } from "../../excel.js";
-import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.js";
+import { getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { FORM_PAST_PAPER_GROUPS } from "../applications/formCatalog.js";
 import { Button, CivilDateInput, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { CenterSelectionList } from "./CenterSelectionList.jsx";
@@ -20,18 +21,27 @@ import { CompetitionPastPaperSection } from "./CompetitionPastPaperSection.jsx";
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
 const YEARLY_YEAR_ERROR = "กรอกปีการศึกษา ค.ศ. 4 หลัก เช่น 2027";
 
-const LIFECYCLE_BADGE = {
-  draft: "border-slate-300 bg-slate-100 text-slate-700",
-  waiting_source_results: "border-amber-300 bg-amber-50 text-amber-800",
-  scheduled: "border-[#c9d8f5] bg-[#eef3fc] text-[#1d39a8]",
-  open: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  closed: "border-rose-200 bg-rose-50 text-rose-800",
-};
-
 function roundDisplayTitle(roundType) {
   if (roundType === "FINAL_X") return "Final X";
   if (roundType === "FINAL") return "Final Round";
   return "Heat Round";
+}
+
+function roundCardTitle(roundType) {
+  if (roundType === "FINAL_X") return "Final X";
+  if (roundType === "FINAL") return "Final";
+  return "Heat";
+}
+
+function formatShortThaiDate(value) {
+  if (!value) return "ยังไม่กำหนด";
+  const parsed = new Date(`${value}T12:00:00`);
+  if (!Number.isFinite(parsed.getTime())) return String(value);
+  return parsed.toLocaleDateString("th-TH-u-ca-gregory", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function getRoundFieldErrors(draft, roundType) {
@@ -76,6 +86,7 @@ function getRoundFieldErrors(draft, roundType) {
 export function AdminRoundPage({
   pageMode = "exams",
   selectedCompetitionId = "",
+  applications = [],
   examCatalog = [],
   onUpdateExam,
   onCreateYearlyRounds,
@@ -157,6 +168,7 @@ export function AdminRoundPage({
           competitionId: exam.competitionId,
           short: comp?.short || exam.competitionId.toUpperCase(),
           name: comp?.name || exam.title,
+          subject: comp?.subject || "",
           year,
           rounds: [],
         });
@@ -170,6 +182,23 @@ export function AdminRoundPage({
       }))
       .sort((a, b) => compareCompetitionYearsDescending(a.year, b.year) || a.short.localeCompare(b.short));
   }, [examCatalog, competitionCatalog, selectedCompetitionId]);
+
+  const roundApplicationCounts = useMemo(() => {
+    const counts = new Map();
+    for (const application of applications || []) {
+      const appYear = formatGregorianCompetitionYear(application.year);
+      for (const item of application.competitions || []) {
+        if (item.roundId) {
+          counts.set(item.roundId, (counts.get(item.roundId) || 0) + 1);
+        } else if (item.id) {
+          const fallbackRoundType = item.roundType || application.roundType || (application.kind === "Final" ? "FINAL" : "HEAT");
+          const fallbackKey = `${item.id}:${fallbackRoundType}:${appYear}`;
+          counts.set(fallbackKey, (counts.get(fallbackKey) || 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [applications]);
 
   useEffect(() => {
     if (!yearlyGroups.length) {
@@ -739,42 +768,35 @@ export function AdminRoundPage({
       ) : null}
 
       {/* Yearly Competition Selector Bar */}
-      {yearlyGroups.length > 0 ? (
-        <section className="admin-round-picker" aria-label="เลือกรายการสอบและปีการศึกษา">
-          <label className="admin-round-year">ปีการศึกษา
-            <select value={groupYear} onChange={event => {
-              const year = event.target.value;
-              setGroupYear(year);
-              if (year && activeGroup?.year !== year) {
-                setSelectedGroupKey(yearlyGroups.find(group => group.year === year)?.key || "");
-                closeRoundEditor();
-              }
-            }}>
-              <option value="">ทุกปี</option>
-              {[...new Set(yearlyGroups.map(group => group.year))].map(year => <option key={year}>{year}</option>)}
-            </select>
-          </label>
-          {yearlyGroups.filter(group => !groupYear || group.year === groupYear || group.key === activeGroup?.key).map((group) => {
-            const active = activeGroup?.key === group.key;
-            return (
-              <button
-                key={group.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => { setSelectedGroupKey(group.key); closeRoundEditor(); }}
-                className={`min-h-10 cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
-                  active
-                    ? "border-[#1d39a8] bg-[#1d39a8] text-white shadow-sm"
-                    : "border-[#dce4f5] bg-[#f8fafe] text-[#0f1b44] hover:border-[#1d39a8] hover:bg-[#eef3fc]"
-                }`}
-              >
-                {examLogo(group.competitionId) && <img src={examLogo(group.competitionId)} alt="" />}
-                <span>{group.short} · {group.year}</span>
-              </button>
-            );
-          })}
-        </section>
-      ) : (
+      {yearlyGroups.length > 0 ? (() => {
+        const availableYears = [...new Set(yearlyGroups.map((group) => group.year))];
+        const visibleGroups = yearlyGroups.filter((group) => !groupYear || group.year === groupYear || group.key === activeGroup?.key);
+        const showYearInSub = !groupYear && availableYears.length > 1;
+        return (
+          <section className="admin-round-picker" aria-label="เลือกรายการสอบและปีการศึกษา">
+            {visibleGroups.map((group) => {
+              const active = activeGroup?.key === group.key;
+              const logo = examLogo(group.competitionId);
+              const subText = [group.subject || group.name, showYearInSub ? group.year : ""].filter(Boolean).join(" · ");
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`${group.short} · ${group.year}`}
+                  onClick={() => { setSelectedGroupKey(group.key); closeRoundEditor(); }}
+                >
+                  {logo ? <img src={logo} alt="" /> : <span className="admin-round-picker-fallback" aria-hidden="true"><GraduationCap size={22} /></span>}
+                  <span>
+                    <strong>{group.short}</strong>
+                    <small>{subText}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+        );
+      })() : (
         <section className="grid justify-items-center gap-3 rounded-2xl border border-dashed border-[#c9d8f5] bg-white p-8 text-center shadow-portal-card">
           <span className="grid size-12 place-items-center rounded-2xl bg-[#eef3fc] text-[#1d39a8]">
             <Icon name="calendar" size={22} />
@@ -789,14 +811,15 @@ export function AdminRoundPage({
 
       {/* Active Competition + Year Workspace */}
       {activeGroup ? (
-        <section className="grid gap-4" aria-label={`จัดการรอบสอบ ${activeGroup.short} ปี ${activeGroup.year}`}>
-          <div className="admin-round-heading flex flex-wrap items-center justify-between gap-3">
+        <section className="admin-round-workspace" aria-label={`จัดการรอบสอบ ${activeGroup.short} ปี ${activeGroup.year}`}>
+          <div className="admin-round-heading">
             <div>
-              <h2 className="m-0 mt-1 text-xl font-bold text-[#0f1b44]">
-                {activeGroup.short} · {activeGroup.year} <span className="text-sm font-medium text-[#5a6782]">({activeGroup.name})</span>
+              <h2>
+                {activeGroup.short} · {activeGroup.year}
               </h2>
+              <span>{activeGroup.rounds.length} รอบสอบ</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="admin-round-heading-tools">
               {getExpectedYearlyRoundTypes(activeGroup.competitionId).some(
                 (type) => !activeGroup.rounds.some((round) => getExamRoundType(round) === type),
               ) ? (
@@ -812,6 +835,20 @@ export function AdminRoundPage({
                   เตรียมรอบที่ขาดของปีนี้
                 </Button>
               ) : null}
+              <label className="admin-round-year">
+                <span>ปีการศึกษา</span>
+                <select value={groupYear} onChange={(event) => {
+                  const year = event.target.value;
+                  setGroupYear(year);
+                  if (year && activeGroup?.year !== year) {
+                    setSelectedGroupKey(yearlyGroups.find((group) => group.year === year)?.key || "");
+                    closeRoundEditor();
+                  }
+                }}>
+                  <option value="">ทุกปี</option>
+                  {[...new Set(yearlyGroups.map((group) => group.year))].map((year) => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>
             </div>
           </div>
 
@@ -819,14 +856,38 @@ export function AdminRoundPage({
           <div className="admin-round-cards">
             {activeGroup.rounds.map((exam) => {
               const roundType = getExamRoundType(exam);
+              const isHeat = roundType === "HEAT";
               const lifecycle = exam.lifecycle || computeRoundLifecycle(exam);
-              const badgeCls = LIFECYCLE_BADGE[lifecycle.status] || LIFECYCLE_BADGE.draft;
               const isEditingThis = editingRoundId === exam.id;
               const isBusy = roundActionBusy.startsWith(`${exam.id}:`);
-              const pkgOptions = roundType !== "HEAT" ? getAvailableFinalPackageOptions(exam.competitionId, roundType, exam.packagePrices) : [];
-              const hasGuest = roundType !== "HEAT" && isConfiguredFinalPrice(exam.guestPrice);
-              const roundMatchingPapers = getMatchingPastPapersForCompetition(pastPaperCatalog, exam.competitionId, competitionCatalog);
-              const roundSelectedIds = getInitialSelectedPastPaperIds(roundMatchingPapers, exam);
+              const pkgOptions = !isHeat ? getAvailableFinalPackageOptions(exam.competitionId, roundType, exam.packagePrices) : [];
+              const hasGuest = !isHeat && isConfiguredFinalPrice(exam.guestPrice);
+              const hasHeatPrice = isHeat && (
+                (exam.prices?.paperBased !== "" && exam.prices?.paperBased != null)
+                || (exam.prices?.onlineExam !== "" && exam.prices?.onlineExam != null)
+              );
+              const priceLabel = isHeat ? "ค่าสมัคร" : "ค่าแพ็กเกจ";
+              const priceValue = isHeat
+                ? (hasHeatPrice
+                  ? `Paper ฿${Number(exam.prices?.paperBased || 0).toLocaleString("th-TH")} · Online ฿${Number(exam.prices?.onlineExam || 0).toLocaleString("th-TH")}`
+                  : "ยังไม่ตั้งราคา")
+                : (pkgOptions.length > 0
+                  ? [
+                    ...pkgOptions.map((opt) => `${opt.shortLabel} ${formatFinalPrice(exam.packagePrices?.[opt.code])}`),
+                    ...(hasGuest ? [`Guest ${formatFinalPrice(exam.guestPrice)}`] : []),
+                  ].join(" · ")
+                  : hasGuest
+                    ? `เฉพาะ Guest ${formatFinalPrice(exam.guestPrice)}`
+                    : "ยังไม่ตั้งราคา");
+              const examTimeValue = [exam.examStartTime, exam.examEndTime]
+                .filter(Boolean)
+                .map((time) => String(time).slice(0, 5))
+                .join(" – ") || "ยังไม่กำหนด";
+              const applicationCount = roundApplicationCounts.get(exam.id)
+                ?? roundApplicationCounts.get(`${exam.competitionId}:${roundType}:${activeGroup.year}`)
+                ?? 0;
+              const isWarningContext = lifecycle.status !== "open"
+                && Boolean(lifecycle.sourceBlocker || lifecycle.configBlockers?.length);
 
               return (
                 <article
@@ -835,168 +896,122 @@ export function AdminRoundPage({
                   data-round-card={exam.id}
                   data-round-type={roundType}
                   data-round-status={lifecycle.status}
-                  className={`flex min-w-0 flex-col justify-between gap-4 rounded-2xl border bg-white p-4 shadow-portal-card transition-colors sm:p-5 ${
-                    isEditingThis ? "border-[#1d39a8] ring-2 ring-[#1d39a8]/15" : "border-[#e2e8f4]"
-                  }`}
+                  className={`admin-round-card${isEditingThis ? " is-editing" : ""}`}
                 >
-                  <div className="grid gap-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="eyebrow m-0">{activeGroup.short} · {activeGroup.year}</p>
-                        <h3 className="m-0 mt-0.5 text-lg font-bold text-[#0f1b44]">{roundDisplayTitle(roundType)}</h3>
-                      </div>
-                      <span className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${badgeCls}`}>
-                        {lifecycle.label}
-                      </span>
-                    </div>
-
-                    <dl className="m-0 grid gap-2 rounded-xl border border-[#e8eef8] bg-[#f8fafe] p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <dt className="text-[#5a6782]">เปิด–ปิดรับสมัคร</dt>
-                        <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                          {exam.openDate && exam.closeDate
-                            ? `${formatThaiDate(exam.openDate)} – ${formatThaiDate(exam.closeDate)}`
-                            : "ยังไม่กำหนด"}
-                        </dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <dt className="text-[#5a6782]">วันสอบ</dt>
-                        <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                          {exam.examDate ? formatThaiDate(exam.examDate) : "ยังไม่กำหนด"}
-                        </dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <dt className="text-[#5a6782]">เวลาสอบ</dt>
-                        <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                          {[exam.examStartTime, exam.examEndTime].filter(Boolean).map(time => time.slice(0, 5)).join(" – ") || "ยังไม่กำหนด"}
-                        </dd>
-                      </div>
-                      {roundType === "HEAT" ? (
-                        <>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-[#5a6782]">ศูนย์สอบ</dt>
-                            <dd className="m-0 text-right font-semibold text-[#0f1b44]">{(exam.centerIds || []).length} ศูนย์</dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-[#5a6782]">ค่าสมัคร</dt>
-                            <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                              Paper ฿{Number(exam.prices?.paperBased || 0).toLocaleString()} · Online ฿{Number(exam.prices?.onlineExam || 0).toLocaleString()}
-                            </dd>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-[#5a6782]">สถานที่จัดสอบ</dt>
-                            <dd className="m-0 text-right font-semibold text-[#0f1b44] break-words">{exam.venueName || "ยังไม่กำหนด"}</dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-[#5a6782]">แพ็กเกจ</dt>
-                            <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                              {pkgOptions.length > 0
-                                ? [
-                                  ...pkgOptions.map((opt) => `${opt.shortLabel} ${formatFinalPrice(exam.packagePrices?.[opt.code])}`),
-                                  ...(hasGuest ? [`Guest ${formatFinalPrice(exam.guestPrice)}`] : []),
-                                ].join(" · ")
-                                : hasGuest
-                                  ? `เฉพาะ Guest ${formatFinalPrice(exam.guestPrice)} (ยังไม่ตั้งแพ็กเกจผู้สมัคร)`
-                                  : "ยังไม่ตั้งราคา"}
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-[#5a6782]">ตารางไซซ์เสื้อ</dt>
-                            <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                              {exam.shirtImages?.chart ? "อัปโหลดแล้ว" : "ยังไม่มีภาพ"}
-                            </dd>
-                          </div>
-                        </>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <dt className="text-[#5a6782]">ข้อสอบเก่า</dt>
-                        <dd className="m-0 text-right font-semibold text-[#0f1b44]">
-                          {roundMatchingPapers.length ? `เลือก ${roundSelectedIds.length}/${roundMatchingPapers.length} รายการ` : "ไม่มีในแค็ตตาล็อก"}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    {lifecycle.status !== "open" && (lifecycle.reason || lifecycle.blockers?.length > 0) ? (
-                      <div className={`rounded-xl border p-3 text-xs leading-relaxed ${
-                        lifecycle.sourceBlocker || lifecycle.configBlockers?.length
-                          ? "border-amber-200 bg-amber-50 text-amber-950"
-                          : "border-[#dce4f5] bg-[#f5f8ff] text-[#1e3570]"
-                      }`}>
-                        <strong className="block">{lifecycle.reason}</strong>
-                        {lifecycle.nextStep ? <span className="mt-1 block opacity-90">{lifecycle.nextStep}</span> : null}
-                      </div>
-                    ) : null}
+                  <div className="admin-round-card-head">
+                    <span className="admin-round-stamp" aria-hidden="true">
+                      {isHeat ? <CalendarDays size={19} /> : <GraduationCap size={19} />}
+                    </span>
+                    <h3>{roundCardTitle(roundType)}</h3>
+                    <span className={`admin-round-flag is-${lifecycle.status}`}>
+                      {lifecycle.label}
+                    </span>
                   </div>
 
+                  <div className="admin-round-dates">
+                    <span>
+                      เปิดรับสมัคร
+                      <strong>{formatShortThaiDate(exam.openDate)}</strong>
+                    </span>
+                    <ChevronRight size={17} aria-hidden="true" />
+                    <span>
+                      ปิดรับสมัคร
+                      <strong>{formatShortThaiDate(exam.closeDate)}</strong>
+                    </span>
+                  </div>
+
+                  <ul className="admin-round-facts">
+                    <li>
+                      <CalendarDays aria-hidden="true" />
+                      <span>วันสอบ</span>
+                      <b>{formatShortThaiDate(exam.examDate)}</b>
+                    </li>
+                    <li>
+                      <Clock3 aria-hidden="true" />
+                      <span>เวลาสอบ</span>
+                      <b>{examTimeValue}</b>
+                    </li>
+                    <li>
+                      <MapPin aria-hidden="true" />
+                      <span>{isHeat ? "ศูนย์สอบ" : "สถานที่สอบ"}</span>
+                      <b>{isHeat ? `${(exam.centerIds || []).length} แห่ง` : (exam.venueName || "ยังไม่กำหนด")}</b>
+                    </li>
+                    <li>
+                      <Tag aria-hidden="true" />
+                      <span>{priceLabel}</span>
+                      <b>{priceValue}</b>
+                    </li>
+                    <li>
+                      <Ticket aria-hidden="true" />
+                      <span>ใบสมัคร</span>
+                      <b>{applicationCount.toLocaleString("th-TH")} ใบ</b>
+                    </li>
+                  </ul>
+
+                  <p className={`admin-round-context${isWarningContext ? " is-warning" : ""}`}>
+                    <span>{lifecycle.reason || "พร้อมดำเนินการ"}</span>
+                    {lifecycle.status !== "open" && lifecycle.nextStep ? (
+                      <small>{lifecycle.nextStep}</small>
+                    ) : null}
+                  </p>
+
                   {/* Status-accurate action buttons */}
-                  <div className="grid gap-2 border-t border-[#e8eef8] pt-3">
-                    <div className="flex flex-wrap gap-2">
+                  <div className="admin-round-actions">
+                    <Button
+                      variant={isEditingThis ? "outline" : "primary"}
+                      onClick={() => (isEditingThis ? closeRoundEditor() : openRoundEditor(exam))}
+                    >
+                      <PencilLine size={16} aria-hidden="true" />
+                      {isEditingThis ? "ซ่อนฟอร์มตั้งค่า" : "ตั้งค่ารอบ"}
+                    </Button>
+
+                    {lifecycle.canOpenNow ? (
                       <Button
-                        variant={isEditingThis ? "outline" : "primary"}
-                        icon="edit"
-                        className="flex-1"
-                        onClick={() => (isEditingThis ? closeRoundEditor() : openRoundEditor(exam))}
+                        variant="outline"
+                        disabled={isBusy}
+                        onClick={() => triggerQuickRoundAction(exam, "open_now")}
                       >
-                        {isEditingThis ? "ซ่อนฟอร์มตั้งค่า" : "ตั้งค่ารอบ"}
+                        เปิดรับตอนนี้
                       </Button>
+                    ) : null}
 
-                      {lifecycle.canOpenNow ? (
-                        <Button
-                          icon="check"
-                          className="flex-1"
-                          disabled={isBusy}
-                          onClick={() => triggerQuickRoundAction(exam, "open_now")}
-                        >
-                          เปิดรับตอนนี้
-                        </Button>
-                      ) : null}
-
-                      {lifecycle.canCloseNow ? (
-                        <Button
-                          variant="outline"
-                          icon="lock"
-                          className="flex-1 border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100"
-                          disabled={isBusy}
-                          onClick={() => triggerQuickRoundAction(exam, "close_now")}
-                        >
-                          ปิดรับตอนนี้
-                        </Button>
-                      ) : null}
-                    </div>
+                    {lifecycle.canCloseNow ? (
+                      <Button
+                        variant="outline"
+                        disabled={isBusy}
+                        onClick={() => triggerQuickRoundAction(exam, "close_now")}
+                      >
+                        ปิดรับตอนนี้
+                      </Button>
+                    ) : null}
 
                     {lifecycle.status === "closed" ? (
-                      <div className="grid gap-2 border-t border-dashed border-[#dce4f5] pt-2.5">
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <Button
-                            variant="outline"
-                            icon="sync"
-                            disabled={isBusy || !lifecycle.canReopen}
-                            onClick={() => setReopenDialogExam(exam)}
-                          >
-                            เปิดรับสมัครต่อ
-                          </Button>
-                          <Button
-                            variant="outline"
-                            icon="mail"
-                            disabled={isBusy || !lifecycle.canCreateTempLink}
-                            onClick={() => setTempLinkDialogExam(exam)}
-                          >
-                            สร้างลิงก์สมัครชั่วคราว
-                          </Button>
-                        </div>
+                      <>
+                        <Button
+                          variant="outline"
+                          disabled={isBusy || !lifecycle.canReopen}
+                          onClick={() => setReopenDialogExam(exam)}
+                        >
+                          เปิดรับสมัครต่อ
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={isBusy || !lifecycle.canCreateTempLink}
+                          onClick={() => setTempLinkDialogExam(exam)}
+                        >
+                          <Link2 size={15} aria-hidden="true" />
+                          สร้างลิงก์สมัครชั่วคราว
+                        </Button>
                         {lifecycle.canGenerateHeatIds ? (
                           <Button
-                            icon="award"
+                            variant="outline"
                             disabled={isBusy}
                             onClick={() => setHeatNumberDialogExam(exam)}
                           >
                             สร้างเลขประจำตัวสอบ
                           </Button>
                         ) : null}
-                      </div>
+                      </>
                     ) : null}
                   </div>
                 </article>
