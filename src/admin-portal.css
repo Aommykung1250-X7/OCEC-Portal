@@ -1765,7 +1765,7 @@ textarea {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dashboard-grid > * {
+  main[data-view="admin-home"] & .dashboard-grid > * {
     animation: adminArrive 0.36s ease-out backwards;
   }
   .metrics {
@@ -2885,6 +2885,9 @@ textarea {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Animate the shared reports without remounting their controls. */
+  .portal-admin > main[data-view="admin-list"] .admin-home-page,
+  .portal-admin > main[data-view="admin-review"] .dashboard-grid,
   .portal-admin > main > :first-child:not(.admin-home-page, .page-footer) {
     animation: adminArrive .36s ease-out backwards;
   }

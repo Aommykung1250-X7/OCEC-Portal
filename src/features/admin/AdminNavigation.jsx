@@ -303,9 +303,10 @@ export function AdminShell(props) {
       : clearFilters,
     page: 0,
   }));
-  const contentKey = page === 'admin-review' && activeApplicationId ? drawerOrigin
-    : page === 'admin-round' ? page + props.selectedAdminCompetitionId : page;
   const overview = ['admin-home', 'admin-list', 'admin-review'].includes(page);
+  // The three reports share an open filter panel and review drawer across route changes.
+  const contentKey = overview ? 'overview' : page === 'admin-round' ? page + props.selectedAdminCompetitionId : page;
+  const reportView = page === 'admin-review' && activeApplicationId ? drawerOrigin : page;
   const [queueCount, setQueueCount] = useState(null);
 
   useEffect(() => {
@@ -426,7 +427,7 @@ export function AdminShell(props) {
             </Dialog>
           )}
         </div>
-        <main key={contentKey} id="main-content" tabIndex="-1" inert={menuOpen}>
+        <main key={contentKey} data-view={reportView} id="main-content" tabIndex="-1" inert={menuOpen}>
           {children}
           <footer className="page-footer">
             <span>© 2026 OCEC Portal</span>
