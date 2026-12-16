@@ -384,11 +384,18 @@ test('admin overview metrics, review navigation and exam import tabs use the liv
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
   await expect(page.locator('.admin-live-metric')).toHaveCount(4);
-  await page.getByRole('combobox', { name: 'ช่วงเวลาแนวโน้มการสมัคร' }).selectOption('7');
-  await expect(page.locator('.admin-live-day')).toHaveCount(7);
+  await expect(page.locator('.admin-live-metric .today')).toHaveCount(4);
+  await expect(page.locator('.admin-live-metric svg:not(.lucide)')).toHaveCount(0);
+  for (const days of [14, 7, 30]) {
+    await page.getByRole('combobox', { name: 'ช่วงเวลาแนวโน้มการสมัคร' }).selectOption(String(days));
+    await expect(page.locator('.admin-live-day')).toHaveCount(days);
+    await expect(page.locator('.trend .curves')).toBeVisible();
+    await expect(page.locator('.trend .series-line')).toHaveCount(2);
+  }
 
   await page.getByRole('button', { name: 'รายการใบสมัคร', exact: true }).click();
-  await expect(page).toHaveURL(/\/portal-admin\/review$/);
+  await expect(page).toHaveURL(/\/portal-admin\/registrations$/);
+  await expect(page.locator('.records')).toBeVisible();
   await expect(page.locator('.admin-live-metrics')).toHaveCount(0);
   await page.getByRole('link', { name: 'นำเข้าข้อมูลสอบ', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: 'นำเข้าข้อมูลสอบ' });
@@ -407,6 +414,7 @@ test('admin import keeps scope across tabs and provides workbook templates', asy
   const resultTargets = page.getByLabel('เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ');
   await expect(resultTargets.locator('option[value="bbb-heat-2569"]')).toHaveCount(1);
   await expect(resultTargets.locator('option[value="hkico-heat-2569"]')).toHaveCount(0);
+  await resultTargets.selectOption('bbb-heat-2569');
   const resultDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่าง' }).click();
   expect((await resultDownload).suggestedFilename()).toBe('ocec-results-template.xlsx');
@@ -418,4 +426,8 @@ test('admin import keeps scope across tabs and provides workbook templates', asy
   const idDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่าง' }).click();
   expect((await idDownload).suggestedFilename()).toBe('ocec-final-ids-template.xlsx');
+  await page.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
+  await expect(resultTargets).toHaveValue('bbb-heat-2569');
+  await competition.selectOption('hkico');
+  await expect(resultTargets).toHaveValue('');
 });

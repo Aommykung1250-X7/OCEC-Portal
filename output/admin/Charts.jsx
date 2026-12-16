@@ -23,8 +23,7 @@ export function Metrics({ year, rows, open }) {
     <section className="metrics" aria-label="สรุปสถานะใบสมัคร">
       {metrics.map(([key, title, Icon]) => {
         const list = key === 'all' ? rows : rows.filter((r) => r.status === key);
-        const daily = Array.from({ length: 10 }, (_, i) => list.filter((r) => r.day === 9 - i).length);
-        const path = line(daily, 100, 36, Math.max(...daily, 1));
+        const today = list.filter(row => row.day === 0).length;
         return (
           <button
             key={key}
@@ -40,25 +39,8 @@ export function Metrics({ year, rows, open }) {
             </span>
             <strong>{fmt(list.length)}</strong>
             <span className="today">
-              {year === 2026 ? 'วันนี้' : '15 ธ.ค.'} <b>{fmt(daily.at(-1))}</b> ใบ
+              {year === 2026 ? 'วันนี้' : '15 ธ.ค.'} <b>{fmt(today)}</b> ใบ
             </span>
-            <svg className="spark" viewBox="0 -3 100 48" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id={key} x1="0" x2="0" y1="0" y2="1">
-                  <stop stopColor="currentColor" stopOpacity=".24" />
-                  <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              <path d={path + ' L100 45 L0 45Z'} fill={'url(#' + key + ')'} />
-              <path
-                d={path}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
           </button>
         );
       })}

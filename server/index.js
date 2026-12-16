@@ -485,6 +485,7 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
       year: { type: 'string', minLength: 1, maxLength: 30 },
       competition: { type: 'string', minLength: 1, maxLength: 80 },
       grade: { type: 'string', minLength: 1, maxLength: 120 },
+      search: { type: 'string', maxLength: 160 },
       startDate: { type: 'string', format: 'date' },
       endDate: { type: 'string', format: 'date' },
     },

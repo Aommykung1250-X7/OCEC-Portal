@@ -171,13 +171,13 @@ test('catalog dirty state survives failed automatic save and blocks accidental n
   await centers.getByLabel('ชื่อศูนย์สอบใหม่').fill('Unsaved Dirty Center');
   await centers.getByRole('button', { name: 'เพิ่มศูนย์' }).click();
   await expect(page.getByRole('alert')).toContainText('save blocked by test');
-  await page.locator('.sidebar a[href="#admin-review"]').click();
+  await page.locator('.sidebar a[href="/portal-admin/review"]').click();
   const confirmation = page.getByRole('dialog', { name: 'ออกจากหน้านี้?' });
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: 'ยกเลิก' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/form-options/);
   await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Unsaved Dirty Center' })).toHaveValue('887');
-  await page.locator('.sidebar a[href="#admin-review"]').click();
+  await page.locator('.sidebar a[href="/portal-admin/review"]').click();
   await confirmation.getByRole('button', { name: 'ออกจากหน้า' }).click();
   await expect(page).toHaveURL(/\/portal-admin\/review/);
 });
@@ -236,9 +236,10 @@ test('catalog panels keep actions in bounds on mobile and desktop', async ({ pag
       expect(dimensions.content, `page overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport + 1);
     };
     await expectNoOverflow();
-    // Collapsed by default
+    // The payment panel is selected by default.
     await expect(page.locator('.admin-form-option-accordion')).toHaveCount(4);
-    await expect(page.locator('.admin-form-option-accordion[open]')).toHaveCount(0);
+    await expect(page.locator('.admin-form-option-accordion[open]')).toHaveCount(1);
+    await expect(page.locator('#payment-accounts-settings')).toHaveAttribute('open', '');
     await expect(page.locator('summary strong', { hasText: 'ระดับชั้น' })).toHaveCount(0);
     await expect(page.locator('summary strong', { hasText: 'เสื้อรอบ Final' })).toHaveCount(0);
 

@@ -1061,9 +1061,14 @@ async function sourceSheetRowsForMock(rows) {
   return sourceRows;
 }
 
-export async function addFilteredApplicationsToMockSheet({ year, competition, grade, startDate, endDate }) {
+export async function addFilteredApplicationsToMockSheet({ year, competition, grade, startDate, endDate, search = '' }) {
   if (!(await getConnection())) throw Object.assign(new Error('Connect Google Workspace before adding Mock applicants'), { statusCode: 400 });
-  const selected = await applicationRowsForSheets(null, { year, competition, grade, startDate, endDate, includeSubmittedNonRejected: true });
+  const rows = await applicationRowsForSheets(null, { year, competition, grade, startDate, endDate, includeSubmittedNonRejected: true });
+  const query = search.trim().toLowerCase();
+  const selected = !query ? rows : rows.filter(row => {
+    const name = [row.first_name_en, row.middle_name_en, row.last_name_en].filter(Boolean).join(' ');
+    return [name, row.school_name].some(value => value?.toLowerCase().includes(query));
+  });
   if (!selected.length) return { selected: 0, inserted: 0, updated: 0, spreadsheetUrl: null };
   const sourceRows = await sourceSheetRowsForMock(selected);
   return withSheetYearLock(`mock-${year}`, async () => {

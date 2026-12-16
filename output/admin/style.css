@@ -633,15 +633,6 @@ h1 {
   color: var(--ink);
   padding: 0 1px;
 }
-.spark {
-  width: 37%;
-  height: 47px;
-  position: absolute;
-  right: 7%;
-  bottom: 13%;
-  overflow: visible;
-  color: var(--accent);
-}
 .confirmed {
   --accent: #10b88a;
   --tint: #e2f9f0;
@@ -680,11 +671,9 @@ h1 {
   );
 }
 .all .metric-title,
-.all .today {
+.all .today,
+.all .today b {
   color: white;
-}
-.all .spark {
-  color: #fff;
 }
 .charts {
   display: grid;
@@ -1342,11 +1331,6 @@ textarea {
   .metric strong {
     font-size: 29px;
   }
-  .spark {
-    height: 35px;
-    bottom: 16%;
-    width: 32%;
-  }
   .charts {
     grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
   }
@@ -1442,9 +1426,6 @@ textarea {
   .graph {
     height: 164px;
   }
-  .spark {
-    height: 32px;
-  }
 }
 @media (max-width: 800px) {
   th,
@@ -1523,11 +1504,6 @@ textarea {
   .metric strong {
     margin: 9px 0 3px;
     font-size: 27px;
-  }
-  .spark {
-    width: 35%;
-    height: 30px;
-    bottom: 15%;
   }
   .today {
     font-size: 12px;
@@ -1752,10 +1728,6 @@ textarea {
   .metric-title {
     font-size: 12px;
     gap: 6px;
-  }
-  .spark {
-    width: 32%;
-    height: 26px;
   }
   .controls > * {
     font-size: 12px;

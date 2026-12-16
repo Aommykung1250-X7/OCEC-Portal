@@ -5,6 +5,7 @@ import { AppErrorBoundary } from "./SystemPages.jsx";
 import { ConfirmDialogProvider } from "./ConfirmDialog.jsx";
 import "./tailwind.css";
 import "./public-theme/index.css";
+import "./admin-portal.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

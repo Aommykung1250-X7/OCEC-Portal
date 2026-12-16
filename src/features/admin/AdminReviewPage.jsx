@@ -37,12 +37,13 @@ function ReviewPagination({ page, pages, onPageChange }) {
   </nav>;
 }
 
-export function AdminReviewPage({ sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onDelete, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled, mutationVersion }) {
+export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusFilter = "pending", onApprove, onReject, onDelete, onSlipIssue, notify, navigate, activeApplicationId, backendEnabled, mutationVersion }) {
   const [search, setSearch] = useState("");
   const [examRoundFilter, setExamRoundFilter] = useState("all");
   const { queue, examRounds, pendingTotal, error, page, selectedId, selected, detailError, select, changePage, retry } = useAdminReviewQueue({
     source: sourceFilter, status: statusFilter, examRound: examRoundFilter, search, initialApplicationId: activeApplicationId, mutationVersion,
   });
+  useEffect(() => { if (queue) onPendingChange(pendingTotal); }, [queue, pendingTotal, onPendingChange]);
   const [slipPreviewOpen, setSlipPreviewOpen] = useState(false);
   const [loadedSlip, setLoadedSlip] = useState(null);
   const [selectedPaymentId, setSelectedPaymentId] = useState("");

@@ -262,7 +262,7 @@ function AdminMockPapersPage({ applications, notify }) {
   const [mockBusy, setMockBusy] = useState(false);
   const [mockMessage, setMockMessage] = useState("");
   const [mockSheetUrl, setMockSheetUrl] = useState("");
-  useEffect(() => { setMockMessage(""); setMockSheetUrl(""); }, [examFilter, yearFilter, gradeFilter, startDate, endDate]);
+  useEffect(() => { setMockMessage(""); setMockSheetUrl(""); }, [examFilter, yearFilter, gradeFilter, startDate, endDate, search]);
   const fmtMoney = (value) => `฿${Number(value || 0).toLocaleString()}`;
   const submissionDay = (value) => {
     if (!value) return "";
@@ -280,7 +280,7 @@ function AdminMockPapersPage({ applications, notify }) {
   const applicantRows = applications.filter(isMockEligible).flatMap((application) => (application.competitions || []).map((competition) => ({ application, competition }))).filter(({ application, competition }) => {
     const query = search.trim().toLowerCase();
     const day = submissionDay(application.submitted);
-    return (!query || [application.candidate, application.school, competition.short, competition.name, competition.grade].filter(Boolean).some((value) => value.toLowerCase().includes(query)))
+    return (!query || [application.candidate, application.school].filter(Boolean).some((value) => value.toLowerCase().includes(query)))
       && (examFilter === "all" || (competition.short || competition.name) === examFilter)
       && (yearFilter === "all" || application.year === yearFilter)
       && (gradeFilter === "all" || competition.grade === gradeFilter)
@@ -311,7 +311,7 @@ function AdminMockPapersPage({ applications, notify }) {
     if (!mockFiltersReady) { setMockMessage("โปรดระบุรายการสอบ ปีการศึกษา ระดับชั้น และช่วงวันที่ให้ครบถ้วน ก่อนเพิ่มข้อมูลลงใน Google Sheets"); return; }
     setMockBusy(true); setMockMessage(""); setMockSheetUrl("");
     try {
-      const response = await fetch("/api/admin/mock-sheets/add", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ year: yearFilter, competition: examFilter, grade: gradeFilter, startDate, endDate }) });
+      const response = await fetch("/api/admin/mock-sheets/add", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ year: yearFilter, competition: examFilter, grade: gradeFilter, startDate, endDate, ...(search.trim() ? { search: search.trim() } : {}) }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "ไม่สามารถเพิ่มรายชื่อใน Google Sheets ได้");
       setMockMessage(result.selected ? `เพิ่มข้อมูลใหม่ ${result.inserted} รายการ · ปรับปรุงข้อมูล ${result.updated} รายการในแผ่นงาน ${result.tab}` : "ไม่พบใบสมัครที่ส่งแล้วและไม่ถูกปฏิเสธตามตัวกรองที่กำหนด");
@@ -341,7 +341,7 @@ function AdminMockPapersPage({ applications, notify }) {
 
   return (
     <div className="page-stack admin-mock-page">
-      <PageHeading title="รายชื่อผู้เข้าสอบ Mock และรายการข้อสอบเก่า" action={tab === "mock" ? <div className="flex flex-wrap gap-2"><Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !applicantRows.length} onClick={exportReport}>ส่งออก Excel</Button><Button icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length} onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button></div> : <Button icon="download" disabled={!BACKEND_ENABLED || !paperRows.length} onClick={exportReport}>ส่งออก Excel</Button>} />
+      <PageHeading title="รายชื่อ Mock และข้อสอบเก่า" description="สรุปรายชื่อผู้สมัครและรายการสั่งซื้อ" action={tab === "mock" ? <div className="flex flex-wrap gap-2"><Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !applicantRows.length} onClick={exportReport}>ส่งออก Excel</Button><Button icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length} onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button></div> : <Button icon="download" disabled={!BACKEND_ENABLED || !paperRows.length} onClick={exportReport}>ส่งออก Excel</Button>} />
       <div className="admin-mock-stat-grid">
         <article className="admin-mock-stat"><span className="admin-mock-stat-icon mock-icon-violet"><Icon name="users" /></span><div><small>ผู้สมัครทั้งหมด</small><strong>{applications.length}</strong></div></article>
         <article className="admin-mock-stat"><span className="admin-mock-stat-icon mock-icon-pink"><Icon name="building" /></span><div><small>สมัครผ่านโรงเรียน</small><strong>{applications.filter((item) => item.source === "school").length}</strong></div></article>
@@ -352,7 +352,7 @@ function AdminMockPapersPage({ applications, notify }) {
           <button type="button" role="tab" aria-selected={tab === "mock"} className={tab === "mock" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("mock"); filterReset(); }}><Icon name="users" size={17} />รายชื่อผู้เข้าสอบ Mock <span>{applications.filter(isMockEligible).reduce((sum, item) => sum + (item.competitions || []).length, 0)}</span></button>
           <button type="button" role="tab" aria-selected={tab === "papers"} className={tab === "papers" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("papers"); filterReset(); }}><Icon name="book" size={17} />รายการซื้อข้อสอบเก่า <span>{applications.reduce((sum, item) => sum + (item.pastPapers || []).length, 0)}</span></button>
         </div>
-        <div className="admin-mock-toolbar"><div><h2>{tab === "mock" ? `พบ ${applicantRows.length} รายการสอบ` : `พบ ${totalPaperSets} ชุด`}</h2></div>{tab === "papers" ? <label className="admin-mock-search"><Icon name="search" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า" /></label> : null}</div>
+        <div className="admin-mock-toolbar"><div><h2>{tab === "mock" ? `พบ ${applicantRows.length} รายการสอบ` : `พบ ${totalPaperSets} ชุด`}</h2></div><label className="admin-mock-search"><Icon name="search" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} maxLength={160} placeholder={tab === "papers" ? "ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า" : "ค้นหาชื่อผู้สมัครหรือโรงเรียน"} /></label></div>
         <div className="admin-mock-filters">
           <label><span>รายการสอบ</span><select value={examFilter} onChange={(event) => { setExamFilter(event.target.value); setGradeFilter("all"); }}><option value="all">ทุกรายการสอบ</option>{examOptions.map((exam) => <option key={exam}>{exam}</option>)}</select></label>
           <label><span>ปีการศึกษา</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}><option value="all">ทุกปี</option>{years.map((year) => <option key={year} value={year}>{formatGregorianCompetitionYear(year)}</option>)}</select></label>
@@ -364,7 +364,7 @@ function AdminMockPapersPage({ applications, notify }) {
         {breakdown.length ? <div className="admin-mock-breakdown"><span>{tab === "mock" ? "จำนวนผู้สมัครตามรายการสอบ" : "จำนวนชุดตามชื่อข้อสอบ"}</span><div>{breakdown.map(([name, count]) => <span className="admin-mock-breakdown-chip" key={name}><strong>{count}</strong>{name}</span>)}</div></div> : null}
         {tab === "papers" ? <div className="admin-mock-breakdown admin-mock-exam-year-breakdown"><span>สรุปข้อสอบเก่าตามรายการสอบและปี</span><div>{paperGroupsByExamYear.length ? paperGroupsByExamYear.map((group) => <span className="admin-mock-breakdown-chip" key={`${group.exam}-${group.year}`}><strong>{group.sets} ชุด</strong>{group.exam} · {formatGregorianCompetitionYear(group.year)} · ฿{group.total.toLocaleString()}</span>) : <small>ไม่มีรายการซื้อข้อสอบเก่าตามตัวกรอง</small>}</div></div> : null}
         {tab === "mock" ? (
-          <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>วันที่ส่งใบสมัคร</th><th>ชื่อ</th><th>อีเมล</th><th>หมายเลขโทรศัพท์</th><th>รายการสอบ</th><th>ระดับชั้น</th></tr></thead><tbody>{applicantRows.map(({ application, competition }) => <tr key={competition.applicationItemId || `${application.id}-${competition.id}`}><td>{submissionDay(application.submitted) || "—"}</td><td><strong>{application.candidate}</strong></td><td>{application.contactEmail || "—"}</td><td>{application.studentInformation?.phone || "—"}</td><td>{competition.short || competition.name}{competition.roundType ? ` ${competition.roundType}` : ""}</td><td>{competition.grade || "—"}</td></tr>)}{applicantRows.length === 0 ? <tr><td colSpan="6"><div className="admin-mock-empty"><Icon name="search" /><strong>ไม่พบรายชื่อที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
+          <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>วันที่ส่งใบสมัคร</th><th>ชื่อ</th><th>อีเมล</th><th>หมายเลขโทรศัพท์</th><th>โรงเรียน</th><th>รายการสอบ</th><th>ระดับชั้น</th></tr></thead><tbody>{applicantRows.map(({ application, competition }) => <tr key={competition.applicationItemId || `${application.id}-${competition.id}`}><td>{submissionDay(application.submitted) || "—"}</td><td><strong>{application.candidate}</strong></td><td>{application.contactEmail || "—"}</td><td>{application.studentInformation?.phone || "—"}</td><td>{application.school}</td><td>{competition.short || competition.name}{competition.roundType ? ` ${competition.roundType}` : ""}</td><td>{competition.grade || "—"}</td></tr>)}{applicantRows.length === 0 ? <tr><td colSpan="7"><div className="admin-mock-empty"><Icon name="search" /><strong>ไม่พบรายชื่อที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
         ) : (
           <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>ผู้สมัคร</th><th>โรงเรียน</th><th>รายการสอบ</th><th>ข้อสอบเก่าที่เลือก</th><th>จำนวน</th><th>ราคา</th><th>ปี</th></tr></thead><tbody>{paperRows.map(({ application, paper }, index) => <tr key={`${application.id}-${paper.id}-${index}`}><td><strong>{application.candidate}</strong><small>{application.contactEmail}</small></td><td>{application.school}</td><td>{application.exam}</td><td><strong>{paper.name}</strong>{paper.detail ? <small>{paper.detail}</small> : null}</td><td><span className="admin-mock-quantity">1 ชุด</span></td><td>{fmtMoney(paper.fee)}</td><td>{formatGregorianCompetitionYear(application.year)}</td></tr>)}{paperRows.length === 0 ? <tr><td colSpan="7"><div className="admin-mock-empty"><Icon name="book" /><strong>ไม่มีรายการข้อสอบเก่าที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
         )}
@@ -619,15 +619,22 @@ function ExamImportScope({ rounds, scope, onChange, disabled }) {
   const years = [...new Set(rounds.map(round => formatGregorianCompetitionYear(round.year)).filter(Boolean))]
     .sort(compareCompetitionYearsDescending);
   const competitions = [...new Map(rounds.map(round => [round.competitionId, round.title]))];
+  const change = next => {
+    const valid = filterExamImportRounds(rounds, next);
+    for (const key of ['resultRound', 'finalRound']) {
+      if (!valid.some(round => round.id === next[key])) next[key] = '';
+    }
+    onChange(next);
+  };
   return <div className="exam-import-filters">
     <label>ปีการศึกษา
-      <select value={scope.year} disabled={disabled} onChange={event => onChange({ ...scope, year: event.target.value })}>
+      <select value={scope.year} disabled={disabled} onChange={event => change({ ...scope, year: event.target.value })}>
         <option value="">ทุกปี</option>
         {years.map(year => <option key={year}>{year}</option>)}
       </select>
     </label>
     <label>รายการสอบ
-      <select value={scope.competitionId} disabled={disabled} onChange={event => onChange({ ...scope, competitionId: event.target.value })}>
+      <select value={scope.competitionId} disabled={disabled} onChange={event => change({ ...scope, competitionId: event.target.value })}>
         <option value="">ทุกรายการสอบ</option>
         {competitions.map(([id,title]) => <option key={id} value={id}>{title}</option>)}
       </select>
@@ -654,7 +661,8 @@ function AdminResultsPage({ applications, examCatalog, scope, onScopeChange, res
   const [conflictsOpen, setConflictsOpen] = useState(false);
   const [busyImport, setBusyImport] = useState(false);
   const [manualMatches, setManualMatches] = useState({});
-  const [targetId, setTargetId] = useState('');
+  const targetId = scope.resultRound || '';
+  const setTargetId = resultRound => onScopeChange(current => ({ ...current, resultRound }));
   const selectedTarget = examCatalog.find((exam) => exam.id === targetId) || null;
   const targetOptions = filterExamImportRounds(examCatalog, scope).sort((left, right) => compareCompetitionYearsDescending(left.year, right.year) || left.title.localeCompare(right.title, 'th') || getExamRoundType(left).localeCompare(getExamRoundType(right)));
   const workflow = selectedTarget ? resultWorkflows[selectedTarget.id] || {} : {};
@@ -692,9 +700,8 @@ function AdminResultsPage({ applications, examCatalog, scope, onScopeChange, res
   }
 
   return <div className="page-stack">
-    <PageHeading title="นำเข้าและประกาศผลสอบ" action={<Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(false, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button>} />
     <section className="surface results-import-setup" aria-label="เตรียมนำเข้าผลสอบ">
-      <div className="results-import-setup-heading"><div><h2>อัปโหลดผลสอบ</h2></div><span className={isPublished ? 'schedule-open' : workflow.id ? 'draft-badge' : 'closed-badge'}>{isPublished ? 'ประกาศผลแล้ว' : workflow.id ? 'มีฉบับร่าง' : selectedTarget ? 'พร้อมอัปโหลด' : 'รอเลือกรายการสอบ'}</span></div>
+      <div className="results-import-setup-heading"><div><h2>อัปโหลดผลสอบ</h2></div><Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(false, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button><span className={isPublished ? 'schedule-open' : workflow.id ? 'draft-badge' : 'closed-badge'}>{isPublished ? 'ประกาศผลแล้ว' : workflow.id ? 'มีฉบับร่าง' : selectedTarget ? 'พร้อมอัปโหลด' : 'รอเลือกรายการสอบ'}</span></div>
       <ExamImportScope rounds={examCatalog} scope={scope} disabled={busyImport} onChange={next => {
         onScopeChange(next);
         if (!filterExamImportRounds(examCatalog, next).some(round => round.id === targetId)) {
@@ -735,7 +742,8 @@ function AdminResultsPage({ applications, examCatalog, scope, onScopeChange, res
 
 function AdminFinalIdsPage({ applications, examCatalog, scope, onScopeChange, onImport, onResolveRow, onApply, notify, navigate }) {
   const finalRounds = examCatalog.filter((exam) => ['FINAL', 'FINAL_X'].includes(getExamRoundType(exam)));
-  const [roundId, setRoundId] = useState('');
+  const roundId = scope.finalRound || '';
+  const setRoundId = finalRound => onScopeChange(current => ({ ...current, finalRound }));
   const target = finalRounds.find((exam) => exam.id === roundId) || null;
   const [workflowRecord, setWorkflowRecord] = useState({ targetId: '', workflow: null });
   const workflow = workflowRecord.targetId === target?.id ? workflowRecord.workflow : null;
@@ -811,9 +819,8 @@ function AdminFinalIdsPage({ applications, examCatalog, scope, onScopeChange, on
   }
 
   return <div className="page-stack">
-    <PageHeading title="นำเข้าและจับคู่เลขประจำตัวสอบ" action={<Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(true, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button>} />
     <section className="surface results-import-setup" aria-label="เตรียมนำเข้าเลขประจำตัวสอบรอบ Final">
-      <div className="results-import-setup-heading"><div><h2>อัปโหลดไฟล์เลขประจำตัวสอบ</h2></div><span className={workflow?.applied ? 'schedule-open' : workflow?.id ? 'draft-badge' : 'closed-badge'}>{workflow?.applied ? 'บันทึกเลขประจำตัวสอบแล้ว' : workflow?.id ? `อยู่ระหว่างตรวจสอบ ${conflicts.length} รายการ` : target ? 'พร้อมอัปโหลด' : 'โปรดเลือกรายการสอบ'}</span></div>
+      <div className="results-import-setup-heading"><div><h2>อัปโหลดไฟล์เลขประจำตัวสอบ</h2></div><Button variant="outline" icon="download" onClick={() => downloadExamImportTemplate(true, notify)}>ดาวน์โหลดไฟล์ตัวอย่าง</Button><span className={workflow?.applied ? 'schedule-open' : workflow?.id ? 'draft-badge' : 'closed-badge'}>{workflow?.applied ? 'บันทึกเลขประจำตัวสอบแล้ว' : workflow?.id ? `อยู่ระหว่างตรวจสอบ ${conflicts.length} รายการ` : target ? 'พร้อมอัปโหลด' : 'โปรดเลือกรายการสอบ'}</span></div>
       <ExamImportScope rounds={examCatalog} scope={scope} disabled={fileBusy} onChange={next => {
         onScopeChange(next);
         if (!filterExamImportRounds(finalRounds, next).some(round => round.id === roundId)) {
@@ -958,8 +965,7 @@ function AdminSheetsPage() {
   }, []);
   const counts = data?.queue?.counts || [];
   const jobs = data?.queue?.jobs || [];
-  const hasFailedJobs = counts.some(({ status, count }) => status === "failed" && count > 0);
-  const unfinishedCount = counts.reduce((total, { status, count }) => status === "completed" ? total : total + count, 0);
+  const totalJobs = statuses => counts.reduce((total, job) => statuses.includes(job.status) ? total + Number(job.count) : total, 0);
   async function syncApprovedItems() {
     setBusy(true); setMessage("");
     try {
@@ -983,15 +989,26 @@ function AdminSheetsPage() {
   const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
   return (
     <div className="page-stack">
-      <PageHeading title="Google Sheets" description="ส่งเฉพาะใบสมัครที่อนุมัติแล้วไปยัง Google Sheets ข้อมูลบนเว็บแก้ไขได้ใน Portal" action={<Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>} />
+      <PageHeading title="Google Sheets" description="ซิงก์เฉพาะใบสมัครที่อนุมัติแล้ว และติดตามสถานะงาน Google Drive, Gmail และ Sheets" action={
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>
+          <Button icon="sync" disabled={busy || !data?.workspace?.connected} onClick={syncApprovedItems}>{busy ? "กำลังเพิ่มคิว…" : "ซิงก์ใบสมัครที่อนุมัติแล้ว"}</Button>
+        </div>} />
       {BACKEND_ENABLED ? <GoogleDriveConnectionCard /> : <div className="notice notice-amber"><Icon name="info" /><div><strong>ยังไม่ได้เปิดใช้งานระบบหลังบ้าน</strong></div></div>}
       {message ? <div className="notice notice-blue" role="status"><Icon name="info" /><div><p>{message}</p></div></div> : null}
-      <div className="sheets-grid">
-        <section className="surface sheets-status-card"><span className={"sheets-status-icon " + (hasFailedJobs ? "sheets-status-wait" : "")}><Icon name={hasFailedJobs ? "sync" : "check"} /></span><h2>{data?.queue?.sheets?.synced_items ?? "—"} / {data?.queue?.sheets?.approved_items ?? "—"}</h2><p>ซิงก์แล้ว / อนุมัติแล้ว</p><div className="sheets-last-sync"><span>งานที่รอดำเนินการ</span><strong>{unfinishedCount} งาน</strong></div><Button variant="outline" icon="sync" disabled={busy || !data?.workspace?.connected} onClick={syncApprovedItems}>{busy ? "กำลังเพิ่มคิว…" : "ซิงก์ใบสมัครที่อนุมัติแล้ว"}</Button></section>
+      <div className="admin-mock-stat-grid">
+        {[
+          ["check", "ซิงก์แล้ว / อนุมัติแล้ว", data ? (data.queue?.sheets?.synced_items ?? 0) + " / " + (data.queue?.sheets?.approved_items ?? 0) : "—", ""],
+          ["clock", "งานที่รอดำเนินการ", data ? totalJobs(["pending", "running"]) : "—", "mock-icon-pink"],
+          ["info", "งานที่ต้องตรวจสอบ", data ? totalJobs(["failed"]) : "—", "mock-icon-accent"],
+        ].map(([icon, label, value, tone]) => <article key={label} className="admin-mock-stat">
+          <span className={"admin-mock-stat-icon " + tone}><Icon name={icon} /></span>
+          <div><small>{label}</small><strong>{value}</strong></div>
+        </article>)}
+      </div>
         <section className="surface sheets-activity"><div className="section-heading"><div><h2>ไฟล์ Google Sheets ที่สร้างแล้ว</h2></div></div>
           {(data?.queue?.workbooks || []).length ? <div className="activity-list">{data.queue.workbooks.map((book) => <div className="activity-row" key={book.academic_year}><span className="activity-mark activity-ok"><Icon name="file" size={13} /></span><div><strong>{book.title === `OCEC Applications ${book.academic_year}` ? `OCEC Applications ${formatGregorianCompetitionYear(book.academic_year)}` : book.title}</strong><small>ปีการศึกษา {formatGregorianCompetitionYear(book.academic_year)} · ปรับปรุงล่าสุด {formatTime(book.updated_at)}</small></div><a href={book.spreadsheet_url} target="_blank" rel="noreferrer">เปิด Google Sheets</a></div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีไฟล์ Google Sheets</span></div>}
         </section>
-      </div>
       <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
         {jobs.length ? <div className="activity-list">{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => retryJob(job.id)}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
       </section>
@@ -1017,9 +1034,10 @@ function FinalAccessGate({ navigate }) {
 
 function AdminExamImport({ page, navigate, children }) {
   return <div className="page-stack admin-import-workspace">
+    <PageHeading title="นำเข้าข้อมูลสอบ" description="เลือกประเภทข้อมูลและรอบสอบ แล้วตรวจสอบรายชื่อที่จับคู่ก่อนยืนยัน" />
     <nav aria-label="นำเข้าข้อมูลสอบ" className="surface admin-import-tabs">
-      <Button variant={page === "admin-results" ? undefined : "outline"} onClick={() => navigate("admin-results")}>ผลสอบ</Button>
-      <Button variant={page === "admin-final-ids" ? undefined : "outline"} onClick={() => navigate("admin-final-ids")}>เลขประจำตัว Final</Button>
+      <Button icon="award" variant={page === "admin-results" ? undefined : "outline"} onClick={() => navigate("admin-results")}>ผลสอบ</Button>
+      <Button icon="users" variant={page === "admin-final-ids" ? undefined : "outline"} onClick={() => navigate("admin-final-ids")}>เลขประจำตัว Final</Button>
     </nav>
     {children}
   </div>;
@@ -1082,7 +1100,9 @@ function App() {
   const [progressionResultsPublished, setProgressionResultsPublished] = useState(false);
   const [ownedResultState, setOwnedResultState] = useState(null);
   const adminPage = page.startsWith('admin-');
-  const adminCollectionPage = ['admin-home', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
+  const [adminUpdatedAt, setAdminUpdatedAt] = useState(null);
+  const [reviewPending, setReviewPending] = useState(null);
+  const adminCollectionPage = ['admin-list', 'admin-home', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
   const applicationEndpoint = adminPage ? (adminCollectionPage ? '/api/admin/applications' : '') : '/api/applications/mine';
   const authUserId = authProfile?.id;
 
@@ -1098,6 +1118,7 @@ function App() {
     if (!signal?.aborted && requestId > applicationDataRequests.current.applied) {
       applicationDataRequests.current.applied = requestId;
       setApplications(savedApplications);
+      if (applicationEndpoint === "/api/admin/applications") setAdminUpdatedAt(new Date());
     }
     return savedApplications;
   }, [authUserId, applicationEndpoint]);
@@ -1349,7 +1370,7 @@ function App() {
         ? "check-status"
         : nextPage;
     const switchingCompetition = resolvedPage === "admin-round" && competitionId !== selectedAdminCompetitionId;
-    if (catalogPage && catalogDirty && (resolvedPage !== page || switchingCompetition) && !await confirmAction({ title: 'ออกจากหน้านี้?', message: 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก', confirmLabel: 'ออกจากหน้า', tone: 'danger' })) return;
+    if (catalogPage && catalogDirty && (resolvedPage !== page || switchingCompetition) && !await confirmAction({ title: 'ออกจากหน้านี้?', message: 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก', confirmLabel: 'ออกจากหน้า', tone: 'danger' })) return false;
     if (resolvedPage !== "edit-application") {
       setPublicEditApplication(null);
       setPublicEditCredentials(null);
@@ -2630,10 +2651,11 @@ function App() {
             demoProfile={demoGoogleProfile}
           />
         );
+      case "admin-list":
       case "admin-home":
-        return <AdminHomePage applications={applications} examCatalog={effectiveExamCatalog} resultWorkflows={resultWorkflows} navigate={navigate} resultPublished={resultPublished} backendEnabled={BACKEND_ENABLED} />;
+        return <AdminHomePage expanded={page === "admin-list"} updatedAt={adminUpdatedAt} applications={applications} examCatalog={effectiveExamCatalog} resultWorkflows={resultWorkflows} navigate={navigate} resultPublished={resultPublished} backendEnabled={BACKEND_ENABLED} />;
       case "admin-review":
-        return <AdminReviewPage key={`${adminReviewNavigation.revision}:${activeApplicationId}`} sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} onApprove={approveApplication} onReject={rejectApplication} onDelete={deleteAdminApplicationHandler} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} mutationVersion={reviewMutationVersion} />;
+        return <AdminReviewPage onPendingChange={setReviewPending} key={`${adminReviewNavigation.revision}:${activeApplicationId}`} sourceFilter={adminReviewNavigation.source} statusFilter={adminReviewNavigation.status} backendEnabled={BACKEND_ENABLED} onApprove={approveApplication} onReject={rejectApplication} onDelete={deleteAdminApplicationHandler} onSlipIssue={notifySlipIssue} notify={notify} navigate={navigate} activeApplicationId={activeApplicationId} mutationVersion={reviewMutationVersion} />;
       case "admin-application-edit":
         return loadedAdminEdit?.application
           ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
@@ -2704,6 +2726,7 @@ function App() {
     applications={applications}
     competitionCatalog={competitionCatalog}
     selectedAdminCompetitionId={selectedAdminCompetitionId}
+    reviewPending={reviewPending}
     adminReviewSourceFilter={adminReviewNavigation.source}
     adminReviewStatusFilter={adminReviewNavigation.status}
     navigate={navigate}

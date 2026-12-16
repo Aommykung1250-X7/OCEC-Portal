@@ -593,6 +593,10 @@ if (!testUrl) {
       approvedMockRow[6] = 'ส่งแล้ว';
       approvedMockRow[8] = 'ติดตามอีเมล';
       await getPool().query("UPDATE applicants SET contact_phone='0899999999' WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)", [draft.id]);
+      const bySchool = await addFilteredApplicationsToMockSheet({ ...selection, search: ' outage test school ' });
+      assert.equal(bySchool.selected, 1);
+      assert.equal(bySchool.updated, 1);
+      assert.equal(bySchool.inserted, 0);
       const secondMock = await addFilteredApplicationsToMockSheet(selection);
       assert.equal(secondMock.inserted, 0);
       assert.equal(secondMock.updated, 3);

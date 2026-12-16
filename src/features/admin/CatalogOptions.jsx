@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { isOnlineCenter } from "../../centers.js";
 import { Button, Icon } from "../../components/ui/index.jsx";
 import { AdminFormOptionAccordion, CenterCatalogContent } from "./CatalogResources.jsx";
@@ -50,27 +49,12 @@ export function CatalogOptions({
   saveCatalogOptions,
   catalogSaveState,
 }) {
-  const optionsRef = useRef(null);
   const selectedHeatAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInHeatForm);
   const selectedFinalAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInFinalForm);
   const paymentCategoryLabel = (category) => category === "president" ? "บัญชีประธาน" : "บัญชีอื่น";
 
   return (
-    <section ref={optionsRef} className="admin-form-options-accordions grid min-w-0 gap-3" aria-label="ตัวเลือกในแบบฟอร์มสมัคร">
-      <nav className="surface admin-import-tabs" aria-label="ทางลัดตัวเลือกในแบบฟอร์ม">
-        {[
-          ["payment-accounts-settings", "บัญชีรับชำระเงิน"],
-          ["center-catalog-settings", "ศูนย์สอบกลาง"],
-          ["past-paper-settings", "ข้อสอบเก่าและราคา"],
-          ["competition-catalog-settings", "รายการสอบทั้งหมด"],
-        ].map(([id, label]) => <Button key={id} variant="outline" onClick={() => {
-          const panel = optionsRef.current?.querySelector("#" + id);
-          if (!panel) return;
-          panel.open = true;
-          panel.querySelector("summary")?.focus({ preventScroll: true });
-          panel.scrollIntoView({ block: "start" });
-        }}>{label}</Button>)}
-      </nav>
+    <section className="admin-form-options-accordions grid min-w-0 gap-3" aria-label="ตัวเลือกในแบบฟอร์มสมัคร">
       <AdminFormOptionAccordion
         id="payment-accounts-settings"
         title="บัญชีรับชำระเงิน"
@@ -206,6 +190,34 @@ export function CatalogOptions({
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion
+        id="center-catalog-settings"
+        title="ศูนย์สอบกลาง"
+        description="เพิ่มหรือนำเข้าศูนย์สอบ"
+        count={`${centerCatalog.length + (centerCatalog.some(isOnlineCenter) ? 0 : 1)} ศูนย์`}
+        panelClassName="centers-card"
+      >
+        <CenterCatalogContent
+          centerCatalog={centerCatalog}
+          centerFile={centerFile}
+          centerPreview={centerPreview}
+          excludeCenterIssues={excludeCenterIssues}
+          onSetExcludeCenterIssues={setExcludeCenterIssues}
+          onStageCenterFile={onStageCenterFile}
+          onApplyCenterImport={onApplyCenterImport}
+          onSaveCenterEdit={onSaveCenterEdit}
+          onUpdateCenter={onUpdateCenter}
+          onDeleteCenter={onDeleteCenter}
+          newCenterCode={newCenterCode}
+          onNewCenterCodeChange={setNewCenterCode}
+          newCenterName={newCenterName}
+          onNewCenterNameChange={setNewCenterName}
+          onAddCenter={onAddCenter}
+          centerPosterVersion={centerPosterVersion}
+          onCenterPosterVersionChange={onCenterPosterVersionChange}
+        />
+      </AdminFormOptionAccordion>
+
+      <AdminFormOptionAccordion
         id="past-paper-settings"
         title="ข้อสอบเก่าและราคา"
         description="ตั้งราคาและเปิดขาย"
@@ -298,34 +310,6 @@ export function CatalogOptions({
         <div className="admin-fee-foot mt-3.5 flex items-start gap-2 border-t border-[#edf0f5] pt-3 text-[10px] leading-[1.55] text-[#79869c]">
           <span>รายการ ราคา และสถานะจะบันทึกอัตโนมัติ</span>
         </div>
-      </AdminFormOptionAccordion>
-
-      <AdminFormOptionAccordion
-        id="center-catalog-settings"
-        title="ศูนย์สอบกลาง"
-        description="เพิ่มหรือนำเข้าศูนย์สอบ"
-        count={`${centerCatalog.length + (centerCatalog.some(isOnlineCenter) ? 0 : 1)} ศูนย์`}
-        panelClassName="centers-card"
-      >
-        <CenterCatalogContent
-          centerCatalog={centerCatalog}
-          centerFile={centerFile}
-          centerPreview={centerPreview}
-          excludeCenterIssues={excludeCenterIssues}
-          onSetExcludeCenterIssues={setExcludeCenterIssues}
-          onStageCenterFile={onStageCenterFile}
-          onApplyCenterImport={onApplyCenterImport}
-          onSaveCenterEdit={onSaveCenterEdit}
-          onUpdateCenter={onUpdateCenter}
-          onDeleteCenter={onDeleteCenter}
-          newCenterCode={newCenterCode}
-          onNewCenterCodeChange={setNewCenterCode}
-          newCenterName={newCenterName}
-          onNewCenterNameChange={setNewCenterName}
-          onAddCenter={onAddCenter}
-          centerPosterVersion={centerPosterVersion}
-          onCenterPosterVersionChange={onCenterPosterVersionChange}
-        />
       </AdminFormOptionAccordion>
 
       <AdminFormOptionAccordion

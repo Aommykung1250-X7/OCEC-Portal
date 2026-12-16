@@ -1,3 +1,4 @@
+import { examLogo } from "./adminReport.js";
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
@@ -718,7 +719,7 @@ export function AdminRoundPage({
   return (
     <div className="page-stack">
       <PageHeading
-        title="จัดการรายการสอบ"
+        title="จัดการรายการสอบ" description="ตั้งค่ากำหนดการ ค่าสมัคร และศูนย์สอบของแต่ละรอบ"
         action={
           <div className="flex flex-wrap items-center gap-2">
             {catalogSaveState?.status === "conflict" ? (
@@ -739,7 +740,7 @@ export function AdminRoundPage({
 
       {/* Yearly Competition Selector Bar */}
       {yearlyGroups.length > 0 ? (
-        <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#e2e8f4] bg-white p-3 shadow-portal-card" aria-label="เลือกรายการสอบและปีการศึกษา">
+        <section className="admin-round-picker" aria-label="เลือกรายการสอบและปีการศึกษา">
           <label className="admin-round-year">ปีการศึกษา
             <select value={groupYear} onChange={event => {
               const year = event.target.value;
@@ -767,7 +768,8 @@ export function AdminRoundPage({
                     : "border-[#dce4f5] bg-[#f8fafe] text-[#0f1b44] hover:border-[#1d39a8] hover:bg-[#eef3fc]"
                 }`}
               >
-                {group.short} · {group.year}
+                {examLogo(group.competitionId) && <img src={examLogo(group.competitionId)} alt="" />}
+                <span>{group.short} · {group.year}</span>
               </button>
             );
           })}
@@ -788,7 +790,7 @@ export function AdminRoundPage({
       {/* Active Competition + Year Workspace */}
       {activeGroup ? (
         <section className="grid gap-4" aria-label={`จัดการรอบสอบ ${activeGroup.short} ปี ${activeGroup.year}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e2e8f4] bg-white px-5 py-4 shadow-portal-card">
+          <div className="admin-round-heading flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="m-0 mt-1 text-xl font-bold text-[#0f1b44]">
                 {activeGroup.short} · {activeGroup.year} <span className="text-sm font-medium text-[#5a6782]">({activeGroup.name})</span>
@@ -814,7 +816,7 @@ export function AdminRoundPage({
           </div>
 
           {/* Separate Cards for Heat, Final, Final X */}
-          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="admin-round-cards">
             {activeGroup.rounds.map((exam) => {
               const roundType = getExamRoundType(exam);
               const lifecycle = exam.lifecycle || computeRoundLifecycle(exam);
@@ -861,6 +863,12 @@ export function AdminRoundPage({
                         <dt className="text-[#5a6782]">วันสอบ</dt>
                         <dd className="m-0 text-right font-semibold text-[#0f1b44]">
                           {exam.examDate ? formatThaiDate(exam.examDate) : "ยังไม่กำหนด"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-[#5a6782]">เวลาสอบ</dt>
+                        <dd className="m-0 text-right font-semibold text-[#0f1b44]">
+                          {[exam.examStartTime, exam.examEndTime].filter(Boolean).map(time => time.slice(0, 5)).join(" – ") || "ยังไม่กำหนด"}
                         </dd>
                       </div>
                       {roundType === "HEAT" ? (
@@ -927,7 +935,7 @@ export function AdminRoundPage({
                   <div className="grid gap-2 border-t border-[#e8eef8] pt-3">
                     <div className="flex flex-wrap gap-2">
                       <Button
-                        variant={isEditingThis ? "primary" : "outline"}
+                        variant={isEditingThis ? "outline" : "primary"}
                         icon="edit"
                         className="flex-1"
                         onClick={() => (isEditingThis ? closeRoundEditor() : openRoundEditor(exam))}
