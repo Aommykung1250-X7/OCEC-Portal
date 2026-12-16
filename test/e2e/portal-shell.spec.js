@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { nextApplicationStep } from './application-steps.js';
-import { closeFixtures, withExamDates, withHeatYear } from './fixtures.js';
+import { closeFixtures, createSchoolFinalFixture, withExamDates, withHeatYear } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
@@ -431,4 +431,59 @@ test('admin import keeps scope across tabs and provides workbook templates', asy
   await expect(resultTargets).toHaveValue('bbb-heat-2569');
   await competition.selectOption('hkico');
   await expect(resultTargets).toHaveValue('');
+});
+
+test('admin import animates menu and tab changes and respects reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
+  await page.getByRole('link', { name: 'นำเข้าข้อมูลสอบ', exact: true }).click();
+  const workspace = page.locator('.admin-import-workspace');
+  await expect(workspace).toHaveCSS('animation-name', 'adminArrive');
+  await expect(workspace).toHaveCSS('animation-duration', '0.36s');
+  await expect(workspace.getByText('จับคู่ด้วยเลขประจำตัวสอบ')).toBeVisible();
+  await expect(workspace.getByText('AWARD', { exact: true })).toBeVisible();
+  await workspace.getByRole('button', { name: 'เลขประจำตัว Final' }).click();
+  await expect(workspace.getByText('จับคู่ด้วยชื่อผู้สมัครและโรงเรียน')).toBeVisible();
+  await expect(workspace.getByText('AWARD', { exact: true })).toHaveCount(0);
+  await expect(workspace).toHaveCSS('animation-name', 'adminArrive');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await workspace.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
+  await expect(workspace).toHaveCSS('animation-name', 'none');
+});
+
+test('admin import saves CSV drafts, filters unmatched rows and blocks both commit actions', async ({ page }) => {
+  const fixture = await createSchoolFinalFixture();
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/results&testPersona=admin');
+  const workspace = page.locator('.admin-import-workspace');
+  const upload = workspace.getByLabel('นำเข้าไฟล์', { exact: true });
+  const header = 'CANDIDATE NO,GRADE,SCHOOL NAME,CANDIDATE NAME';
+  await expect(upload).toBeDisabled();
+  await workspace.getByLabel('เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ').selectOption(fixture.roundId);
+  await upload.setInputFiles({
+    name: 'results.csv', mimeType: 'text/csv',
+    buffer: Buffer.from(header + ',AWARD\n91001,PRIMARY 1,Example School,Test User,1ST AWARD'),
+  });
+  await expect(workspace.getByText('Test User')).toBeVisible();
+  await workspace.getByRole('button', { name: 'จับคู่แล้ว 0' }).click();
+  await expect(workspace.getByText('Test User')).toHaveCount(0);
+  await workspace.getByRole('button', { name: 'ต้องตรวจ 1' }).click();
+  await expect(workspace.getByText('Test User')).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'ประกาศผลสอบ' })).toBeDisabled();
+  await workspace.getByRole('button', { name: 'ตรวจรายการ' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'ปิดหน้าต่าง', exact: true }).click();
+  await workspace.getByRole('button', { name: 'เลขประจำตัว Final' }).click();
+  await workspace.getByLabel('เลือกรายการสอบและรอบ Final').selectOption(fixture.roundId);
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles({
+    name: 'numbers.csv', mimeType: 'text/csv',
+    buffer: Buffer.from([header, ...Array.from({ length: 13 }, (_, i) =>
+      `${92001 + i},PRIMARY 1,Example School,Final User ${i + 1}`)].join('\n')),
+  });
+  await expect(workspace.getByText('Final User 1', { exact: true })).toBeVisible();
+  await workspace.getByRole('button', { name: 'ถัดไป' }).click();
+  await expect(workspace.getByText('Final User 13')).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'บันทึกเลขประจำตัวสอบ' })).toBeDisabled();
+  await workspace.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
+  await expect(workspace.getByText('Test User')).toBeVisible();
 });

@@ -303,6 +303,8 @@ export function AdminShell(props) {
       : clearFilters,
     page: 0,
   }));
+  const contentKey = page === 'admin-review' && activeApplicationId ? drawerOrigin
+    : page === 'admin-round' ? page + props.selectedAdminCompetitionId : page;
   const overview = ['admin-home', 'admin-list', 'admin-review'].includes(page);
   const [queueCount, setQueueCount] = useState(null);
 
@@ -424,7 +426,7 @@ export function AdminShell(props) {
             </Dialog>
           )}
         </div>
-        <main id="main-content" tabIndex="-1" inert={menuOpen}>
+        <main key={contentKey} id="main-content" tabIndex="-1" inert={menuOpen}>
           {children}
           <footer className="page-footer">
             <span>© 2026 OCEC Portal</span>
