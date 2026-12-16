@@ -44,14 +44,16 @@ async function expectUploadLayout(upload) {
   expect(action.y).toBeGreaterThanOrEqual(copy.y + copy.height - 1);
 }
 
-test('admin dashboard keeps every shortcut inside the mobile viewport', async ({ page }, testInfo) => {
+test('admin dashboard keeps the application trend visible on mobile without the old summary', async ({ page }, testInfo) => {
   await signIn(page, 'admin', '/portal-admin/dashboard');
-  const intro = page.locator('.admin-home-intro');
-  const shortcuts = intro.getByRole('navigation', { name: 'ทางลัดสำหรับผู้ดูแลระบบ' });
-  await expect(shortcuts.getByRole('link')).toHaveCount(5);
-  await verifyMobileWidths(page, testInfo, intro, 'admin-dashboard', async (width) => {
-    const last = await shortcuts.getByRole('link', { name: 'คิวระบบ' }).boundingBox();
-    expect(last.x + last.width).toBeLessThanOrEqual(width);
+  const trend = page.locator('.trend');
+  await expect(trend.getByRole('heading', { name: 'แนวโน้มการสมัคร' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'ทางลัดสำหรับผู้ดูแลระบบ' })).toHaveCount(0);
+  for (const name of ['สถานะใบสมัคร', 'รายการที่ต้องดำเนินการ', 'สถานะรับสมัคร']) {
+    await expect(page.getByRole('heading', { name, exact: true })).toHaveCount(0);
+  }
+  await verifyMobileWidths(page, testInfo, trend, 'admin-dashboard', async () => {
+    await expect(trend.locator('.curves')).toBeVisible();
   });
 });
 

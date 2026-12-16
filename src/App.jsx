@@ -1087,9 +1087,9 @@ function App() {
   }, [page, activeApplicationId, authProfile?.isAdmin]);
 
   useEffect(() => {
-    if (!BACKEND_ENABLED || !authProfile?.isAdmin || !['admin-home', 'admin-results'].includes(page)) return undefined;
+    if (!BACKEND_ENABLED || !authProfile?.isAdmin || page !== 'admin-results') return undefined;
     const controller = new AbortController();
-    fetch(page === 'admin-home' ? '/api/admin/results?summary=true' : '/api/admin/results', { signal: controller.signal, credentials: 'same-origin' })
+    fetch('/api/admin/results', { signal: controller.signal, credentials: 'same-origin' })
       .then(async (response) => {
         if (!response.ok) throw new Error('ไม่สามารถโหลดข้อมูลผลสอบได้');
         const { workflows } = await response.json();
@@ -2582,9 +2582,7 @@ function App() {
             updatedAt={adminUpdatedAt}
             applications={applications}
             examCatalog={effectiveExamCatalog}
-            resultWorkflows={resultWorkflows}
             navigate={navigate}
-            resultPublished={resultPublished}
             backendEnabled={BACKEND_ENABLED}
             onApprove={approveApplication}
             onReject={rejectApplication}

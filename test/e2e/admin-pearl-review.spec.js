@@ -109,8 +109,9 @@ test('admin login and sidebar display OCEC logo and Pearl & Cobalt styling acros
   expect(collapsedWrapBox.x).toBeGreaterThanOrEqual(0);
   await expectNoHorizontalOverflow(page);
 
-  const navActiveBg = await page.locator('.admin-home-nav a.active').evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(navActiveBg).toBe('rgb(29, 57, 168)');
+  const dashboardLink = sidebar.getByRole('link', { name: 'ภาพรวมผู้ดูแลระบบ', exact: true });
+  await expect(dashboardLink).toHaveAttribute('aria-current', 'page');
+  await expect(sidebar.getByRole('button', { name: /เมนูรายการสอบ/ })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'ขยายแถบเมนู' }).click();
   const expandedWrapBox = await sidebar.locator('.admin-brand-logo-wrap').boundingBox();

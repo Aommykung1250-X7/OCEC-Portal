@@ -38,10 +38,8 @@ function Navigation(props) {
     download,
   } = props;
   const [reports, setReports] = useState(false);
-  const [rounds, setRounds] = useState(false);
   useEffect(() => {
     if (!expanded || menuOpen) setReports(false);
-    setRounds(false);
   }, [menuOpen, expanded]);
 
   const isDrawerOpen = page === 'admin-review' && Boolean(activeApplicationId);
@@ -69,16 +67,6 @@ function Navigation(props) {
       <span>{label}</span>
       {id === 'admin-review' && pending != null && <b>{pending}</b>}
     </a>
-  );
-  const groupToggle = (label, open, set, cls = '') => (
-    <button
-      className={'branch-toggle ' + cls}
-      aria-label={(open ? 'ยุบ' : 'ขยาย') + 'เมนู' + label}
-      aria-expanded={open}
-      onClick={() => set(!open)}
-    >
-      <ChevronDown size={15} />
-    </button>
   );
   return (
     <>
@@ -116,23 +104,9 @@ function Navigation(props) {
             () => openList({ status: 'pending' }),
           )}
           <p>จัดการการสอบ</p>
-          {menu.map(([id, label, Glyph]) => (id === 'admin-round' ? (
-            <div key={id}>
-              <div className="branch">
-                {link(id, label, Glyph)}
-                {groupToggle('รายการสอบ', rounds, setRounds)}
-              </div>
-              {rounds && (
-                <div className="sub">
-                  {competitionCatalog.map((c) => (
-                    <button key={c.id} onClick={() => navigate('admin-round', '', c.id)}>
-                      {c.short || c.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : link(id, label, Glyph, page === id || (id === 'admin-results' && page === 'admin-final-ids'))))}
+          {menu.map(([id, label, Glyph]) => link(
+            id, label, Glyph, page === id || (id === 'admin-results' && page === 'admin-final-ids'),
+          ))}
           <p>รายงาน</p>
           <button
             className="nav-item"

@@ -2323,10 +2323,6 @@ textarea {
 .portal-admin .sidebar nav { padding-inline: 12px; }
 .portal-admin .sidebar .nav-item { text-decoration: none; font-size: 14px; gap: 11px; height: auto; min-height: 44px; line-height: 1.45; text-align: left; }
 .portal-admin .brand .admin-brand-logo-img { max-width: none; height: auto; object-fit: initial; }
-.portal-admin .branch { display: flex; align-items: center; }
-.portal-admin .branch a { flex: 1; padding-right: 6px; }
-.portal-admin .branch-toggle { width: 30px; height: 38px; color: #536684; }
-.portal-admin .branch-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .portal-admin .sub button[aria-current] { background: #edf3ff; color: #1756ec; }
 .portal-admin .sub button { width: 100%; }
 .portal-admin header { z-index: 28; }
@@ -2334,8 +2330,6 @@ textarea {
 .portal-admin .profile > span:nth-child(2) { max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .portal-admin .profile-avatar { background: #e2ecff; color: var(--accent); }
 .portal-admin .popover { overflow-wrap: anywhere; max-width: calc(100vw - 28px); }
-.portal-admin .admin-home-intro { margin-top: 22px; }
-.portal-admin .admin-home-nav { flex-wrap: wrap; }
 .portal-admin .report-scroll { overflow: auto; }
 .portal-admin .report-scroll table { min-width: 0; }
 .portal-admin .report-scroll :is(.who, .exam) { white-space: normal; overflow-wrap: anywhere; }
@@ -2768,7 +2762,6 @@ textarea {
 @media (min-width: 961px) {
   .portal-admin.compact-admin { --rail-width: 82px; }
   .portal-admin.compact-admin .brand { justify-content: center; }
-  .portal-admin.compact-admin .branch-toggle { display: none; }
   .portal-admin.compact-admin .branch a { padding-right: 14px; }
   .portal-admin.compact-admin .sidebar .nav-item { gap: 0; }
 }
@@ -2802,7 +2795,6 @@ textarea {
   .portal-admin .admin-round-modal-foot { padding-inline: 16px; }
   .portal-admin .admin-round-modal-actions { width: 100%; }
   .portal-admin .admin-round-modal-actions .button { flex: 1 1 auto; }
-  .portal-admin .admin-home-nav a { padding-inline: 10px; }
 }
 @keyframes adminDraw {
   from {
@@ -2897,7 +2889,7 @@ textarea {
   .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
   .page-description { display: block; margin: 0; font-size: 13px; color: #50627e; }
   .import-year { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: white; color: #41587d; border: 1px solid #d8e2f1; border-radius: 12px; }
-  .import-year select { min-height: 42px; width: auto; padding: 0 6px; font-weight: 650; border: none; color: inherit; background: transparent; appearance: auto; }
+  .import-year select { min-height: 42px; width: auto; padding: 0 25px 0 0; font-weight: 650; border: none; color: inherit; background: transparent; appearance: none; }
   .import-panel, .import-review { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
   .import-panel { padding: 6px 23px 22px; overflow: visible; border-radius: 18px; }
   .admin-import-tabs { display: flex; gap: 26px; border: 0; border-radius: 0; padding: 0; border-bottom: 1px solid var(--outline); }
@@ -2913,7 +2905,9 @@ textarea {
   .import-settings, .import-file { display: flex; flex-direction: column; min-width: 0; gap: 16px; }
   .exam-import-filters { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); margin: 0; }
   .exam-import-filters label { min-width: 0; }
-  .exam-import-filters select { padding: 4px 8px; min-width: 0; min-height: 36px; border-radius: 8px; appearance: auto; text-overflow: ellipsis; }
+  .import-year, .import-select { position: relative; }
+  .import-chevron { position: absolute; top: 50%; right: 13px; translate: 0 -50%; color: #50627e; pointer-events: none; }
+  .exam-import-filters select { padding: 4px 33px 4px 10px; min-width: 0; min-height: 36px; border-radius: 8px; appearance: none; text-overflow: ellipsis; }
   .selected-exam { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-top: auto; min-height: 68px; border-radius: 14px; background: #f5f8fd; color: #50627e; font-size: 13px; }
   .selected-exam img { width: 46px; height: 42px; object-fit: contain; }
   .selected-exam strong { color: var(--ink); font-size: 14px; }
@@ -2963,7 +2957,8 @@ textarea {
     .page-heading h1 { font-size: 22px; }
     .page-description { display: none; }
     .import-year { padding-inline: 7px; gap: 2px; }
-    .import-year select { font-size: 12px; padding-inline: 2px; min-height: 36px; }
+    .import-year .import-chevron { right: 9px; }
+    .import-year select { font-size: 12px; padding-inline: 2px 23px; min-height: 36px; }
     .import-panel { padding: 4px 14px 16px; gap: 15px; }
     .admin-import-tabs { gap: 12px; }
     .admin-import-tabs button { font-size: 14px; gap: 5px; padding: 0 3px; min-height: 48px; }

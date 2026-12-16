@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, Download, FileCheck2, FileSpreadsheet,
+  CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, FileCheck2, FileSpreadsheet,
   GraduationCap, Medal, UploadCloud,
 } from 'lucide-react';
 import { PageHeading } from '../../components/ui/index.jsx';
@@ -125,6 +125,7 @@ export function AdminExamImport({
           <option value="">ทุกปี</option>
           {years.map(year => <option key={year} value={year}>ปี {year}</option>)}
         </select>
+        <ChevronDown className="import-chevron" size={15} aria-hidden="true" />
       </label>} />
     <section className="surface import-panel">
       <nav aria-label="นำเข้าข้อมูลสอบ" className="admin-import-tabs">
@@ -135,20 +136,26 @@ export function AdminExamImport({
         <div className="import-settings">
           <div className="exam-import-filters">
             <label>รายการสอบ
-              <select value={scope.competitionId} disabled={busy} onChange={e => change({ competitionId: e.target.value })}>
-                <option value="">ทุกรายการสอบ</option>
-                {[...exams].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-              </select>
+              <span className="import-select">
+                <select value={scope.competitionId} disabled={busy} onChange={e => change({ competitionId: e.target.value })}>
+                  <option value="">ทุกรายการสอบ</option>
+                  {[...exams].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+                </select>
+                <ChevronDown className="import-chevron" size={15} aria-hidden="true" />
+              </span>
             </label>
             <label>รอบสอบ
-              <select aria-label={final ? 'เลือกรายการสอบและรอบ Final' : 'เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ'}
-                value={target?.id || ''} disabled={busy || !options.length}
-                onChange={e => change({ [final ? 'finalRound' : 'resultRound']: e.target.value })}>
-                <option value="">เลือกรอบสอบ</option>
-                {options.map(round => <option key={round.id} value={round.id}>
-                  {optionLabel(round)}
-                </option>)}
-              </select>
+              <span className="import-select">
+                <select aria-label={final ? 'เลือกรายการสอบและรอบ Final' : 'เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ'}
+                  value={target?.id || ''} disabled={busy || !options.length}
+                  onChange={e => change({ [final ? 'finalRound' : 'resultRound']: e.target.value })}>
+                  <option value="">เลือกรอบสอบ</option>
+                  {options.map(round => <option key={round.id} value={round.id}>
+                    {optionLabel(round)}
+                  </option>)}
+                </select>
+                <ChevronDown className="import-chevron" size={15} aria-hidden="true" />
+              </span>
             </label>
           </div>
           <div className="selected-exam" role="status">

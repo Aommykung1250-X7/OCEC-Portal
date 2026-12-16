@@ -1,7 +1,6 @@
 import { useContext, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Download } from 'lucide-react';
 import { formatGregorianCompetitionYear } from '../../competitionDisplay.js';
-import { AdminTasks } from './AdminTasks.jsx';
 import { Metrics, Trend, Breakdown } from './AdminCharts.jsx';
 import { Applications, Choose, Dialog } from './AdminRecords.jsx';
 import { AdminReviewDrawer } from './AdminReviewDrawer.jsx';
@@ -164,7 +163,6 @@ export function AdminHomePage(props) {
           />
         ) : null}
       </div>
-      {!expanded && <AdminTasks {...props} applications={rows} />}
     </div>
   );
 }
