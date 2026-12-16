@@ -1958,6 +1958,7 @@ textarea {
 .portal-admin .report-scroll table { min-width: 0; }
 .portal-admin .report-scroll :is(.who, .exam) { white-space: normal; overflow-wrap: anywhere; }
 .portal-admin .who small { max-width: 240px; font-size: 11px; }
+.portal-admin .review-status-avatar-rejected,
 .portal-admin .badge.rejected { color: #aa2340; background: #ffe9ef; }
 .portal-admin .report-scroll th { text-align: left; }
 .portal-admin .admin-design .select select { min-height: 0; }

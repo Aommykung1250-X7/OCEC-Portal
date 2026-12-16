@@ -55,5 +55,7 @@ test('integration activity distinguishes Drive, Bucket and Sheets jobs and count
   await expect(page.getByText('ส่งไฟล์ไป Google Drive · กำลังดำเนินการ', { exact: true })).toBeVisible();
   await expect(page.getByText('ลบไฟล์พักจาก Bucket · ดำเนินการไม่สำเร็จ', { exact: true })).toBeVisible();
   await expect(page.getByText('ซิงก์ Google Sheets · ดำเนินการสำเร็จ', { exact: true })).toBeVisible();
-  await expect(page.locator('.sheets-last-sync').getByText('2 งาน', { exact: true })).toBeVisible();
+  const stats = page.getByRole('article');
+  await expect(stats.filter({ hasText: 'งานที่รอดำเนินการ' }).locator('strong')).toHaveText('1');
+  await expect(stats.filter({ hasText: 'งานที่ต้องตรวจสอบ' }).locator('strong')).toHaveText('1');
 });

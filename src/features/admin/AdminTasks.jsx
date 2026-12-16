@@ -5,10 +5,9 @@ import { routeUrlFor } from "../../routes.js";
 import { getApplicationCompetitionFormat } from "../applications/applicationUtils.js";
 
 export function AdminTasks({ applications, examCatalog, resultWorkflows, navigate, resultPublished }) {
-  const pendingPaymentsFor = (item) => (item.paymentRecords || []).filter((payment) => payment.status === "pending");
-  const pendingApps = applications.filter((item) => item.status === "pending" || pendingPaymentsFor(item).length);
+  const pendingApps = applications.filter((item) => item.status === "pending");
   const confirmedApps = applications.filter((item) => item.status === "confirmed");
-  const finalApps = applications.filter((item) => item.kind === "Final");
+  const finalApps = applications.filter((item) => item.kind === "Final" && item.status !== "rejected");
   const issueApps = applications.filter((item) => item.slipIssue);
   const resultIssueCount = Object.values(resultWorkflows || {}).reduce((count, workflow) => count
     + (workflow.issueCount ?? ((workflow.rows || []).filter((row) => row.matchStatus !== "matched").length || Number(Boolean(workflow.hasConflict && !workflow.conflictResolved)))), 0);
@@ -29,7 +28,7 @@ export function AdminTasks({ applications, examCatalog, resultWorkflows, navigat
     groups[year].open += item.isOpen ? 1 : 0;
     return groups;
   }, {})).sort((left, right) => compareCompetitionYearsDescending(left.year, right.year));
-  const pendingStatusCount = applications.filter((item) => item.status === "pending").length;
+  const pendingStatusCount = pendingApps.length;
   const otherStatusCount = Math.max(0, applications.length - confirmedApps.length - pendingStatusCount);
   const confirmedSlice = applications.length ? confirmedApps.length / applications.length * 100 : 0;
   const pendingSlice = applications.length ? pendingStatusCount / applications.length * 100 : 0;

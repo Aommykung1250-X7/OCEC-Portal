@@ -1,3 +1,25 @@
+import { createHash } from 'node:crypto';
+import { expect } from '@playwright/test';
+
+export async function registrationFile(request, kind, bytes) {
+  const file = { fileName: kind + '.png', mimeType: 'image/png' };
+  if (process.env.PORTAL_STAGED_UPLOADS_ENABLED !== 'true') {
+    return { ...file, dataBase64: bytes.toString('base64') };
+  }
+  const issued = await request.post('/api/uploads/staged', {
+    data: {
+      purpose: 'registration', kind, ...file,
+      byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+    },
+  });
+  expect(issued.status(), await issued.text()).toBe(200);
+  const grant = await issued.json();
+  expect(grant.url).toMatch(/^\/api\/uploads\/staged\/mock\//);
+  const uploaded = await request.put(grant.url, { headers: grant.headers, data: bytes });
+  expect(uploaded.status(), await uploaded.text()).toBe(204);
+  return { uploadId: grant.id };
+}
+
 export async function nextApplicationStep(page) {
   await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
 }

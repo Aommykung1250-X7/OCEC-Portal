@@ -9,7 +9,7 @@ import { formatGregorianCompetitionYear } from '../../competitionDisplay.js';
 import { routeUrlFor } from '../../routes.js';
 import bear from '../../public-theme/assets/guide.webp';
 import { Dialog } from './AdminRecords.jsx';
-import { clearFilters, examLogo } from './adminReport.js';
+import { clearFilters, examLogo, reviewFilters, reviewStatus } from './adminReport.js';
 
 export const ReportContext = createContext(null);
 const menu = [
@@ -29,7 +29,7 @@ function ReviewTree({ navigate, page, adminReviewSourceFilter, adminReviewStatus
           {label}<ChevronDown size={15} />
         </button>
         {groups[source] && <div id={'admin-review-' + source + '-items'} className="sub">
-          {[['all', 'ทั้งหมด'], ['pending', 'รอตรวจสอบ'], ['confirmed', 'ยืนยันแล้ว']].map(([status, text]) =>
+          {Object.entries(reviewFilters).map(([status, text]) =>
             <button key={status} aria-current={page === 'admin-review' && adminReviewSourceFilter === source && adminReviewStatusFilter === status ? 'page' : undefined}
               onClick={() => navigate('admin-review', '', '', source, { reviewStatus: status })}>{text}</button>)}
         </div>}
@@ -184,8 +184,8 @@ export function AdminShell(props) {
       .catch(() => { if (!controller.signal.aborted) setQueueCount(null); });
     return () => controller.abort();
   }, [collection, page]);
-  const pending = page === 'admin-review' ? reviewPending : !collection ? queueCount : applications.filter(item =>
-    item.status === 'pending' || item.paymentRecords?.some(payment => payment.status === 'pending')).length;
+  const pending = page === 'admin-review' ? reviewPending : !collection ? queueCount :
+    applications.filter(item => reviewStatus(item) === 'pending').length;
   const openList = async (filters, allYears = false) => {
     if (await navigate('admin-list', '') === false) return;
     update({ year: allYears ? '' : report.year, filters: { ...clearFilters, ...filters }, page: 0 });

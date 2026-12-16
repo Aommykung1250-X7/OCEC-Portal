@@ -88,6 +88,7 @@ jobs:
           test/e2e/admin-slip-approval.spec.js
           test/e2e/admin-catalog-conflict.spec.js
           test/e2e/admin-review-updates.spec.js
+          test/e2e/google-workspace-connection.spec.js
       - name: Run staged-upload review updates and school drafts in isolation
         env:
           PORTAL_STAGED_UPLOADS_ENABLED: 'true'
@@ -95,3 +96,4 @@ jobs:
           bucket_dir=$(mktemp -d)
           trap 'rm -rf -- "$bucket_dir"' EXIT
           PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/admin-review-updates.spec.js test/e2e/school-draft-photos.spec.js
+          PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/final-packages.spec.js test/e2e/final-shirts.spec.js

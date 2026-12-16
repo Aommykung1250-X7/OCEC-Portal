@@ -11,6 +11,7 @@ import {
   getApplicationRoundType,
 } from "../applications/applicationUtils.js";
 import { DemoTransferSlip, ReviewRejectDialog, ReviewSlipDialog } from "./ReviewDialogs.jsx";
+import { reviewFilters, reviewStatus } from "./adminReport.js";
 import { useAdminReviewQueue } from "./useAdminReviewQueue.js";
 
 function getAdminReviewExamLabel(item) {
@@ -21,6 +22,18 @@ function getAdminReviewExamLabel(item) {
   const format = getApplicationFormatSummary(item);
 
   return `${title} · ${format}`;
+}
+
+function ReviewStatusIcon({ item }) {
+  const status = reviewStatus(item);
+  const label = status === "issue" ? "ต้องตรวจสอบ: " + item.slipIssue
+    : status === "confirmed" ? "ยืนยันใบสมัคร"
+    : status === "rejected" ? "ไม่อนุมัติ"
+    : item.hasPendingPayment ? "มีรายการชำระเงินรอตรวจสอบ" : "บันทึกใบสมัคร";
+  const icon = { confirmed: "check", rejected: "close", issue: "info", pending: "clock" };
+  return <span className={`review-status-avatar review-status-avatar-${status}`} title={label} aria-label={label}>
+    <Icon name={icon[status]} size={16} />
+  </span>;
 }
 
 function ReviewPagination({ page, pages, onPageChange }) {
@@ -78,7 +91,8 @@ export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusF
   const pendingAdditionalPayment = selected?.status === "confirmed" && selectedPayment?.status === "pending";
   const canApproveSlip = (selected?.status === "pending" || pendingAdditionalPayment) && !selected?.slipIssue && hasLoadedSlip;
   const sourceHeading = sourceFilter === "school" ? "สมัครแบบโรงเรียน" : sourceFilter === "self" ? "สมัครแบบบุคคล" : "ใบสมัครทั้งหมด";
-  const statusHeading = statusFilter === "pending" ? "รอตรวจสอบ" : statusFilter === "confirmed" ? "ยืนยันแล้ว" : "ทั้งหมด";
+  const statusHeading = reviewFilters[statusFilter];
+  const showPendingCount = statusFilter === "all" || statusFilter === "pending";
   const fmtMoney = (value) => `฿${Number(value || 0).toLocaleString()}`;
   const firstName = selected?.nameParts?.firstName || selected?.studentInformation?.firstName || selected?.candidate?.trim().split(/\s+/)[0] || "";
   const lastName = selected?.nameParts?.lastName || selected?.studentInformation?.lastName || selected?.candidate?.trim().split(/\s+/).slice(1).join(" ") || "";
@@ -173,7 +187,7 @@ export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusF
               <h2 className="m-0 text-[16px] font-semibold text-[#0f1b44]">{sourceHeading}</h2>
               <p className="mb-0 mt-[3px] text-xs text-[#5a6782]">{statusHeading}{queue ? ` · ${queue.total} จาก ${queue.scopedTotal} รายการ` : ''}</p>
             </div>
-            {queue ? <span className="queue-pill grid h-[25px] min-w-[25px] place-items-center rounded-[7px] bg-[#fff4d9] px-1.5 text-xs font-bold text-[#8a5610]" title={`รอตรวจสอบ ${queue.pendingInScope} รายการ`}>{queue.pendingInScope}</span> : null}
+            {queue ? <span className="queue-pill grid h-[25px] min-w-[25px] place-items-center rounded-[7px] bg-[#fff4d9] px-1.5 text-xs font-bold text-[#8a5610]" title={showPendingCount ? `รอตรวจสอบ ${queue.pendingInScope} รายการ` : `${statusHeading} ${queue.total} รายการ`}>{showPendingCount ? queue.pendingInScope : queue.total}</span> : null}
           </div>
           <label className="input-with-icon review-search mx-[11px] mb-[9px]"><Icon name="search" /><input className="min-h-9 text-xs" value={search} maxLength={255} onChange={(event) => setSearch(event.target.value)} placeholder="ค้นหาชื่อ โรงเรียน หรือเลขประจำตัวสอบ" /></label>
           <div className="review-filter-selects grid-cols-1">
@@ -190,9 +204,7 @@ export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusF
           <div className="review-list grid max-h-[calc(11*82px)] overflow-y-auto overscroll-contain [scrollbar-width:thin]" aria-busy={!queue && !error}>
             {queue?.applications.map((item) => (
               <button className={`review-list-item flex min-h-[82px] w-full items-center gap-2 border-0 border-t border-[#e8eef8] bg-white px-[11px] py-[9px] text-left transition-colors hover:bg-[#f6f9ff] ${selectedId === item.id ? "review-list-selected" : ""}`} key={item.id} onClick={() => select(item.id)}>
-                <span className={`review-status-avatar ${item.status === "confirmed" && !item.hasPendingPayment ? "review-status-avatar-confirmed" : item.slipIssue ? "review-status-avatar-issue" : "review-status-avatar-pending"}`} title={item.hasPendingPayment ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"} aria-label={item.hasPendingPayment ? "มีรายการชำระเงินรอตรวจสอบ" : item.status === "confirmed" ? "ยืนยันใบสมัคร" : item.slipIssue ? `ต้องตรวจสอบ: ${item.slipIssue}` : "บันทึกใบสมัคร"}>
-                  <Icon name={item.status === "confirmed" && !item.hasPendingPayment ? "check" : item.slipIssue ? "info" : "clock"} size={16} />
-                </span>
+                <ReviewStatusIcon item={item} />
                 <span className="review-list-copy flex min-w-0 flex-1 flex-col gap-[3px]"><strong className="truncate text-[13px] text-[#0f1b44]">{item.candidate}</strong><small className="truncate text-xs text-[#5a6782]">{getAdminReviewExamLabel(item)}</small><small className="truncate text-xs text-[#5a6782]">{item.source === "school" ? "ส่งผ่านโรงเรียน" : "สมัครด้วยตนเอง"} · {(item.competitions || []).length} รายการ · {fmtMoney(item.totalPayment)}</small>{item.hasPendingPayment && item.status === "confirmed" ? <small className="review-list-payment-pending truncate text-xs font-bold text-[#8a5610]">ยอดชำระเพิ่มเติมอยู่ระหว่างตรวจสอบ</small> : null}</span>
               </button>
             ))}
@@ -305,7 +317,7 @@ export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusF
                 <div className="review-section-heading border-b border-[#e8eef8] pb-[9px]"><span className="review-section-icon review-section-icon-amber"><Icon name="image" size={16} /></span><div><strong>หลักฐานการชำระเงิน</strong><small>ตรวจสอบหลักฐานและยอดชำระเงิน</small></div></div>
                 <div className="review-fee-summary mt-[9px] grid grid-cols-3 gap-2 max-[480px]:grid-cols-2"><span className="flex min-h-[49px] min-w-0 flex-col items-start justify-center gap-1 rounded-lg border border-[#e2e8f4] bg-[#f8fafe] px-[9px] py-[7px] text-[11px] font-medium text-[#5a6782]">ค่าสมัคร <b className="whitespace-nowrap text-[12px] font-bold text-[#0f1b44]">{fmtMoney(selected.registrationFee)}</b></span><span className="flex min-h-[49px] min-w-0 flex-col items-start justify-center gap-1 rounded-lg border border-[#e2e8f4] bg-[#f8fafe] px-[9px] py-[7px] text-[11px] font-medium text-[#5a6782]">ข้อสอบเก่า <b className="whitespace-nowrap text-[12px] font-bold text-[#0f1b44]">{fmtMoney(selected.pastPapersTotal)}</b></span>{Number(selected.nonRefundableAdjustment || 0) > 0 ? <span className="flex min-h-[49px] min-w-0 flex-col items-start justify-center gap-1 rounded-lg border border-[#e2e8f4] bg-[#f8fafe] px-[9px] py-[7px] text-[11px] font-medium text-[#5a6782]">ส่วนต่างไม่คืน/ไม่นำไปหัก <b className="whitespace-nowrap text-[12px] font-bold text-[#0f1b44]">{fmtMoney(selected.nonRefundableAdjustment)}</b></span> : null}<strong className="flex min-h-[49px] min-w-0 flex-col items-start justify-center gap-1 rounded-lg border border-[#c9d8f5] bg-[#eef3fc] px-[9px] py-[7px] text-[11px] font-medium text-[#1e3570] max-[480px]:col-span-full">ยอดที่ต้องชำระ <b className="font-portal text-[15px] font-bold text-[#1d39a8]">{fmtMoney(expectedTransferAmount)}</b></strong></div>
                 {paymentRecords.length > 1 ? <div className="review-payment-switcher flex gap-[7px] overflow-x-auto py-[9px] pb-0.5" aria-label="เลือกหลักฐานการชำระเงินที่ต้องการตรวจสอบ">{paymentRecords.map((payment, index) => <button type="button" key={payment.id} className={`grid min-w-[150px] flex-none gap-1 rounded-[9px] border border-[#e2e8f4] bg-[#f8fafe] px-2.5 py-2 text-left text-[#455675] transition-colors ${selectedPayment?.id === payment.id ? "active border-[#1d39a8] bg-[#eef3fc] text-[#1d39a8] shadow-[inset_0_0_0_1px_rgba(29,57,168,0.12)]" : ""}`} aria-pressed={selectedPayment?.id === payment.id} onClick={() => { setSelectedPaymentId(payment.id); setLoadedSlip(null); setSlipLoadError(""); }}><span className="text-[9px]">{payment.status === "confirmed" ? "ยืนยันแล้ว" : "อยู่ระหว่างตรวจสอบ"} · {index === 0 && selected.status === "confirmed" ? "ยอดล่าสุด" : `รายการชำระ ${paymentRecords.length - index}`}</span><strong className="font-portal text-[13px] font-bold">{fmtMoney(payment.expectedAmount)}</strong></button>)}</div> : null}
-                {selectedPayment ? <div className="review-payment-amount my-2 flex items-center gap-2 rounded-[9px] border border-[#f1e5c7] bg-[#fffaf0] px-2.5 py-2"><span className="text-[10px] text-[#788398]">ยอดของหลักฐานการชำระเงินนี้</span><strong className="font-portal text-[14px] font-bold text-[#0f1b44]">{fmtMoney(expectedTransferAmount)}</strong><small className="ml-auto text-[9px] text-[#97723a]">{selectedPayment.status === "confirmed" ? "ยืนยันยอดแล้ว" : "อยู่ระหว่างตรวจสอบยอดนี้"}</small></div> : null}
+                {selectedPayment ? <div className="review-payment-amount my-2 flex items-center gap-2 rounded-[9px] border border-[#f1e5c7] bg-[#fffaf0] px-2.5 py-2"><span className="text-[10px] text-[#788398]">ยอดของหลักฐานการชำระเงินนี้</span><strong className="font-portal text-[14px] font-bold text-[#0f1b44]">{fmtMoney(expectedTransferAmount)}</strong><small className="ml-auto text-[9px] text-[#97723a]">{selectedPayment.status === "confirmed" ? "ยืนยันยอดแล้ว" : selected.status === "rejected" ? "ไม่ได้อนุมัติใบสมัครนี้" : "อยู่ระหว่างตรวจสอบยอดนี้"}</small></div> : null}
                 <div className="review-slip-only flex items-start">
                   <div className="review-slip-column w-full max-w-[200px] min-w-0">
                     <button type="button" className="review-slip-preview box-border flex h-[min(400px,70dvh)] min-h-0 max-h-[400px] w-full max-w-[200px] items-center justify-center overflow-hidden rounded-[10px] border border-[#d7e2f6] bg-[#f4f7fd] p-[5px] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d39a8] disabled:cursor-not-allowed disabled:opacity-75" aria-label={"ขยายดูหลักฐานการชำระเงินของ " + selected.candidate} title="เลือกเพื่อขยายดูหลักฐานการชำระเงิน" disabled={!selectedSlipDataUrl && !canOpenPdfDialog && backendEnabled} onClick={() => setSlipPreviewOpen(true)}>
@@ -320,16 +332,20 @@ export function AdminReviewPage({ onPendingChange, sourceFilter = "all", statusF
               </section>
             </div>
             <details className="review-history-collapsible"><summary>ประวัติการแก้ไข · {(selected.changeHistory || []).length} ครั้ง</summary>{selected.changeHistory?.length ? <div className="review-history-list">{selected.changeHistory.map((entry) => <article className="review-history-entry" key={entry.id}><div className="review-history-meta"><strong>{entry.editor}</strong><time>{entry.at}</time></div><div className="review-history-changes">{entry.changes.map((change, index) => <div key={`${entry.id}-${index}`}><span>{change.label}</span><div><del>{change.oldValue || "—"}</del><Icon name="arrow" size={13} /><strong>{change.newValue || "—"}</strong></div></div>)}</div></article>)}</div> : <p className="review-history-empty">ยังไม่มีประวัติการแก้ไข</p>}</details>
-            <div className="review-actions mt-[9px] flex items-center justify-between gap-3 border-t border-[#e8eef8] pt-[9px] max-[800px]:items-stretch max-[800px]:flex-col">
-              <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasLoadedSlip ? "พร้อมยืนยันยอดชำระเพิ่ม" : "เปิดดูสลิปยอดชำระเพิ่ม") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "เปิดสลิปไม่ได้" : !hasLoadedSlip ? "เปิดดู PDF ก่อนอนุมัติ" : "พร้อมอนุมัติใบสมัคร"}</small></div>
-              <div className="review-action-buttons flex flex-col items-end gap-2 max-[800px]:items-stretch">
-                {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>แจ้งปัญหาสลิป</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
-                <div className="review-decision-buttons grid w-full max-w-[360px] grid-cols-2 gap-2 max-[800px]:max-w-full">
-                  <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" || selected.status === "rejected" ? "col-start-2" : ""}`} icon="check" disabled={!canApproveSlip || approving} onClick={approveSelectedApplication} title={!hasLoadedSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{approving ? "กำลังอนุมัติ…" : pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
-                  {selected.status !== "confirmed" && selected.status !== "rejected" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setRejectApplicationId(selected.id); }}>ไม่อนุมัติใบสมัคร</Button> : null}
+            {selected.status === "rejected" ? (
+              <div className="review-actions"><div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>ไม่อนุมัติใบสมัครนี้</small></div></div>
+            ) : (
+              <div className="review-actions mt-[9px] flex items-center justify-between gap-3 border-t border-[#e8eef8] pt-[9px] max-[800px]:items-stretch max-[800px]:flex-col">
+                <div className="review-action-label"><strong>ผลการตรวจสอบ</strong><small>{pendingAdditionalPayment ? (hasLoadedSlip ? "พร้อมยืนยันยอดชำระเพิ่ม" : "เปิดดูสลิปยอดชำระเพิ่ม") : selected.status === "confirmed" ? "ใบสมัครนี้อนุมัติแล้ว" : selected.slipIssue ? "รอหลักฐานการชำระเงินใหม่ก่อนอนุมัติ" : (!hasLoadedSlip && !canOpenPdfDialog) ? "เปิดสลิปไม่ได้" : !hasLoadedSlip ? "เปิดดู PDF ก่อนอนุมัติ" : "พร้อมอนุมัติใบสมัคร"}</small></div>
+                <div className="review-action-buttons flex flex-col items-end gap-2 max-[800px]:items-stretch">
+                  {selected.status !== "confirmed" && !selected.slipIssue && selectedPayment?.status !== "confirmed" ? <div className="template-menu"><span>แจ้งปัญหาสลิป</span><div><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "หลักฐานการชำระเงินไม่ถูกต้อง", selectedPayment?.id)}>หลักฐานการชำระเงินไม่ถูกต้อง</Button><Button className="min-h-9 px-[9px] text-xs max-[800px]:min-h-11" variant="outline" icon="mail" onClick={() => onSlipIssue(selected.id, "เปิดหลักฐานการชำระเงินไม่ได้", selectedPayment?.id)}>เปิดหลักฐานการชำระเงินไม่ได้</Button></div></div> : null}
+                  <div className="review-decision-buttons grid w-full max-w-[360px] grid-cols-2 gap-2 max-[800px]:max-w-full">
+                    <Button className={`min-h-11 min-w-0 whitespace-normal px-[10px] py-2 leading-[1.35] ${selected.status === "confirmed" ? "col-start-2" : ""}`} icon="check" disabled={!canApproveSlip || approving} onClick={approveSelectedApplication} title={!hasLoadedSlip ? "โปรดเปิดหลักฐานการชำระเงินก่อนอนุมัติ หรือแจ้งปัญหาที่พบ" : undefined}>{approving ? "กำลังอนุมัติ…" : pendingAdditionalPayment ? "ยืนยันยอดชำระเพิ่ม" : selected.status === "confirmed" ? "อนุมัติแล้ว" : "อนุมัติใบสมัคร"}</Button>
+                    {selected.status !== "confirmed" ? <Button variant="outline" className="review-reject-trigger min-h-11 min-w-0 whitespace-normal border-[#fecdd3] bg-[#fff5f6] px-[10px] py-2 leading-[1.35] text-[#9f1239] hover:border-[#fda4af] hover:bg-[#ffe4e6]" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setRejectApplicationId(selected.id); }}>ไม่อนุมัติใบสมัคร</Button> : null}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </section>
         ) : <div className="surface empty-state">{detailError ? <><strong role="alert">{detailError}</strong><Button variant="outline" onClick={retry}>ลองอีกครั้ง</Button></> : selectedId ? <span role="status">กำลังโหลดรายละเอียดใบสมัคร…</span> : "เลือกใบสมัครเพื่อดูรายละเอียด"}</div>}
       </div>

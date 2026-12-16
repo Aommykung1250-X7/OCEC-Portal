@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { app } from '../server/index.js';
+import { listAdminReviewQueue } from '../server/adminReviewQueue.js';
 import { getPool } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { decryptQueuedEmailText } from '../server/integrationQueue.js';
@@ -177,6 +178,9 @@ if (!testUrl) {
 
     // 7) Slip is replaced with v2 mid-review -> stale v1 approval gets 409; v2 requires a fresh preview
     await reviewApplication(submitted.id, { decision: 'slip_issue', reason: 'สลิปไม่ชัด', paymentId: submitted.paymentId }, adminAId);
+    const queueForSlip = status => listAdminReviewQueue({ search: submitted.id, status });
+    assert.equal((await queueForSlip('issue')).total, 1);
+    assert.equal((await queueForSlip('pending')).total, 0);
     const emailRow = (await getPool().query("SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1 ORDER BY id DESC LIMIT 1", [`slip-replacement:${submitted.paymentId}:%`])).rows[0];
     const slipIssueText = decryptQueuedEmailText(emailRow.payload.encryptedText);
     assert.match(slipIssueText, /BBB HEAT ROUND \d{4}/);
@@ -186,6 +190,8 @@ if (!testUrl) {
     const token = new URL(slipIssueText.match(/https?:\/\/\S*slip-replacement\?token=\S+/)[0]).searchParams.get('token');
     const replaced = await replacePaymentSlip(token, slipPayload('v2.png'));
     assert.equal(replaced.slipVersion, 2);
+    assert.equal((await queueForSlip('issue')).total, 0);
+    assert.equal((await queueForSlip('pending')).total, 1);
     const receipt = (await getPool().query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1', [`slip-replaced:${submitted.paymentId}:2`])).rows[0].payload;
     assert.match(receipt.text, /ระบบได้รับสลิปใหม่สำหรับ ใบสมัครของคุณ/);
     assert.ok(!receipt.html.includes(submitted.id));
@@ -306,6 +312,11 @@ if (!testUrl) {
       paymentSlip: slipPayload('additional.png'),
     }, adminAId);
 
+    const queueForUpgrade = status => listAdminReviewQueue({ search: onlineApp.id, source: 'self', status });
+    const awaitingExtra = await queueForUpgrade('pending');
+    assert.equal(awaitingExtra.total, 1);
+    assert.equal(awaitingExtra.applications[0].hasPendingPayment, true);
+    assert.equal((await queueForUpgrade('confirmed')).total, 0);
     const extraPay = (await getPool().query("SELECT p.id AS payment_id, ps.id AS slip_id, ps.version FROM payments p JOIN payment_slips ps ON ps.payment_id=p.id WHERE p.application_id=$1 AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1", [onlineApp.id])).rows[0];
     assert.equal((await app.inject({ method: 'GET', url: `/api/admin/payment-slips/${extraPay.slip_id}`, headers: { cookie: adminACookie } })).statusCode, 200);
     const confirmExtra = await app.inject({
@@ -316,6 +327,10 @@ if (!testUrl) {
     });
     assert.equal(confirmExtra.statusCode, 200, confirmExtra.body);
     assert.equal(confirmExtra.json().paymentOnly, true);
+    const afterExtra = await queueForUpgrade('pending');
+    assert.equal(afterExtra.total, 0);
+    assert.equal(afterExtra.pendingTotal, awaitingExtra.pendingTotal - 1);
+    assert.equal((await queueForUpgrade('confirmed')).total, 1);
     const payAudit = (await getPool().query("SELECT after_data FROM audit_logs WHERE entity_type='payment' AND entity_id=$1 AND action='confirm_additional_payment' ORDER BY id DESC LIMIT 1", [extraPay.payment_id])).rows[0];
     assert.equal(payAudit.after_data.slipId, extraPay.slip_id);
     assert.equal(payAudit.after_data.slipVersion, extraPay.version);

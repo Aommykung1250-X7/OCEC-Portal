@@ -59,6 +59,10 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   expect(await photo.evaluate(input=>input.validity.valueMissing)).toBe(true);
   await photo.setInputFiles({name:'certificate.png',mimeType:'image/png',buffer:png});
   await page.getByRole('button',{name:'ส่งใบสมัคร',exact:true}).click();
+  if (process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true') {
+    await expect(page.locator('p').filter({ hasText: 'เลขอ้างอิงคำขอ' }).locator('strong')).toHaveText(/^[a-f0-9-]{36}$/);
+    await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
+  }
   await expect(page.getByRole('heading',{name:'รายละเอียดใบสมัคร',exact:true})).toBeVisible();
   await expect(page.locator('.final-booking-summary')).toContainText('Parent1 Smith');
   await expect(page.locator('.final-booking-summary')).toContainText('Parent2 Smith');

@@ -19,6 +19,15 @@ const clock = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-dig
 export const date = (day, full = false) => Number.isFinite(day)
   ? (full ? fullDate : shortDate).format((dayOf(Date.now()) - day) * dayMs) : '—';
 
+export const reviewFilters = { all: 'ทั้งหมด', pending: 'รอตรวจสอบ', confirmed: states.confirmed, issue: states.issue, rejected: states.rejected };
+
+export function reviewStatus(item) {
+  if (item.status === 'rejected') return 'rejected';
+  if (item.slipIssue) return 'issue';
+  if (item.hasPendingPayment || item.paymentRecords?.some(p => p.status === 'pending')) return 'pending';
+  return item.status;
+}
+
 export function reportRow(item) {
   const time = Date.parse(item.submitted);
   const competitions = item.competitions || [];
@@ -30,7 +39,7 @@ export function reportRow(item) {
     academicYear: formatGregorianCompetitionYear(item.year),
     source: sources[item.source === 'school' ? 1 : 0],
     round: item.roundType === 'FINAL_X' ? 'Final X' : item.kind,
-    status: item.slipIssue ? 'issue' : item.paymentRecords?.some(p => p.status === 'pending') ? 'pending' : item.status,
+    status: reviewStatus(item),
     day: Number.isFinite(time) ? dayOf(Date.now()) - dayOf(time) : null,
     time: Number.isFinite(time) ? clock.format(time) : '',
     search: [code, item.candidate, [item.studentInformation?.thaiFirstName, item.studentInformation?.thaiLastName].filter(Boolean).join(" "),

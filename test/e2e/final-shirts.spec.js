@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { registrationFile } from './application-steps.js';
 import { closeFixtures, createReviewFixture, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -134,12 +135,12 @@ test('admin shirt images are optional, independently saved, replaceable and remo
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page,'candidate','/applications');
     await makeHeatSelfOwned(fixture.heatApplicationId);
-    const submit = await page.request.post('/api/applications/submit',{ data: {
+    const submit = await page.request.post('/api/applications/submit',{ headers: { 'Idempotency-Key': randomUUID() }, data: {
       source: 'final',sourceHeatApplicationId: fixture.heatApplicationId,sourceApplicationItemId: fixture.heatApplicationItemId,
       applicant: { firstNameEn: fixture.firstName,lastNameEn: fixture.lastName,dateOfBirth: '2017-01-01',schoolName: 'Browser School',contactEmail: fixture.contactEmail,contactPhone: '0812345678' },
       items: [{ roundId: fixture.roundId,gradeId: fixture.gradeId,format: 'paper',centerId: fixture.centerId,packageCode: 'onsite_ceremony',shirtSize: 'M',guests: [] }],
-      slip: { fileName: 'slip.png',mimeType: 'image/png',dataBase64: png.toString('base64') },
-      certificatePhoto: { fileName: 'photo.png',mimeType: 'image/png',dataBase64: png.toString('base64') },
+      slip: await registrationFile(page.request, 'slip', png),
+      certificatePhoto: await registrationFile(page.request, 'photo', png),
     } });
     expect(submit.status(),await submit.text()).toBe(201);
     await page.goto(`/applications/${(await submit.json()).application.id}`);

@@ -7,7 +7,7 @@ export const adminReviewQueueQuerySchema = {
   additionalProperties: false,
   properties: {
     source: { type: 'string', enum: ['all', 'self', 'school'] },
-    status: { type: 'string', enum: ['all', 'pending', 'confirmed', 'rejected'] },
+    status: { type: 'string', enum: ['all', 'pending', 'issue', 'confirmed', 'rejected'] },
     examRound: { type: 'string', maxLength: 220 },
     search: { type: 'string', maxLength: 255 },
     page: { type: 'integer', minimum: 1, maximum: 1000000 },
@@ -28,14 +28,18 @@ export async function listAdminReviewQueue({ source = 'all', status = 'pending',
       WHERE a.deleted_at IS NULL AND a.status <> 'draft'
         AND EXISTS (SELECT 1 FROM application_items ai WHERE ai.application_id=a.id)
     ), review_states AS (
-      SELECT *, (status IN ('pending', 'slip_issue') OR has_pending_payment) AS needs_review
+      -- A shared payment can remain pending after one student is rejected.
+      SELECT *, CASE
+        WHEN status = 'rejected' THEN 'rejected'
+        WHEN status = 'slip_issue' THEN 'issue'
+        WHEN status = 'approved' AND NOT has_pending_payment THEN 'confirmed'
+        ELSE 'pending'
+      END AS review_status
       FROM submitted
     ), scoped AS MATERIALIZED (
       SELECT * FROM review_states
       WHERE ($1 = 'all' OR ($1 = 'school') = (source = 'school'))
-        AND ($2 = 'all' OR ($2 = 'pending' AND needs_review)
-          OR ($2 = 'confirmed' AND status = 'approved' AND NOT has_pending_payment)
-          OR ($2 = 'rejected' AND status = 'rejected' AND NOT has_pending_payment))
+        AND ($2 = 'all' OR review_status = $2)
     ), matched AS MATERIALIZED (
       SELECT s.*, concat_ws(' ', ap.first_name_en, nullif(ap.middle_name_en, ''), ap.last_name_en) AS candidate
       FROM scoped s JOIN applicants ap ON ap.id=s.applicant_id
@@ -67,7 +71,7 @@ export async function listAdminReviewQueue({ source = 'all', status = 'pending',
         CASE WHEN p.source='school' THEN 'school' ELSE 'self' END AS source,
         CASE WHEN p.status='approved' THEN 'confirmed' WHEN p.status='slip_issue' THEN 'pending' ELSE p.status END AS status,
         CASE WHEN p.status='slip_issue' THEN coalesce(nullif(p.review_note, ''), 'รอตรวจสอบสลิป') ELSE '' END AS "slipIssue",
-        p.has_pending_payment AS "hasPendingPayment", p.total_satang / 100.0 AS "totalPayment",
+        (p.review_status = 'pending' AND p.has_pending_payment) AS "hasPendingPayment", p.total_satang / 100.0 AS "totalPayment",
         (SELECT jsonb_agg(jsonb_build_object('short', c.short_name, 'name', c.name, 'roundType', r.round_type,
           'format', CASE WHEN ai.format='online' THEN 'Online Exam' ELSE 'Paper-Based' END)
           ORDER BY r.year DESC, c.short_name, r.id)
@@ -77,8 +81,8 @@ export async function listAdminReviewQueue({ source = 'all', status = 'pending',
     )
     SELECT totals.*,
       (SELECT count(*)::int FROM scoped) AS "scopedTotal",
-      (SELECT count(*)::int FROM scoped WHERE needs_review) AS "pendingInScope",
-      (SELECT count(*)::int FROM review_states WHERE needs_review) AS "pendingTotal",
+      (SELECT count(*)::int FROM scoped WHERE review_status = 'pending') AS "pendingInScope",
+      (SELECT count(*)::int FROM review_states WHERE review_status = 'pending') AS "pendingTotal",
       (SELECT coalesce(jsonb_agg(to_jsonb(s) - 'submitted_at' ORDER BY s.submitted_at DESC, s.id DESC), '[]'::jsonb)
         FROM summaries s) AS applications,
       (SELECT coalesce(jsonb_agg(to_jsonb(options)), '[]'::jsonb) FROM (

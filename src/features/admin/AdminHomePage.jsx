@@ -75,6 +75,6 @@ export function AdminHomePage(props) {
         </div>
       </Dialog>}
     </div>
-    {!expanded && <AdminTasks {...props} applications={rows.map(row => row.original)} />}
+    {!expanded && <AdminTasks {...props} applications={rows} />}
   </div>;
 }
