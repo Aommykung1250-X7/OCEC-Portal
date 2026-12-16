@@ -1930,6 +1930,10 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 .portal-admin > .admin-design { display: contents; }
+/* Drop the desktop sidebar inset immediately when changing viewport size. */
+@media (prefers-reduced-motion: reduce) {
+  .portal-admin, .portal-admin * { transition: none !important; }
+}
 .portal-admin > main { max-width: 1620px; margin: auto; padding: 27px var(--inset) 40px; }
 .portal-admin .admin-design {
   --rail: var(--rail-width);
