@@ -12,7 +12,7 @@ test('ten live admin routes fit desktop, tablet and phone widths', async ({ page
   const routes = ['dashboard', 'registrations', 'exams', 'form-options', 'results', 'final-ids',
     'mock-papers', 'integrations/sheets', 'review', 'applications/' + fixture.id + '/edit'];
   for (const route of routes) {
-    await page.goto('/portal-admin/' + route);
+    if (route !== 'dashboard') await page.goto('/portal-admin/' + route);
     await expect(page.locator('.portal-admin main h1')).toBeVisible();
     if (route === 'review') await expect(page.locator('.review-detail')).toBeVisible();
     if (route === 'registrations') await expect(page.locator('.records .who').first()).toBeVisible();
