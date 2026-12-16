@@ -86,6 +86,7 @@ test('TIMO exam settings show only TIMO past papers, select all initially, persi
   await savedHeatPapers;
 
   // 3b. Switch to Final Round settings -> verify it stays independent (all checked), uncheck 2026, and save
+  await editor.getByRole('button', { name: 'ปิดหน้าต่าง' }).click();
   await page.locator('[id="admin-exam-timo-final-2027"]').getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   const finalPastPaperSection = page.locator('.admin-single-round-editor [data-past-papers-section="timo"]');
   await expect(finalPastPaperSection).toContainText('Final Round');
@@ -106,6 +107,7 @@ test('TIMO exam settings show only TIMO past papers, select all initially, persi
   await expect(reloadedHeatSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2025' }).locator('input[type="checkbox"]')).not.toBeChecked();
   await expect(reloadedHeatSection.locator('label').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('input[type="checkbox"]')).toBeChecked();
 
+  await page.locator('.admin-single-round-editor').getByRole('button', { name: 'ปิดหน้าต่าง' }).click();
   await page.locator('[id="admin-exam-timo-final-2027"]').getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
   const reloadedFinalSection = page.locator('.admin-single-round-editor [data-past-papers-section="timo"]');
   await expect(reloadedFinalSection).toContainText('เลือกแล้ว 1 จาก 2 รายการ');

@@ -1,7 +1,7 @@
 import { examLogo } from "./adminReport.js";
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, ChevronRight, Clock3, GraduationCap, Link2, MapPin, PencilLine, Tag, Ticket } from "lucide-react";
+import { CalendarDays, Check, ChevronRight, Clock3, GraduationCap, Link2, MapPin, PencilLine, Tag, Ticket, X } from "lucide-react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
 import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
 import { readWorkbook, worksheetRows } from "../../excel.js";
@@ -221,6 +221,18 @@ export function AdminRoundPage({
     () => (editingRoundId ? examCatalog.find((item) => item.id === editingRoundId) || null : null),
     [editingRoundId, examCatalog],
   );
+
+  useEffect(() => {
+    if (!editingExam || !roundDraft) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key !== "Escape") return;
+      if (roundActionBusy) return;
+      if (document.querySelector("dialog[open]")) return;
+      closeRoundEditor();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [editingExam, roundDraft, roundActionBusy]);
   const pastPaperTargetCompId = editingExam?.competitionId || "";
   const matchingPastPapers = useMemo(
     () => getMatchingPastPapersForCompetition(pastPaperCatalog, pastPaperTargetCompId, competitionCatalog),
@@ -958,11 +970,11 @@ export function AdminRoundPage({
                   {/* Status-accurate action buttons */}
                   <div className="admin-round-actions">
                     <Button
-                      variant={isEditingThis ? "outline" : "primary"}
-                      onClick={() => (isEditingThis ? closeRoundEditor() : openRoundEditor(exam))}
+                      variant="primary"
+                      onClick={() => openRoundEditor(exam)}
                     >
                       <PencilLine size={16} aria-hidden="true" />
-                      {isEditingThis ? "ซ่อนฟอร์มตั้งค่า" : "ตั้งค่ารอบ"}
+                      ตั้งค่ารอบ
                     </Button>
 
                     {lifecycle.canOpenNow ? (
@@ -1019,209 +1031,231 @@ export function AdminRoundPage({
             })}
           </div>
 
-          {/* Focused Single-Round Editor (ONLY shown when admin clicks ตั้งค่ารอบ) */}
+          {/* Focused Single-Round Editor Modal (shown when admin clicks ตั้งค่ารอบ) */}
           {editingExam && roundDraft ? (
-            <section
-              className="admin-single-round-editor grid min-w-0 gap-5 rounded-2xl border-2 border-[#1d39a8]/30 bg-white p-4 shadow-portal-card sm:p-6"
-              aria-label={`ตั้งค่ารอบ ${roundDisplayTitle(editingRoundType)}`}
-              data-round-editor={editingExam.id}
+            <div
+              className="admin-round-modal-backdrop"
+              onClick={(event) => {
+                if (event.target === event.currentTarget && !roundActionBusy) closeRoundEditor();
+              }}
             >
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8eef8] pb-4">
-                <div>
-                  <p className="eyebrow m-0">{activeGroup.short} · {activeGroup.year}</p>
-                  <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">
-                    {roundDisplayTitle(editingRoundType)}
-                  </h3>
+              <section
+                role="dialog"
+                aria-modal="true"
+                className="admin-single-round-editor admin-round-modal"
+                aria-label={`แก้ไขรอบ ${roundCardTitle(editingRoundType)} · ${activeGroup.short} ${activeGroup.year}`}
+                data-round-editor={editingExam.id}
+              >
+                <div className="admin-round-modal-head">
+                  <h2>
+                    แก้ไขรอบ {roundCardTitle(editingRoundType)} · {activeGroup.short} {activeGroup.year}
+                  </h2>
+                  <button
+                    type="button"
+                    className="admin-round-modal-close"
+                    aria-label="ปิดหน้าต่าง"
+                    disabled={Boolean(roundActionBusy)}
+                    onClick={closeRoundEditor}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
                 </div>
-                <Button variant="text" icon="close" onClick={closeRoundEditor}>ปิดฟอร์ม</Button>
-              </div>
 
-              {/* Schedule & Exam Date/Time */}
-              <div className="grid gap-3">
-                <strong className="text-sm font-bold text-[#1d39a8]">1. กำหนดการรับสมัครและวันสอบ (เวลาไทย)</strong>
-                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <Field label="วันเปิดรับสมัคร" required>
-                    <CivilDateInput
-                      value={roundDraft.openDate || ""}
-                      onChange={(date) => { setRoundDraft((c) => ({ ...c, openDate: date })); setFieldErrors((e) => ({ ...e, openDate: "" })); }}
-                    />
-                    {fieldErrors.openDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.openDate}</small> : null}
-                  </Field>
-                  <Field label="วันปิดรับสมัคร" required>
-                    <CivilDateInput
-                      value={roundDraft.closeDate || ""}
-                      onChange={(date) => { setRoundDraft((c) => ({ ...c, closeDate: date })); setFieldErrors((e) => ({ ...e, closeDate: "" })); }}
-                    />
-                    {fieldErrors.closeDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.closeDate}</small> : null}
-                  </Field>
-                  <Field label="วันปิดแก้ไขข้อมูลใบสมัคร">
-                    <CivilDateInput
-                      value={roundDraft.editCloseDate || ""}
-                      onChange={(date) => { setRoundDraft((c) => ({ ...c, editCloseDate: date })); setFieldErrors((e) => ({ ...e, editCloseDate: "" })); }}
-                    />
-                    {fieldErrors.editCloseDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.editCloseDate}</small> : null}
-                  </Field>
-                  <Field label="วันสอบ" required>
-                    <CivilDateInput
-                      value={roundDraft.examDate || ""}
-                      onChange={(date) => { setRoundDraft((c) => ({ ...c, examDate: date })); setFieldErrors((e) => ({ ...e, examDate: "" })); }}
-                    />
-                    {fieldErrors.examDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.examDate}</small> : null}
-                  </Field>
-                  <Field label="เวลาเริ่มสอบ">
-                    <input
-                      type="time"
-                      value={roundDraft.examStartTime || ""}
-                      onChange={(event) => setRoundDraft((c) => ({ ...c, examStartTime: event.target.value }))}
-                    />
-                  </Field>
-                  <Field label="เวลาสิ้นสุดสอบ">
-                    <input
-                      type="time"
-                      value={roundDraft.examEndTime || ""}
-                      onChange={(event) => setRoundDraft((c) => ({ ...c, examEndTime: event.target.value }))}
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              {/* Heat-specific: Centers & Paper/Online Prices */}
-              {editingRoundType === "HEAT" ? (
-                <>
-                  <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
-                    <strong className="text-sm font-bold text-[#1d39a8]">2. ราคาค่าสมัครสอบ Heat (บาท)</strong>
-                    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field label="ราคา Paper-Based (บาท)" required>
-                        <input
-                          type="number"
-                          min="0"
-                          value={roundDraft.prices?.paperBased ?? ""}
-                          onChange={(event) => {
-                            setRoundDraft((c) => ({ ...c, prices: { ...(c.prices || {}), paperBased: event.target.value === "" ? "" : Number(event.target.value) } }));
-                            setFieldErrors((e) => ({ ...e, paperPrice: "" }));
-                          }}
+                <div className="admin-round-modal-body">
+                  {/* Schedule & Exam Date/Time */}
+                  <div className="grid gap-3">
+                    <h3 className="admin-round-modal-section-title">1. กำหนดการรับสมัครและวันสอบ (เวลาไทย)</h3>
+                    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <Field label="วันเปิดรับสมัคร" required>
+                        <CivilDateInput
+                          value={roundDraft.openDate || ""}
+                          onChange={(date) => { setRoundDraft((c) => ({ ...c, openDate: date })); setFieldErrors((e) => ({ ...e, openDate: "" })); }}
                         />
-                        {fieldErrors.paperPrice ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.paperPrice}</small> : null}
+                        {fieldErrors.openDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.openDate}</small> : null}
                       </Field>
-                      <Field label="ราคา Online Exam (บาท)" required>
-                        <input
-                          type="number"
-                          min="0"
-                          value={roundDraft.prices?.onlineExam ?? ""}
-                          onChange={(event) => {
-                            setRoundDraft((c) => ({ ...c, prices: { ...(c.prices || {}), onlineExam: event.target.value === "" ? "" : Number(event.target.value) } }));
-                            setFieldErrors((e) => ({ ...e, onlinePrice: "" }));
-                          }}
+                      <Field label="วันปิดรับสมัคร" required>
+                        <CivilDateInput
+                          value={roundDraft.closeDate || ""}
+                          onChange={(date) => { setRoundDraft((c) => ({ ...c, closeDate: date })); setFieldErrors((e) => ({ ...e, closeDate: "" })); }}
                         />
-                        {fieldErrors.onlinePrice ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.onlinePrice}</small> : null}
+                        {fieldErrors.closeDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.closeDate}</small> : null}
+                      </Field>
+                      <Field label="วันปิดแก้ไขข้อมูลใบสมัคร">
+                        <CivilDateInput
+                          value={roundDraft.editCloseDate || ""}
+                          onChange={(date) => { setRoundDraft((c) => ({ ...c, editCloseDate: date })); setFieldErrors((e) => ({ ...e, editCloseDate: "" })); }}
+                        />
+                        {fieldErrors.editCloseDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.editCloseDate}</small> : null}
+                      </Field>
+                      <Field label="วันสอบ" required>
+                        <CivilDateInput
+                          value={roundDraft.examDate || ""}
+                          onChange={(date) => { setRoundDraft((c) => ({ ...c, examDate: date })); setFieldErrors((e) => ({ ...e, examDate: "" })); }}
+                        />
+                        {fieldErrors.examDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.examDate}</small> : null}
+                      </Field>
+                      <Field label="เวลาเริ่มสอบ">
+                        <input
+                          type="time"
+                          value={roundDraft.examStartTime || ""}
+                          onChange={(event) => setRoundDraft((c) => ({ ...c, examStartTime: event.target.value }))}
+                        />
+                      </Field>
+                      <Field label="เวลาสิ้นสุดสอบ">
+                        <input
+                          type="time"
+                          value={roundDraft.examEndTime || ""}
+                          onChange={(event) => setRoundDraft((c) => ({ ...c, examEndTime: event.target.value }))}
+                        />
                       </Field>
                     </div>
                   </div>
-                  <div className="grid gap-2 border-t border-[#e8eef8] pt-4">
-                    <strong className="text-sm font-bold text-[#1d39a8]">3. ศูนย์สอบที่เปิดรับในรอบนี้</strong>
-                    <CenterSelectionList
-                      centerCatalog={centerCatalog}
-                      selectedIds={roundDraft.centerIds || []}
-                      onChange={(centerIds) => {
-                        setRoundDraft((c) => ({ ...c, centerIds }));
-                        setFieldErrors((e) => ({ ...e, centerIds: "" }));
-                      }}
+
+                  {/* Heat-specific: Centers & Paper/Online Prices */}
+                  {editingRoundType === "HEAT" ? (
+                    <>
+                      <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
+                        <h3 className="admin-round-modal-section-title">2. ค่าสมัครสอบ Heat (บาท)</h3>
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                          <Field label="ราคา Paper-Based (บาท)" required>
+                            <input
+                              type="number"
+                              min="0"
+                              value={roundDraft.prices?.paperBased ?? ""}
+                              onChange={(event) => {
+                                setRoundDraft((c) => ({ ...c, prices: { ...(c.prices || {}), paperBased: event.target.value === "" ? "" : Number(event.target.value) } }));
+                                setFieldErrors((e) => ({ ...e, paperPrice: "" }));
+                              }}
+                            />
+                            {fieldErrors.paperPrice ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.paperPrice}</small> : null}
+                          </Field>
+                          <Field label="ราคา Online Exam (บาท)" required>
+                            <input
+                              type="number"
+                              min="0"
+                              value={roundDraft.prices?.onlineExam ?? ""}
+                              onChange={(event) => {
+                                setRoundDraft((c) => ({ ...c, prices: { ...(c.prices || {}), onlineExam: event.target.value === "" ? "" : Number(event.target.value) } }));
+                                setFieldErrors((e) => ({ ...e, onlinePrice: "" }));
+                              }}
+                            />
+                            {fieldErrors.onlinePrice ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.onlinePrice}</small> : null}
+                          </Field>
+                        </div>
+                      </div>
+                      <div className="grid gap-2 border-t border-[#e8eef8] pt-4">
+                        <h3 className="admin-round-modal-section-title">3. ศูนย์สอบที่เปิดรับในรอบนี้</h3>
+                        <CenterSelectionList
+                          centerCatalog={centerCatalog}
+                          selectedIds={roundDraft.centerIds || []}
+                          onChange={(centerIds) => {
+                            setRoundDraft((c) => ({ ...c, centerIds }));
+                            setFieldErrors((e) => ({ ...e, centerIds: "" }));
+                          }}
+                        />
+                        {fieldErrors.centerIds ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.centerIds}</small> : null}
+                      </div>
+                    </>
+                  ) : (
+                    /* Final / Final X specific: Venue Name, Package Prices, Per-round Shirt Chart */
+                    <>
+                      <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
+                        <h3 className="admin-round-modal-section-title">2. สถานที่จัดสอบและราคาแพ็กเกจ</h3>
+                        <Field label="ชื่อสถานที่จัดสอบ" required hint="แสดงในแบบฟอร์มสมัคร">
+                          <input
+                            value={roundDraft.venueName || ""}
+                            placeholder="เช่น โรงแรมเซ็นทารา แกรนด์ แอท เซ็นทรัลเวิลด์ หรือ Hong Kong Convention Centre"
+                            onChange={(event) => {
+                              setRoundDraft((c) => ({ ...c, venueName: event.target.value }));
+                              setFieldErrors((e) => ({ ...e, venueName: "" }));
+                            }}
+                          />
+                          {fieldErrors.venueName ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.venueName}</small> : null}
+                        </Field>
+                        <FinalPackagePriceFields
+                          exam={roundDraft}
+                          onChange={(patch) => {
+                            setRoundDraft((c) => ({ ...c, ...patch }));
+                            setFieldErrors((e) => ({ ...e, packagePrices: "" }));
+                          }}
+                        />
+                        {fieldErrors.packagePrices ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.packagePrices}</small> : null}
+                      </div>
+
+                      <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
+                        <h3 className="admin-round-modal-section-title">3. รูปตารางไซซ์เสื้อประจำรอบนี้</h3>
+                        <RoundShirtImageUploader
+                          roundId={editingExam.id}
+                          images={editingExam.shirtImages || {}}
+                          onChange={(nextImages) => {
+                            onRoundShirtImagesChange?.(editingExam.id, nextImages);
+                          }}
+                          notify={notify}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  <div className="border-t border-[#e8eef8] pt-4">
+                    <CompetitionPastPaperSection
+                      competitionId={pastPaperTargetCompId}
+                      competitionShort={activeGroup.short}
+                      roundLabel={roundDisplayTitle(editingRoundType)}
+                      matchingPapers={matchingPastPapers}
+                      selectedIds={selectedPastPaperIdsDraft}
+                      savedKnownIdSet={savedKnownPastPaperIdSet}
+                      hasPriorSave={hasPriorPastPaperSave}
+                      dirty={pastPaperSelectionDirty}
+                      saving={pastPaperSaving}
+                      error={pastPaperSaveError}
+                      onTogglePaper={toggleCompetitionPastPaper}
+                      onSelectAll={selectAllCompetitionPastPapers}
+                      onSave={savePastPaperSettings}
                     />
-                    {fieldErrors.centerIds ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.centerIds}</small> : null}
-                  </div>
-                </>
-              ) : (
-                /* Final / Final X specific: Venue Name, Package Prices, Per-round Shirt Chart */
-                <>
-                  <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
-                    <strong className="text-sm font-bold text-[#1d39a8]">2. สถานที่จัดสอบและแพ็กเกจ</strong>
-                    <Field label="ชื่อสถานที่จัดสอบ" required hint="แสดงในแบบฟอร์มสมัคร">
-                      <input
-                        value={roundDraft.venueName || ""}
-                        placeholder="เช่น โรงแรมเซ็นทารา แกรนด์ แอท เซ็นทรัลเวิลด์ หรือ Hong Kong Convention Centre"
-                        onChange={(event) => {
-                          setRoundDraft((c) => ({ ...c, venueName: event.target.value }));
-                          setFieldErrors((e) => ({ ...e, venueName: "" }));
-                        }}
-                      />
-                      {fieldErrors.venueName ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.venueName}</small> : null}
-                    </Field>
-                    <FinalPackagePriceFields
-                      exam={roundDraft}
-                      onChange={(patch) => {
-                        setRoundDraft((c) => ({ ...c, ...patch }));
-                        setFieldErrors((e) => ({ ...e, packagePrices: "" }));
-                      }}
-                    />
-                    {fieldErrors.packagePrices ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.packagePrices}</small> : null}
                   </div>
 
-                  <div className="grid gap-3 border-t border-[#e8eef8] pt-4">
-                    <strong className="text-sm font-bold text-[#1d39a8]">3. รูปตารางไซซ์เสื้อประจำรอบนี้</strong>
-                    <RoundShirtImageUploader
-                      roundId={editingExam.id}
-                      images={editingExam.shirtImages || {}}
-                      onChange={(nextImages) => {
-                        onRoundShirtImagesChange?.(editingExam.id, nextImages);
-                      }}
-                      notify={notify}
-                    />
+                  {/* DB-managed grades read-only summary */}
+                  <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">
+                    <strong className="text-xs font-semibold text-[#1e3570]">ชุดระดับชั้นที่ผูกจากฐานข้อมูล ({(editingExam.gradeOptions || []).length} ระดับ)</strong>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(editingExam.gradeOptions || []).map((grade) => (
+                        <span key={grade} className="rounded-md border border-[#c9d8f5] bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f1b44]">{grade}</span>
+                      ))}
+                    </div>
                   </div>
-                </>
-              )}
-
-              <div className="border-t border-[#e8eef8] pt-4">
-                <CompetitionPastPaperSection
-                  competitionId={pastPaperTargetCompId}
-                  competitionShort={activeGroup.short}
-                  roundLabel={roundDisplayTitle(editingRoundType)}
-                  matchingPapers={matchingPastPapers}
-                  selectedIds={selectedPastPaperIdsDraft}
-                  savedKnownIdSet={savedKnownPastPaperIdSet}
-                  hasPriorSave={hasPriorPastPaperSave}
-                  dirty={pastPaperSelectionDirty}
-                  saving={pastPaperSaving}
-                  error={pastPaperSaveError}
-                  onTogglePaper={toggleCompetitionPastPaper}
-                  onSelectAll={selectAllCompetitionPastPapers}
-                  onSave={savePastPaperSettings}
-                />
-              </div>
-
-              {/* DB-managed grades read-only summary */}
-              <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">
-                <strong className="text-xs font-semibold text-[#1e3570]">ชุดระดับชั้นที่ผูกจากฐานข้อมูล ({(editingExam.gradeOptions || []).length} ระดับ)</strong>
-                <div className="flex flex-wrap gap-1.5">
-                  {(editingExam.gradeOptions || []).map((grade) => (
-                    <span key={grade} className="rounded-md border border-[#c9d8f5] bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f1b44]">{grade}</span>
-                  ))}
                 </div>
-              </div>
 
-              {/* Separate Draft vs Confirm Schedule buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e8eef8] pt-4">
-                <span className="text-xs text-[#5a6782]">
-                  การกด “บันทึกร่าง” จะเก็บข้อมูลไว้โดยยังไม่เปิดรับสมัคร · กด “ยืนยันกำหนดการ” เมื่อพร้อมให้ระบบเปิด–ปิดตามวันเวลาไทย
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    icon="file"
-                    disabled={Boolean(roundActionBusy)}
-                    onClick={() => saveRoundWithAction("save_draft")}
-                  >
-                    {roundActionBusy === `${editingExam.id}:save_draft` ? "กำลังบันทึกร่าง…" : "บันทึกร่าง"}
-                  </Button>
-                  <Button
-                    icon="check"
-                    disabled={Boolean(roundActionBusy)}
-                    onClick={() => saveRoundWithAction("confirm_schedule")}
-                  >
-                    {roundActionBusy === `${editingExam.id}:confirm_schedule` ? "กำลังยืนยันกำหนดการ…" : "ยืนยันกำหนดการ"}
-                  </Button>
+                {/* Separate Draft vs Confirm Schedule buttons */}
+                <div className="admin-round-modal-foot">
+                  <span className="admin-round-modal-hint">
+                    การกด “บันทึกร่าง” จะเก็บข้อมูลไว้โดยยังไม่เปิดรับสมัคร · กด “ยืนยันกำหนดการ” เมื่อพร้อมให้ระบบเปิด–ปิดตามวันเวลาไทย
+                  </span>
+                  <div className="admin-round-modal-actions">
+                    <Button
+                      variant="outline"
+                      disabled={Boolean(roundActionBusy)}
+                      onClick={closeRoundEditor}
+                    >
+                      ยกเลิก
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={Boolean(roundActionBusy)}
+                      onClick={() => saveRoundWithAction("save_draft")}
+                    >
+                      {roundActionBusy === `${editingExam.id}:save_draft` ? "กำลังบันทึกร่าง…" : "บันทึกร่าง"}
+                    </Button>
+                    <Button
+                      disabled={Boolean(roundActionBusy)}
+                      onClick={() => saveRoundWithAction("confirm_schedule")}
+                    >
+                      <Check size={16} aria-hidden="true" />
+                      {roundActionBusy === `${editingExam.id}:confirm_schedule` ? "กำลังยืนยันกำหนดการ…" : "ยืนยันกำหนดการ"}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            </div>
           ) : null}
         </section>
       ) : null}

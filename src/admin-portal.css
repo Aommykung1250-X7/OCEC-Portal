@@ -2358,6 +2358,8 @@ textarea {
   border: 1px solid var(--outline); border-radius: 18px; background: #fff; box-shadow: 0 2px 4px #12376803, 0 5px 20px #294b7804;
 }
 .portal-admin .button { border-radius: 11px; font-size: 14px; font-weight: 650; gap: 8px; }
+.portal-admin .button > span { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.portal-admin .button svg { flex: none; }
 .portal-admin .button-primary { background: var(--accent); color: #fff; border-color: transparent; box-shadow: 0 3px 9px #205bf121; }
 .portal-admin .button-primary:hover:not(:disabled) { background: #134cd3; }
 .portal-admin .button-outline:not(.text-rose-800) { background: #fff; border: 1px solid #d9e1ef; color: #344a70; }
@@ -2658,6 +2660,100 @@ textarea {
   flex: 1 1 150px;
   min-height: 42px;
 }
+.portal-admin .admin-round-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 27, 68, 0.5);
+  backdrop-filter: blur(2px);
+}
+.portal-admin .admin-round-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 24px));
+  max-height: 92dvh;
+  overflow: hidden;
+  border: 1px solid var(--outline);
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 24px 72px rgba(15, 27, 68, 0.24);
+}
+.portal-admin .admin-round-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--outline);
+  background: #fff;
+  flex: none;
+}
+.portal-admin .admin-round-modal-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 730;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.portal-admin .admin-round-modal-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #50627e;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.portal-admin .admin-round-modal-close:hover:not(:disabled) {
+  background: #f1f5fc;
+  color: var(--ink);
+}
+.portal-admin .admin-round-modal-body {
+  display: grid;
+  gap: 18px;
+  padding: 20px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+.portal-admin .admin-round-modal-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 720;
+  color: var(--ink);
+}
+.portal-admin .admin-round-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--outline);
+  background: #fff;
+  flex: none;
+}
+.portal-admin .admin-round-modal-hint {
+  flex: 1 1 240px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #5a6782;
+}
+.portal-admin .admin-round-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
 .portal-admin .admin-import-tabs { display: flex; gap: 4px; padding: 6px; border-radius: 13px; background: #e9eff9; border: none; }
 .portal-admin .admin-import-tabs .button { flex: 1 1 155px; border: none; color: #4d6285; background: none; box-shadow: none; }
 .portal-admin .admin-import-tabs .button:is(.button-primary,[aria-pressed=true],:hover) { background: white; color: var(--accent); box-shadow: 0 2px 5px #12274e0a; }
@@ -2702,6 +2798,13 @@ textarea {
   .portal-admin [data-round-card] { padding: 18px 16px; gap: 14px; }
   .portal-admin .admin-round-dates { padding: 12px 14px; gap: 8px; }
   .portal-admin .admin-round-dates strong { font-size: 14px; }
+  .portal-admin .admin-round-modal-backdrop { padding: 10px; }
+  .portal-admin .admin-round-modal { width: calc(100vw - 20px); max-height: 94dvh; }
+  .portal-admin .admin-round-modal-head,
+  .portal-admin .admin-round-modal-body,
+  .portal-admin .admin-round-modal-foot { padding-inline: 16px; }
+  .portal-admin .admin-round-modal-actions { width: 100%; }
+  .portal-admin .admin-round-modal-actions .button { flex: 1 1 auto; }
   .portal-admin .admin-import-tabs .button { flex-basis: 120px; font-size: 12px; white-space: normal; padding: 6px; }
   .portal-admin .admin-home-nav a { padding-inline: 10px; }
 }
