@@ -78,13 +78,19 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await expect(editor.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true})).toHaveValue('M');
   await page.getByLabel('หมายเลขโทรศัพท์').fill('0899999999');
   await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
-  await expect(page.locator('.final-booking-summary')).toContainText('Guest 2 คน');
+  const exam = page.locator('.review-exam-row');
+  const guestCount = exam.locator('dt').filter({ hasText: /^ผู้ติดตาม$/ }).locator('+ dd');
+  await expect(guestCount).toHaveText('2 คน');
+  await expect(exam).toContainText('Parent1 Smith');
+  await expect(exam).toContainText('Parent2 Smith');
+  await expect(exam).toContainText('฿16,900');
   await page.goto(`/portal-admin/applications/${applicationId}/edit`);
   await editor.getByRole('button',{name:'ลบ Guest 1',exact:true}).click();
   await editor.getByRole('button',{name:'ลบ Guest 1',exact:true}).click();
   await page.getByRole('button',{name:'บันทึกการแก้ไข',exact:true}).click();
-  await expect(page.locator('.final-booking-summary')).toContainText('Guest 0 คน');
-  await expect(page.locator('.final-booking-summary')).toContainText('7,900');
+  await expect(guestCount).toHaveText('0 คน');
+  await expect(exam.locator('dt').filter({ hasText: /^Guest / })).toHaveCount(0);
+  await expect(exam).toContainText('฿7,900');
 });
 test('TIMO offers only its two onsite packages and the new form stays within mobile bounds',async({page},testInfo)=>{
   await openForm(page,'timo');
