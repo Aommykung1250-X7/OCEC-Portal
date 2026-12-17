@@ -1,5 +1,6 @@
 import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
+import { trustedProxyAddresses } from './config.js';
 import { createHash } from 'node:crypto';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
@@ -102,8 +103,31 @@ function extractCatalogRevision(request, { required = false } = {}) {
   return { expectedRevision: null, expectedRevisionSource: 'if-match', requireRevision: required };
 }
 
-export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {}) {
-  const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: true });
+export function buildApp({
+  logger = createLoggerOptions(),
+  authDeps = {},
+  trustedProxies = trustedProxyAddresses(),
+  appOrigin = process.env.NODE_ENV === 'production' ? process.env.APP_ORIGIN : null,
+} = {}) {
+  const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: trustedProxies.length ? trustedProxies : false });
+  // Startup validation reports invalid origins without echoing the configured URL.
+  const allowedOrigin = URL.parse(appOrigin)?.origin;
+  app.addHook('onRequest', async (request, reply) => {
+    if (allowedOrigin?.startsWith('https://')) reply.header('Strict-Transport-Security', 'max-age=31536000');
+    reply.header('X-Content-Type-Options', 'nosniff')
+      .header('X-Frame-Options', 'SAMEORIGIN')
+      .header('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; script-src 'self'")
+      .header('Referrer-Policy', 'no-referrer');
+    if (!request.routeOptions.url?.startsWith('/api/')) return;
+    // Public resources may opt into caching explicitly in their handler.
+    reply.header('Cache-Control', 'no-store');
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
+    const { origin } = request.headers;
+    if (request.headers['sec-fetch-site'] === 'cross-site' || origin === 'null'
+        || (allowedOrigin && origin !== undefined && origin !== allowedOrigin)) {
+      return reply.code(403).send({ error: 'Untrusted request origin' });
+    }
+  });
   registerPortalMetrics(app);
   const staged = stagedStorageEnabled();
   const admitSubmission = submissionAdmission(staged ? { maxInFlight: 200, maxPerIp: 24 } : { maxInFlight: 6, maxPerIp: 6 });
@@ -143,15 +167,21 @@ export function buildApp({ logger = createLoggerOptions(), authDeps = {} } = {})
     const route = request.routeOptions?.url || sanitizeRequestPath(request.url);
     const isSensitiveRoute = route.startsWith('/api/auth/') || route.startsWith('/api/admin/google-workspace/')
       || route.startsWith('/api/slip-replacements/') || route.startsWith('/api/uploads/staged');
-    if (isSensitiveRoute) {
+    const constraintError = ['23503', '23514', '23505'].includes(error.code);
+    if (isSensitiveRoute || constraintError) {
       request.log.error({ errorCategory: error?.code || 'AUTH_OR_TOKEN_ROUTE_ERROR', statusCode: error?.statusCode || 500, route, requestId: request.id }, 'Sensitive request failed');
     } else {
       request.log.error({ err: { message: error?.message, code: error?.code, statusCode: error?.statusCode }, route, requestId: request.id }, 'Request failed');
     }
+    if (constraintError) {
+      return error.code === '23505'
+        ? reply.code(409).send({ error: 'ข้อมูลซ้ำกับรายการที่มีอยู่' })
+        : reply.code(400).send({ error: 'ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง' });
+    }
     if (error.code === 'GOOGLE_WORKSPACE_NOT_CONNECTED') return reply.code(503).send({ error: error.message });
     const validation = error.validation || error.code === 'FST_ERR_VALIDATION';
     const upstreamStatus = [502, 503, 504].includes(error.statusCode) ? error.statusCode : null;
-    const status = validation ? 400 : error.code === '23503' || error.code === '23514' ? 400 : error.code === '23505' ? 409 : upstreamStatus || (error.statusCode && error.statusCode < 500 ? error.statusCode : 500);
+    const status = validation ? 400 : upstreamStatus || (error.statusCode && error.statusCode < 500 ? error.statusCode : 500);
     return reply.code(status).send({
       error: status === 500 ? 'Internal server error' : error.message,
       ...(error.code === 'CENTER_IN_USE' ? { code: error.code } : {}),

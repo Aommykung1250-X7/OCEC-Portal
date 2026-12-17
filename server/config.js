@@ -1,3 +1,23 @@
+import { isIP } from 'node:net';
+
+export function trustedProxyAddresses(value = process.env.TRUSTED_PROXY_CIDRS) {
+  if (!value?.trim()) return [];
+  const entries = value.split(',').map(entry => entry.trim());
+  for (const entry of entries) {
+    const [address, prefix, ...extra] = entry.split('/');
+    const family = isIP(address);
+    const maxBits = family === 4 ? 32 : 128;
+    if (!family || extra.length || (prefix !== undefined && (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > maxBits))) {
+      throw new Error('TRUSTED_PROXY_CIDRS must list specific IP addresses or nonzero CIDR ranges');
+    }
+  }
+  return entries;
+}
+
+export function useSecureCookies() {
+  return process.env.NODE_ENV === 'production' || URL.parse(process.env.APP_ORIGIN)?.protocol === 'https:';
+}
+
 function parseHttpOrigin(rawValue, envName, { requireHttps = false } = {}) {
   let parsed;
   try {

@@ -1,3 +1,4 @@
+import { useSecureCookies } from './config.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { getPool } from './db.js';
@@ -8,8 +9,7 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const random = () => randomBytes(32).toString('base64url');
 const cookieName = 'ocec_session';
 const stateCookieName = 'ocec_oauth_state';
-const isSecure = () => process.env.APP_ORIGIN?.startsWith('https://');
-const cookie = (value, maxAge) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isSecure() ? '; Secure' : ''}`;
+const cookie = (value, maxAge) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${useSecureCookies() ? '; Secure' : ''}`;
 const mockOAuth = () => process.env.GOOGLE_OAUTH_MODE === 'mock';
 const oauthReady = () => Boolean(process.env.APP_ORIGIN && (mockOAuth() || (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI)));
 const mockProfiles = Object.freeze({
@@ -125,7 +125,7 @@ export function registerAuthRoutes(app, deps = {}) {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const safePath = returnPath(request.query?.returnTo, process.env.APP_ORIGIN);
     await getPool().query('INSERT INTO oauth_attempts(state_hash, nonce, code_verifier, return_path, expires_at, final_verification_grant_id) VALUES($1,$2,$3,$4,now()+interval \'10 minutes\',$5)', [hash(state), nonce, verifier, safePath, finalGrant?.id || null]);
-    reply.header('Set-Cookie', `${stateCookieName}=${state}; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=600${isSecure() ? '; Secure' : ''}`);
+    reply.header('Set-Cookie', `${stateCookieName}=${state}; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=600${useSecureCookies() ? '; Secure' : ''}`);
     if (mockOAuth()) {
       const persona = Object.hasOwn(mockProfiles, request.query?.testPersona) ? request.query.testPersona : 'candidate';
       const callback = new URL('/api/auth/google/callback', process.env.APP_ORIGIN);
@@ -143,7 +143,7 @@ export function registerAuthRoutes(app, deps = {}) {
     if (error || typeof code !== 'string' || typeof state !== 'string') return reply.code(400).send({ error: 'Google authentication cancelled or invalid' });
     const browserState = request.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${stateCookieName}=`))?.slice(stateCookieName.length + 1);
     if (state !== browserState) return reply.code(400).send({ error: 'Authentication state mismatch' });
-    reply.header('Set-Cookie', `${stateCookieName}=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${isSecure() ? '; Secure' : ''}`);
+    reply.header('Set-Cookie', `${stateCookieName}=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${useSecureCookies() ? '; Secure' : ''}`);
     const attempt = await getPool().query('DELETE FROM oauth_attempts WHERE state_hash=$1 AND expires_at>now() RETURNING *', [hash(state)]);
     if (!attempt.rowCount) return reply.code(400).send({ error: 'Authentication attempt expired' });
     let profile;
@@ -190,7 +190,7 @@ export function registerAuthRoutes(app, deps = {}) {
     const session = random();
     await getPool().query('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES($1,$2,now()+interval \'14 days\')', [hash(session), user.rows[0].id]);
     reply.header('Set-Cookie', [
-      `${stateCookieName}=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${isSecure() ? '; Secure' : ''}`,
+      `${stateCookieName}=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${useSecureCookies() ? '; Secure' : ''}`,
       cookie(session, 14 * 24 * 60 * 60),
     ]);
     const finalRedirectUrl = resolveSafeReturnUrl(attempt.rows[0].return_path, process.env.APP_ORIGIN);

@@ -37,6 +37,10 @@ jobs:
           cache: npm
       - name: Clean install
         run: npm ci
+      - name: OCEC-15 audit portal and admin lockfiles
+        run: |
+          npm audit --package-lock-only --audit-level=moderate
+          npm audit --prefix output/admin --package-lock-only --audit-level=moderate
       - name: Production frontend build
         env:
           VITE_BACKEND_ENABLED: 'true'

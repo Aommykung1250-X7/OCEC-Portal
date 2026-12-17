@@ -186,3 +186,12 @@ test('school batch slip email explains that one link replaces the shared slip an
   assert.match(text, /ใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม/);
   assert.match(html, /href="https:\/\/portal\.example\/slip-replacement\?token=batch"/);
 });
+
+test('applicant and reviewer text stays escaped in registration HTML', () => {
+  const sample = structuredClone(registrationEmailSample);
+  sample.applicant.firstNameEn = 'A & B <student>';
+  const { html } = registrationEmail(sample, { rejectedReason: '<review> & details' });
+  assert.match(html, /A &amp; B &lt;student&gt;/);
+  assert.match(html, /&lt;review&gt; &amp; details/);
+  assert.doesNotMatch(html, /<student>|<review>/);
+});

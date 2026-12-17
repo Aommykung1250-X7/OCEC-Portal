@@ -1,3 +1,4 @@
+import { useSecureCookies } from './config.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { getPool } from './db.js';
 
@@ -42,7 +43,7 @@ export function finalGrantTokenFromRequest(request) {
 }
 
 export function finalGrantCookie(token, maxAge = 600) {
-  return `${grantCookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${process.env.APP_ORIGIN?.startsWith('https://') ? '; Secure' : ''}`;
+  return `${grantCookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${useSecureCookies() ? '; Secure' : ''}`;
 }
 
 export function finalGrantHash(token) { return token ? hash(token) : null; }
