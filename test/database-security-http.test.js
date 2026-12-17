@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildApp } from '../server/index.js';
 import { getPool } from '../server/db.js';
+import { proxyPolicy } from '../server/config.js';
 import { seed } from '../server/seed.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -13,10 +14,13 @@ test('OCEC-02 public lookup keeps names literal and separates client quotas behi
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) && target.pathname.includes('test'));
   t.after(() => getPool().end());
   await seed();
-  const app = buildApp({ logger: false, trustedProxies: ['192.0.2.0/24'] });
+  const trustedProxies = proxyPolicy({
+    APP_ORIGIN: 'https://portal.example', RAILWAY_PUBLIC_DOMAIN: 'portal.example', RAILWAY_TRUST_EDGE: 'true',
+  });
+  const app = buildApp({ logger: false, trustedProxies });
   t.after(() => app.close());
   const search = (ip, candidateName) => app.inject({
-    method: 'POST', url: '/api/public/final-eligibility/search', remoteAddress: '192.0.2.1',
+    method: 'POST', url: '/api/public/final-eligibility/search', remoteAddress: '100.64.0.2',
     headers: { 'x-forwarded-for': ip }, payload: { candidateName },
   });
   const name = "O'Connor & Smith";

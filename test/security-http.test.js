@@ -9,7 +9,7 @@ function fixture(t, options = {}) {
 }
 
 test('direct connections use the socket address for per-client limits', async (t) => {
-  const app = fixture(t, { trustedProxies: [] });
+  const app = fixture(t, { trustedProxies: false });
   app.get('/api/test/ip', async request => request.ip);
   const response = await app.inject({ url: '/api/test/ip', remoteAddress: '192.0.2.7',
     headers: { 'x-forwarded-for': '192.0.2.44' } });
@@ -111,4 +111,22 @@ test('proxy settings accept specific addresses and reject global or malformed ra
   for (const spec of ['0.0.0.0/0', '::/0', 'true', '192.0.2.1/33', '192.0.2.1,', '::1/129']) {
     assert.throws(() => trustedProxyAddresses(spec), /TRUSTED_PROXY_CIDRS/);
   }
+});
+
+test('Railway one-hop trust requires an explicit opt-in and matching public origin', async t => {
+  const { proxyPolicy } = await import('../server/config.js');
+  const env = { APP_ORIGIN: 'https://portal.example', RAILWAY_PUBLIC_DOMAIN: 'portal.example' };
+  assert.equal(proxyPolicy(env), false);
+  env.RAILWAY_TRUST_EDGE = 'true';
+  assert.equal(proxyPolicy({ ...env, APP_ORIGIN: 'https://other.example' }), false);
+  assert.deepEqual(proxyPolicy({ ...env, TRUSTED_PROXY_CIDRS: '192.0.2.1' }), ['192.0.2.1']);
+  const trust = proxyPolicy(env);
+  assert.equal(trust('192.0.2.1', 0), false);
+  assert.equal(trust('100.64.0.2', 1), false);
+  assert.equal(trust('::ffff:100.64.0.2', 0), true);
+  const app = fixture(t, { trustedProxies: proxyPolicy(env) });
+  app.get('/api/test/ip', async request => request.ip);
+  const result = await app.inject({ url: '/api/test/ip', remoteAddress: '100.64.0.2',
+    headers: { 'x-forwarded-for': '192.0.2.44, 198.51.100.8' } });
+  assert.equal(result.body, '198.51.100.8');
 });

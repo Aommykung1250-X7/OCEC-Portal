@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 export function trustedProxyAddresses(value = process.env.TRUSTED_PROXY_CIDRS) {
   if (!value?.trim()) return [];
@@ -12,6 +12,27 @@ export function trustedProxyAddresses(value = process.env.TRUSTED_PROXY_CIDRS) {
     }
   }
   return entries;
+}
+
+const privatePeers = new BlockList();
+privatePeers.addSubnet('100.64.0.0', 10);
+privatePeers.addSubnet('10.0.0.0', 8);
+privatePeers.addSubnet('172.16.0.0', 12);
+privatePeers.addSubnet('192.168.0.0', 16);
+privatePeers.addSubnet('fc00::', 7, 'ipv6');
+
+function railwayPeer(address, hop) {
+  return hop === 0 && privatePeers.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
+}
+
+// Railway rewrites X-Forwarded-For on public ingress. Only opt in when
+// direct TCP access is disabled and all private peers are trusted.
+export function proxyPolicy(env = process.env) {
+  const addresses = trustedProxyAddresses(env.TRUSTED_PROXY_CIDRS ?? '');
+  if (addresses.length) return addresses;
+  if (env.RAILWAY_TRUST_EDGE === 'true' && env.RAILWAY_PUBLIC_DOMAIN
+      && URL.parse(env.APP_ORIGIN)?.origin === 'https://' + env.RAILWAY_PUBLIC_DOMAIN) return railwayPeer;
+  return false;
 }
 
 export function useSecureCookies() {

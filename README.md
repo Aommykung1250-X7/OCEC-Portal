@@ -70,7 +70,8 @@ API สำหรับ flow ใบสมัคร: `POST /api/applications/submi
 - Portal Web เชื่อม GitHub repo นี้ แล้วตั้ง Build Command `npm run build`, Pre-deploy Command `npm run db:migrate`, Start Command `npm start`, Healthcheck Path `/api/ready`
 - ตั้ง `DATABASE_URL` เป็น reference ของ Portal PostgreSQL, `DATABASE_SSL` ตามผู้ให้บริการ และ `VITE_BACKEND_ENABLED=true` เพื่อใช้งานฐานข้อมูลจริง
 - ให้ Railway กำหนด `PORT` เอง จากนั้น Generate Domain สำหรับ Portal Web แล้วตั้ง `APP_ORIGIN=https://<โดเมน Portal>`
-- ถ้าใช้ reverse proxy ให้ตั้ง `TRUSTED_PROXY_CIDRS` เป็น IP หรือ CIDR ของพร็อกซีที่ควบคุมได้เท่านั้น คั่นด้วยจุลภาค ตรวจว่าพร็อกซีเขียนหรือเติม IP ผู้เชื่อมต่อจริงใน `X-Forwarded-For` และทดสอบว่าไคลเอนต์ต่าง IP ได้โควตาแยกกันก่อนเปิดใช้งาน หากเว้นว่าง ระบบใช้ IP ของการเชื่อมต่อโดยตรง ผู้ใช้หลังพร็อกซีเดียวกันจึงอาจใช้โควตาร่วมกัน
+- ถ้าใช้ reverse proxy ให้ตั้ง `TRUSTED_PROXY_CIDRS` เป็น IP หรือ CIDR ของพร็อกซีที่ควบคุมได้เท่านั้น คั่นด้วยจุลภาค ตรวจว่าพร็อกซีเขียนหรือเติม IP ผู้เชื่อมต่อจริงใน `X-Forwarded-For` และทดสอบว่าไคลเอนต์ต่าง IP ได้โควตาแยกกันก่อนเปิดใช้งาน หากเว้นว่างและไม่เปิดโหมด Railway ระบบใช้ IP ของการเชื่อมต่อโดยตรง ผู้ใช้หลังพร็อกซีเดียวกันจึงอาจใช้โควตาร่วมกัน
+- สำหรับ Railway ที่รับผ่าน HTTP edge เท่านั้น ไม่มี TCP proxy ไปยังเว็บ และเชื่อถือทุกบริการใน private network ให้ใช้ `RAILWAY_TRUST_EDGE=true` โดยเว้น `TRUSTED_PROXY_CIDRS` ว่าง ค่านี้เชื่อพร็อกซีชั้นเดียวเมื่อ `APP_ORIGIN` ตรงกับโดเมน HTTPS ของ Railway ตรวจเงื่อนไขอีกครั้งเมื่อเปลี่ยนโดเมนหรือเพิ่มบริการ
 - ตั้ง `APP_ORIGIN` ให้ตรงกับ origin ที่ผู้ใช้เปิดจริง ใน production API จะปฏิเสธคำขอแก้ไขข้อมูลที่ส่ง Origin อื่น
 - หากต้องลอง Google Login ให้เพิ่ม `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://<โดเมน Portal>/api/auth/google/callback`, `ADMIN_EMAILS` และตั้ง `VITE_BACKEND_ENABLED=true` แล้ว redeploy ตรวจให้แน่ใจว่า catalog และบัญชีรับเงินในฐานข้อมูลเป็นข้อมูลที่ต้องการก่อนเปิดให้ผู้สมัครใช้
 

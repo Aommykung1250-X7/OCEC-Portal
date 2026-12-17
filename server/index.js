@@ -1,6 +1,6 @@
 import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
-import { trustedProxyAddresses } from './config.js';
+import { proxyPolicy } from './config.js';
 import { createHash } from 'node:crypto';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
@@ -106,10 +106,10 @@ function extractCatalogRevision(request, { required = false } = {}) {
 export function buildApp({
   logger = createLoggerOptions(),
   authDeps = {},
-  trustedProxies = trustedProxyAddresses(),
+  trustedProxies = proxyPolicy(),
   appOrigin = process.env.NODE_ENV === 'production' ? process.env.APP_ORIGIN : null,
 } = {}) {
-  const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: trustedProxies.length ? trustedProxies : false });
+  const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: trustedProxies });
   // Startup validation reports invalid origins without echoing the configured URL.
   const allowedOrigin = URL.parse(appOrigin)?.origin;
   app.addHook('onRequest', async (request, reply) => {
