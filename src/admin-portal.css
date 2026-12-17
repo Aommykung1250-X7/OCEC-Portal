@@ -399,10 +399,6 @@ header form {
   border-radius: 12px;
   width: min(37vw, 440px);
 }
-header form:focus-within {
-  border-color: #8eafff;
-  box-shadow: 0 0 0 3px #1f63f318;
-}
 header input {
   height: 100%;
   width: 100%;
@@ -412,10 +408,6 @@ header input {
   outline: none;
   color: var(--navy);
   font-size: 14px;
-}
-header form[role="search"] input:focus {
-  outline: none;
-  box-shadow: none;
 }
 header input::placeholder {
   color: #596c88;
@@ -2839,8 +2831,6 @@ textarea {
 .portal-admin .admin-mock-page .admin-mock-stat-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .portal-admin .admin-mock-stat-icon.mock-icon-individual { color: #7354d4; background: #f0ebff; }
 .portal-admin .admin-mock-toolbar { flex-wrap: wrap; align-items: center; }
-.portal-admin .admin-mock-search:focus-within { border-color: #8eafff; box-shadow: 0 0 0 3px #1f63f318; }
-.portal-admin .admin-mock-search input:focus { outline: none; box-shadow: none; }
 .portal-admin .admin-mock-filters label > span { color: #50627e; font-size: 13px; }
 .portal-admin .admin-mock-filters select {
   height: 40px;
@@ -2954,13 +2944,32 @@ textarea {
 }
 
 .portal-admin {
-  .admin-year-select { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: white; color: #41587d; border: 1px solid #d8e2f1; border-radius: 12px; }
-  .admin-year-select select { min-height: 42px; width: auto; padding: 0 25px 0 0; font-weight: 650; border: none; color: inherit; background: transparent; appearance: none; }
+  .admin-year-select { position: relative; display: flex; align-items: center; background: white; color: #41587d; border: 1px solid #d8e2f1; border-radius: 12px; }
+  .admin-year-select svg:first-child { position: absolute; left: 12px; pointer-events: none; }
+  .admin-year-select select { min-height: 42px; width: auto; padding: 0 37px; font-weight: 650; border: none; border-radius: inherit; color: inherit; background: transparent; appearance: none; }
   .import-chevron { position: absolute; top: 50%; right: 13px; translate: 0 -50%; color: #50627e; pointer-events: none; }
   @media (max-width: 640px) {
-    .admin-year-select { padding-inline: 7px; gap: 2px; }
+    .admin-year-select svg:first-child { left: 7px; }
     .admin-year-select .import-chevron { right: 9px; }
-    .admin-year-select select { font-size: 12px; padding-inline: 2px 23px; min-height: 36px; }
+    .admin-year-select select { font-size: 12px; padding-inline: 28px 30px; min-height: 36px; }
+  }
+}
+
+/* Only the element drawing the field border should show the focus ring. */
+.portal-admin {
+  :is(header form[role="search"], .admin-mock-search, .admin-year-select, label.select):focus-within,
+  :is(select, .civil-date-input):focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px #205bf121;
+    outline: none;
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+  :is(header form[role="search"], .admin-mock-search, .admin-year-select, label.select) > :is(input, select):focus {
+    outline: none;
+    box-shadow: none;
   }
 }
 
