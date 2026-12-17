@@ -1959,6 +1959,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       g.label AS grade_label, ec.code AS center_code,
       coalesce(ai.snapshot->'center'->>'name', ec.name) AS center_name,
       (SELECT coalesce(json_agg(json_build_object('id', p.past_paper_id, 'title', pp.title, 'detail', pp.detail,
+        'competitionId', pp.competition_id, 'group', pp.group_name,
         'name', pp.title || ' — ' || pp.detail, 'fee', p.price_satang / 100.0) ORDER BY pp.group_name, pp.title), '[]'::json)
         FROM application_past_papers p JOIN past_papers pp ON pp.id=p.past_paper_id WHERE p.application_id=a.id) AS past_papers,
       pay.id AS payment_id, pay.status AS payment_status, pay.payment_account_id,

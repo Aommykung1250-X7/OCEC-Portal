@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AdminYearSelect } from './AdminYearSelect.jsx';
 import {
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, FileCheck2, FileSpreadsheet,
   GraduationCap, Medal, UploadCloud,
@@ -119,14 +120,7 @@ export function AdminExamImport({
 
   return <div className="page-stack admin-import-workspace">
     <PageHeading title="นำเข้าข้อมูลสอบ" description="เลือกประเภทข้อมูลและรอบสอบ แล้วตรวจสอบรายชื่อก่อนยืนยัน"
-      action={<label className="import-year">
-        <CalendarDays size={17} />
-        <select aria-label="ปีการศึกษา" value={scope.year} disabled={busy} onChange={e => change({ year: e.target.value })}>
-          <option value="">ทุกปี</option>
-          {years.map(year => <option key={year} value={year}>ปี {year}</option>)}
-        </select>
-        <ChevronDown className="import-chevron" size={15} aria-hidden="true" />
-      </label>} />
+      action={<AdminYearSelect years={years} value={scope.year} disabled={busy} onChange={year => change({ year })} />} />
     <section className="surface import-panel">
       <nav aria-label="นำเข้าข้อมูลสอบ" className="admin-import-tabs">
         <button aria-pressed={!final} disabled={busy} onClick={() => final && navigate('admin-results')}><Medal size={20} />ผลสอบ</button>

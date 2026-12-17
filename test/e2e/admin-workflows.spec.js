@@ -239,9 +239,10 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   await expect(page.locator('.admin-mock-table-wrap')).not.toContainText(rejected.name);
   const filters = page.locator('.admin-mock-filters');
   await expect(filters.getByText('โรงเรียน')).toHaveCount(0);
-  await filters.locator('select').nth(0).selectOption('BBB');
-  await filters.locator('select').nth(1).selectOption({ label: '2026' });
-  await filters.locator('select').nth(2).selectOption('PRIMARY 1');
+  await expect(filters.getByLabel('ปีการศึกษา')).toHaveCount(0);
+  await page.getByLabel('ปีการศึกษา', { exact: true }).selectOption({ label: 'ปี 2026' });
+  await filters.getByLabel('รายการสอบ', { exact: true }).selectOption('BBB');
+  await filters.getByLabel('ระดับชั้น', { exact: true }).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   await filters.getByLabel('วันที่เริ่มต้น').fill(today);
   await filters.getByLabel('วันที่สิ้นสุด').fill(today);
@@ -278,4 +279,70 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
   expect(sheets[0].data[1]).toContain(fixture.name);
   expect(sheets[0].data[1].at(-1)).toBe('2026');
   expect(sheets[0].data[1].some((cell) => String(cell).includes(fixture.paperTitle))).toBeTruthy();
+});
+
+test('admin report filters count each paper once across exams, rounds and academic years', async ({ page }, testInfo) => {
+  const makeRow = (id, source, year, roundType, examIds, paperIds) => ({
+    id, source, year, roundType, status: 'confirmed', candidate: 'Student ' + id, school: 'Test School',
+    competitions: examIds.map(exam => ({ id: exam, short: exam.toUpperCase(), grade: 'PRIMARY 1', roundType })),
+    pastPapers: paperIds.map((exam, index) => ({
+      id: id + index, competitionId: exam, name: 'Past Paper ' + index, fee: 250,
+    })),
+  });
+  const applications = [
+    makeRow('one', 'self', '2569', 'HEAT', ['bbb', 'hkiso'], ['bbb', 'hkiso']),
+    makeRow('two', 'school', '2569', 'FINAL', ['bbb'], ['bbb', 'bbb']),
+    makeRow('three', 'school', '2568', 'HEAT', ['hkiso'], ['hkiso']),
+  ];
+  await page.route('**/api/admin/applications', route => route.fulfill({ json: { applications } }));
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/mock-papers&testPersona=admin');
+  const year = page.getByLabel('ปีการศึกษา', { exact: true });
+  await year.selectOption('2569');
+  const stats = page.locator('.admin-mock-stat strong');
+  await expect(stats).toHaveText(['2', '1', '1', '4']);
+  await page.getByRole('tab', { name: /รายการซื้อข้อสอบเก่า/ }).click();
+  await expect(year).toHaveValue('2569');
+  const groups = page.locator('.paper-totals article');
+  const bbb = groups.filter({ hasText: 'BBB' });
+  await expect(bbb).toContainText('3 ชุด');
+  await expect(bbb).toContainText('฿750');
+  await expect(groups.filter({ hasText: 'HKISO' })).toContainText('1 ชุด');
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 840 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.screenshot({ path: testInfo.outputPath('paper-groups.png') });
+  await page.getByLabel('รายการสอบ', { exact: true }).selectOption('BBB');
+  await page.getByLabel('รอบสอบ', { exact: true }).selectOption('FINAL');
+  await expect(groups).toHaveCount(1);
+  await expect(bbb).toContainText('2 ชุด');
+  await expect(bbb).toContainText('฿500');
+  await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(2);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ส่งออก Excel' }).first().click();
+  const sheets = await readXlsxFile(await readFile(await (await download).path()));
+  expect(sheets[0].data.slice(1).map(row => row[4])).toEqual(['BBB FINAL', 'BBB FINAL']);
+  await year.selectOption('2568');
+  await expect(stats).toHaveText(['1', '0', '1', '1']);
+  await expect(groups.filter({ hasText: 'HKISO' })).toContainText('฿250');
+  await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(1);
+});
+
+test('admin header search has one focus ring and recent Sheets jobs scroll after ten rows', async ({ page }) => {
+  const jobs = Array.from({ length: 17 }, (_, index) => ({
+    id: String(index), kind: 'sheets.sync', status: 'completed', created_at: new Date().toISOString(), attempts: index,
+  }));
+  await page.route('**/api/admin/integrations/status', route => route.fulfill({ json: { queue: { jobs } } }));
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/integrations/sheets&testPersona=admin');
+  const search = page.getByRole('searchbox', { name: 'ค้นหาใบสมัคร' });
+  await search.focus();
+  await expect(search).toHaveCSS('outline-style', 'none');
+  await expect(page.getByRole('search')).not.toHaveCSS('box-shadow', 'none');
+  const list = page.getByRole('region', { name: 'รายการดำเนินการล่าสุด' });
+  await expect(list.locator('.activity-row')).toHaveCount(17);
+  await list.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await expect(list.locator('.activity-row').nth(9)).toBeInViewport();
+  await expect(list.locator('.activity-row').nth(10)).not.toBeInViewport();
+  await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(list.locator('.activity-row').last()).toBeInViewport();
 });

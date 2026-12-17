@@ -413,6 +413,10 @@ header input {
   color: var(--navy);
   font-size: 14px;
 }
+header form[role="search"] input:focus {
+  outline: none;
+  box-shadow: none;
+}
 header input::placeholder {
   color: #596c88;
 }
@@ -2832,14 +2836,78 @@ textarea {
 .portal-admin .admin-mock-stat small { display: block; color: #50627e; font-size: 13px; }
 .portal-admin .admin-mock-stat strong { font-size: 24px; }
 .portal-admin .admin-mock-stat-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
-.portal-admin .admin-mock-toolbar { flex-wrap: wrap; }
+.portal-admin .admin-mock-page .admin-mock-stat-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.portal-admin .admin-mock-stat-icon.mock-icon-individual { color: #7354d4; background: #f0ebff; }
+.portal-admin .admin-mock-toolbar { flex-wrap: wrap; align-items: center; }
+.portal-admin .admin-mock-search:focus-within { border-color: #8eafff; box-shadow: 0 0 0 3px #1f63f318; }
+.portal-admin .admin-mock-search input:focus { outline: none; box-shadow: none; }
+.portal-admin .admin-mock-filters label > span { color: #50627e; font-size: 13px; }
+.portal-admin .admin-mock-filters select {
+  height: 40px;
+  appearance: none;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%2350627e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 13px center;
+  background-repeat: no-repeat;
+}
+.portal-admin .admin-mock-filters .civil-date-input { min-height: 40px; }
+.portal-admin .admin-mock-reset { font-size: 13px; color: var(--accent); }
+.portal-admin .paper-totals { padding: 18px 22px; border-bottom: 1px solid var(--outline); }
+.portal-admin .paper-totals h2 { font-size: 15px; margin: 0; }
+.portal-admin .paper-totals p { margin: 2px 0 12px; font-size: 12px; color: #50627e; }
+.portal-admin .paper-totals-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+}
+.portal-admin .paper-totals-grid article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f5f8ff;
+  color: #50627e;
+  font-size: 13px;
+}
+.portal-admin .paper-totals-grid strong { color: var(--ink); margin-right: auto; }
+.portal-admin .paper-totals-grid b { flex-basis: 100%; color: var(--accent); font-size: 20px; }
+@media (min-width: 1101px) {
+  .portal-admin .admin-mock-filters.mock { grid-template-columns: repeat(4,minmax(0,1fr)) auto; }
+  .portal-admin .admin-mock-filters.papers { grid-template-columns: 1fr 1fr 2fr auto; }
+}
+@media (max-width: 1100px) {
+  .portal-admin .admin-mock-page .admin-mock-stat-grid,
+  .portal-admin .admin-mock-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .portal-admin .admin-mock-filters.papers label:last-of-type { grid-column: 1 / -1; }
+}
+@media (max-width: 740px) {
+  .portal-admin .admin-mock-page .admin-mock-stat-grid { grid-template-columns: 1fr; }
+  .portal-admin .admin-mock-page .page-heading { flex-wrap: wrap; gap: 10px; }
+  .portal-admin .admin-mock-toolbar { align-items: stretch; }
+  .portal-admin .paper-totals { padding: 14px; }
+  .portal-admin .paper-totals-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .portal-admin .paper-totals-grid article { padding: 10px; overflow-wrap: anywhere; }
+  .portal-admin .paper-totals-grid b { font-size: 16px; }
+}
 .portal-admin .admin-mock-table :is(th,td) { font-size: 13px; padding: 12px 14px; }
 .portal-admin .admin-mock-table th { background: #f7f9fd; }
 .portal-admin .admin-mock-filters { background: #fff; }
-.portal-admin .admin-mock-search { max-width: 100%; }
+.portal-admin .admin-mock-search { width: min(400px, 100%); }
+.portal-admin .admin-mock-search input { text-overflow: ellipsis; font-size: 14px; }
 .portal-admin .google-drive-connection { padding: 22px; flex-wrap: wrap; gap: 18px; }
 .portal-admin .google-drive-connection strong { color: var(--ink); font-size: 16px; }
 .portal-admin .sheets-activity { padding: 22px; }
+.portal-admin .recent-jobs {
+  --job-height: 54px;
+  max-height: calc(10 * var(--job-height));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+.portal-admin .recent-jobs .activity-row { min-height: var(--job-height); padding-block: 5px; }
+.portal-admin .recent-jobs .activity-row > div { min-width: 0; overflow-wrap: anywhere; }
 .portal-admin .sheets-activity .section-heading { margin-bottom: 14px; }
 @media (max-width: 1199px) {
   .portal-admin .profile > span:nth-child(2) { display: none; }
@@ -2885,11 +2953,20 @@ textarea {
   }
 }
 
+.portal-admin {
+  .admin-year-select { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: white; color: #41587d; border: 1px solid #d8e2f1; border-radius: 12px; }
+  .admin-year-select select { min-height: 42px; width: auto; padding: 0 25px 0 0; font-weight: 650; border: none; color: inherit; background: transparent; appearance: none; }
+  .import-chevron { position: absolute; top: 50%; right: 13px; translate: 0 -50%; color: #50627e; pointer-events: none; }
+  @media (max-width: 640px) {
+    .admin-year-select { padding-inline: 7px; gap: 2px; }
+    .admin-year-select .import-chevron { right: 9px; }
+    .admin-year-select select { font-size: 12px; padding-inline: 2px 23px; min-height: 36px; }
+  }
+}
+
 .portal-admin .admin-import-workspace {
   .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
   .page-description { display: block; margin: 0; font-size: 13px; color: #50627e; }
-  .import-year { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: white; color: #41587d; border: 1px solid #d8e2f1; border-radius: 12px; }
-  .import-year select { min-height: 42px; width: auto; padding: 0 25px 0 0; font-weight: 650; border: none; color: inherit; background: transparent; appearance: none; }
   .import-panel, .import-review { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
   .import-panel { padding: 6px 23px 22px; overflow: visible; border-radius: 18px; }
   .admin-import-tabs { display: flex; gap: 26px; border: 0; border-radius: 0; padding: 0; border-bottom: 1px solid var(--outline); }
@@ -2905,8 +2982,7 @@ textarea {
   .import-settings, .import-file { display: flex; flex-direction: column; min-width: 0; gap: 16px; }
   .exam-import-filters { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); margin: 0; }
   .exam-import-filters label { min-width: 0; }
-  .import-year, .import-select { position: relative; }
-  .import-chevron { position: absolute; top: 50%; right: 13px; translate: 0 -50%; color: #50627e; pointer-events: none; }
+  .import-select { position: relative; }
   .exam-import-filters select { padding: 4px 33px 4px 10px; min-width: 0; min-height: 36px; border-radius: 8px; appearance: none; text-overflow: ellipsis; }
   .selected-exam { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-top: auto; min-height: 68px; border-radius: 14px; background: #f5f8fd; color: #50627e; font-size: 13px; }
   .selected-exam img { width: 46px; height: 42px; object-fit: contain; }
@@ -2956,9 +3032,6 @@ textarea {
     .page-heading { flex-direction: row; flex-wrap: wrap; gap: 8px; }
     .page-heading h1 { font-size: 22px; }
     .page-description { display: none; }
-    .import-year { padding-inline: 7px; gap: 2px; }
-    .import-year .import-chevron { right: 9px; }
-    .import-year select { font-size: 12px; padding-inline: 2px 23px; min-height: 36px; }
     .import-panel { padding: 4px 14px 16px; gap: 15px; }
     .admin-import-tabs { gap: 12px; }
     .admin-import-tabs button { font-size: 14px; gap: 5px; padding: 0 3px; min-height: 48px; }
