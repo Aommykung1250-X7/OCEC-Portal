@@ -254,14 +254,15 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   const mockSheets = await readXlsxFile(await readFile(await mockReport.path()));
   expect(mockSheets[0].data.slice(1).map(row => row[1])).toEqual(visibleNames);
 
+  await page.getByLabel('ซิงค์เฉพาะใบสมัครที่อนุมัติแล้ว').uncheck();
   let sent;
   await page.route('**/api/admin/mock-sheets/add', async (route) => {
     sent = route.request().postDataJSON();
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ selected: 1, inserted: 1, updated: 0, tab: 'BBB - Mock', spreadsheetUrl: 'https://sheets.google.test/mock#gid=8' }) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ selected: 1, inserted: 1, skipped: 0, results: [{ competition: 'BBB', inserted: 1, tab: 'HEAT', spreadsheetUrl: 'https://sheets.google.test/mock#gid=8' }] }) });
   });
-  await page.getByRole('button', { name: 'เพิ่มรายชื่อใน Google Sheets' }).first().click();
-  await expect(page.getByRole('link', { name: 'เปิด Google Sheets' })).toHaveAttribute('href', 'https://sheets.google.test/mock#gid=8');
-  expect(sent).toEqual({ year: '2569', competition: 'BBB', grade: 'PRIMARY 1', startDate: today, endDate: today });
+  await page.getByRole('button', { name: 'ซิงค์เข้า Google Sheets' }).first().click();
+  await expect(page.getByRole('link', { name: /BBB HEAT · เพิ่ม/ })).toHaveAttribute('href', 'https://sheets.google.test/mock#gid=8');
+  expect(sent).toEqual({ kind: 'mock', approvedOnly: false, year: '2569', competition: 'BBB', grade: 'PRIMARY 1', startDate: today, endDate: today });
 });
 
 test('admin Excel export contains the filtered past-paper rows', async ({ page }) => {
@@ -283,7 +284,7 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
 
 test('admin report filters count each paper once across exams, rounds and academic years', async ({ page }, testInfo) => {
   const makeRow = (id, source, year, roundType, examIds, paperIds) => ({
-    id, source, year, roundType, status: 'confirmed', candidate: 'Student ' + id, school: 'Test School',
+    id, source, year, roundType, submitted: '2026-01-02T00:00:00Z', status: 'confirmed', candidate: 'Student ' + id, school: 'Test School',
     competitions: examIds.map(exam => ({ id: exam, short: exam.toUpperCase(), grade: 'PRIMARY 1', roundType })),
     pastPapers: paperIds.map((exam, index) => ({
       id: id + index, competitionId: exam, name: 'Past Paper ' + index, fee: 250,
@@ -318,10 +319,31 @@ test('admin report filters count each paper once across exams, rounds and academ
   await expect(bbb).toContainText('2 ชุด');
   await expect(bbb).toContainText('฿500');
   await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(2);
+  const sync = page.getByRole('button', { name: 'ซิงค์เข้า Google Sheets' });
+  await expect(sync).toBeDisabled();
+  await page.getByLabel('วันที่เริ่มต้น').fill('01/01/2026');
+  await page.getByLabel('วันที่สิ้นสุด').fill('03/01/2026');
+  let sent;
+  const result = { startDate: '2026-01-01', endDate: '2026-01-03', inserted: 2, skipped: 0, approvedOnly: true,
+    results: [{ competition: 'BBB', tab: 'FINAL', inserted: 2, spreadsheetUrl: 'https://sheets.google.test/papers#gid=1' }] };
+  await page.route('**/api/admin/mock-sheets/add', async route => {
+    sent = route.request().postDataJSON();
+    await route.fulfill({ json: result });
+  });
+  await page.route('**/api/admin/mock-sheets/history?*', route => route.fulfill({ json: { history: [
+    { id: '1', createdAt: '2026-01-04T00:00:00Z', actor: 'Admin A', result },
+  ] } }));
+  await sync.click();
+  expect(sent).toMatchObject({ kind: 'papers', approvedOnly: true, competition: 'BBB', round: 'FINAL', startDate: '2026-01-01', endDate: '2026-01-03' });
+  await expect(page.locator('.delivery-history')).toContainText('Admin A');
+  await expect(page.locator('.delivery-history a')).toHaveAttribute('href', 'https://sheets.google.test/papers#gid=1');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก Excel' }).first().click();
   const sheets = await readXlsxFile(await readFile(await (await download).path()));
   expect(sheets[0].data.slice(1).map(row => row[4])).toEqual(['BBB FINAL', 'BBB FINAL']);
+  await page.getByRole('button', { name: 'เลือกช่วงวันที่ถัดไป' }).click();
+  await expect(page.getByLabel('วันที่เริ่มต้น')).toHaveValue('04/01/2026');
+  await expect(page.getByLabel('วันที่สิ้นสุด')).toHaveValue('06/01/2026');
   await year.selectOption('2568');
   await expect(stats).toHaveText(['1', '0', '1', '1']);
   await expect(groups.filter({ hasText: 'HKISO' })).toContainText('฿250');

@@ -20,7 +20,7 @@ export function pastPaperReport(applications, competitionCatalog, examCatalog, y
       const exam = item?.short || labels.get(id) || item?.name || id?.toUpperCase() || 'ไม่ระบุรายการสอบ';
       const round = item?.roundType || getApplicationRoundType(application);
       exams.add(exam);
-      rows.push({ application, paper, exam, round, quantity: 1 });
+      rows.push({ application, paper, exam, round, grade: item?.grade || competitions[0]?.grade, quantity: 1 });
     }
   }
   return { rows, exams: [...exams].filter(Boolean).sort() };

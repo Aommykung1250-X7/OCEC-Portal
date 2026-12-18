@@ -464,6 +464,8 @@ if (!testUrl) {
     let applicationHeaders = [];
     const applicationMetadata = [];
     const mockRows = [];
+    const paperRows = [];
+    const finalRows = [[], []];
     const requests = [];
     let folderNumber = 1;
     let sheetsUnavailable = false;
@@ -486,7 +488,8 @@ if (!testUrl) {
       if (pathname === '/v4/spreadsheets' && method === 'POST') {
         const request = JSON.parse(options.body);
         const title = request.sheets[0].properties.title;
-        const isMock = request.properties.title.startsWith('OCEC Mock');
+        if (request.properties.title.includes('Past Papers')) return Response.json({ spreadsheetId: 'papers-' + runId, spreadsheetUrl: 'https://sheets.google.test/papers' });
+        const isMock = request.properties.title.includes(' - Mock');
         return Response.json({ spreadsheetId: `${isMock ? 'mock-delivery' : 'mock-workbook'}-${runId}`, spreadsheetUrl: `https://sheets.google.test/${isMock ? 'mock-delivery-' : ''}${runId}`,
           properties: { title: request.properties.title }, sheets: [{ properties: { sheetId: isMock ? 8 : 7, title } }] });
       }
@@ -514,13 +517,27 @@ if (!testUrl) {
         if (pathname.endsWith('!A2:Z')) return Response.json({ values: sheetRows });
         if (pathname.endsWith('!A:Z')) return Response.json({ values: [applicationHeaders, ...sheetRows] });
       }
-      if (pathname === `/v4/spreadsheets/mock-delivery-${runId}:batchUpdate` && method === 'POST') return Response.json({ replies: [] });
-      if (pathname === `/v4/spreadsheets/mock-delivery-${runId}/values:batchUpdate` && method === 'POST') {
-        for (const update of JSON.parse(options.body).data) {
-          const rowNumber = Number(update.range.match(/!A(\d+):F\d+$/)?.[1]);
-          mockRows[rowNumber - 2].splice(0, 6, ...update.values[0]);
+      if (pathname.includes('/legacy-mock/')) {
+        assert.equal(method, 'GET');
+        return Response.json({ values: [[item.rows[0].id]] });
+      }
+      if (pathname.includes('mock-delivery-') || pathname.includes('/papers-')) {
+        const rows = pathname.includes('/papers-') ? paperRows : mockRows;
+        if (pathname.endsWith('/values:batchGet')) return Response.json({
+          valueRanges: target.searchParams.getAll('ranges').map(range => ({
+            values: [['Delivery ID'], ...(range.includes('HEAT') ? rows.map(row => [row[7]]) : [])],
+          })),
+        });
+        if (pathname.endsWith(':batchUpdate')) {
+          for (const { appendCells } of JSON.parse(options.body).requests) {
+            const destination = appendCells.sheetId === 0 ? rows : finalRows[appendCells.sheetId - 1];
+            for (const row of appendCells.rows) {
+              assert.equal(row.values[6].dataValidation.showCustomUi, true);
+              destination.push(row.values.map(cell => cell.userEnteredValue.stringValue ?? cell.userEnteredValue.numberValue));
+            }
+          }
+          return Response.json({ replies: [] });
         }
-        return Response.json({ totalUpdatedRows: JSON.parse(options.body).data.length });
       }
       if (pathname.includes('/values/') && method === 'GET' && pathname.includes('!A1:')) return Response.json({ values: [] });
       if (pathname.includes('/values/') && method === 'GET' && pathname.includes('!A2:AK')) return Response.json({ values: sheetRows });
@@ -582,28 +599,73 @@ if (!testUrl) {
       assert.deepEqual(new Set(mockRows.map((row) => row[7])), new Set([item.rows[0].id, pendingItem.rows[0].id, slipIssueItem.rows[0].id]));
       assert.ok(!mockRows.some((row) => row[7] === rejectedItem.rows[0].id), 'rejected applications must stay out of the Mock sheet');
       assert.ok(mockRows.every((row) => row[6] === 'รอส่ง' && row[8] === ''), 'new Mock rows start waiting and include a blank note cell');
-      const mockHeaderRequest = requests.find(({ pathname, method }) => method === 'PUT' && pathname.includes('/mock-delivery-') && pathname.includes('!A1:'));
-      assert.ok(mockHeaderRequest, 'Mock tab headers are written');
-      assert.equal(JSON.parse(mockHeaderRequest.body).values[0][8], 'โน้ต');
-      const mockValidationRequest = requests.find(({ pathname, method, body }) => method === 'POST' && pathname.endsWith(`mock-delivery-${runId}:batchUpdate`) && body?.includes('setDataValidation'));
-      assert.ok(mockValidationRequest, 'Mock status dropdown is configured');
-      const mockStatusOptions = JSON.parse(mockValidationRequest.body).requests.find((request) => request.setDataValidation)?.setDataValidation.rule.condition.values.map((value) => value.userEnteredValue);
-      assert.deepEqual(mockStatusOptions, ['รอส่ง', 'ส่งแล้ว', 'อีเมลมีปัญ']);
+      const definition = JSON.parse(requests.find(r => String(r.body).includes('BBB - Mock')).body);
+      assert.deepEqual(definition.sheets.map(sheet => sheet.properties.title), ['HEAT','FINAL','FINAL X']);
+      for (const sheet of definition.sheets) {
+        assert.equal(sheet.data[0].rowData[0].values.at(-1).userEnteredValue.stringValue, 'หมายเหตุ');
+        assert.equal(sheet.data[0].columnMetadata[7].hiddenByUser, true);
+      }
+      const delivery = requests.find(r => String(r.body).includes('appendCells') && r.pathname.includes('mock-delivery'));
+      const status = JSON.parse(delivery.body).requests[0].appendCells.rows[0].values[6].dataValidation;
+      assert.deepEqual(status.condition.values.map(v => v.userEnteredValue), ['รอส่ง','ส่งแล้ว','อีเมลมีปัญหา','อื่น ๆ']);
       const approvedMockRow = mockRows.find((row) => row[7] === item.rows[0].id);
       approvedMockRow[6] = 'ส่งแล้ว';
       approvedMockRow[8] = 'ติดตามอีเมล';
       await getPool().query("UPDATE applicants SET contact_phone='0899999999' WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)", [draft.id]);
       const bySchool = await addFilteredApplicationsToMockSheet({ ...selection, search: ' outage test school ' });
       assert.equal(bySchool.selected, 1);
-      assert.equal(bySchool.updated, 1);
+      assert.equal(bySchool.skipped, 1);
       assert.equal(bySchool.inserted, 0);
       const secondMock = await addFilteredApplicationsToMockSheet(selection);
       assert.equal(secondMock.inserted, 0);
-      assert.equal(secondMock.updated, 3);
+      assert.equal(secondMock.skipped, 3);
       assert.equal(mockRows.length, 3);
-      assert.equal(approvedMockRow[3], '0899999999');
+      assert.equal(approvedMockRow[3], '0812345678');
       assert.equal(approvedMockRow[6], 'ส่งแล้ว', 'a later sync must preserve the administrator-selected Mock status');
       assert.equal(approvedMockRow[8], 'ติดตามอีเมล', 'a later sync must preserve the administrator note');
+      await getPool().query("INSERT INTO google_workspace_mock_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url) VALUES($1,'legacy-mock','legacy','https://sheets.google.test/legacy')", [year]);
+      await getPool().query("INSERT INTO google_workspace_mock_sheet_tabs VALUES($1,'BBB',99,'BBB - Mock',now())", [year]);
+      const saved = mockRows.splice(mockRows.indexOf(approvedMockRow), 1);
+      const legacy = await addFilteredApplicationsToMockSheet({ ...selection, approvedOnly: true });
+      assert.equal(legacy.selected, 1);
+      assert.equal(legacy.inserted, 0);
+      assert.equal(legacy.results[0].legacy, 1);
+      assert.equal(legacy.results[0].legacyUrl, 'https://sheets.google.test/legacy#gid=99');
+      assert.equal(saved[0][8], 'ติดตามอีเมล');
+      const next = await createIndividualDraft(candidate('NextBatch', roundId), ownerId);
+      await getPool().query("UPDATE applications SET status='approved',submitted_at=now()+interval '3 days',approved_at=now()+interval '3 days' WHERE id=$1", [next.id]);
+      const nextDay = new Date(Date.parse(today) + 3 * 86400000).toISOString().slice(0,10);
+      const previous = structuredClone(mockRows);
+      const later = await addFilteredApplicationsToMockSheet({ ...selection, startDate: nextDay, endDate: nextDay });
+      assert.equal(later.inserted, 1);
+      assert.deepEqual(mockRows.slice(0,-1), previous);
+      assert.ok(mockRows.at(-1)[1].includes('NextBatch'));
+      const extraPaper = 'test-paper-' + runId;
+      await getPool().query("INSERT INTO past_papers(id,competition_id,group_name,title,price_satang) VALUES($1,'bbb','BBB','Second paper',20000)", [extraPaper]);
+      await getPool().query("INSERT INTO application_past_papers VALUES($1,$2,20000,'{}')", [draft.id,extraPaper]);
+      const paperSelection = { ...selection, kind: 'papers', approvedOnly: true, round: 'HEAT' };
+      const [first, repeat] = await Promise.all([1,2].map(() => addFilteredApplicationsToMockSheet(paperSelection,adminId)));
+      assert.deepEqual([first.inserted,repeat.inserted].sort(), [0,2]);
+      assert.equal(paperRows.length, 2);
+      assert.equal(new Set(paperRows.map(row => row[7])).size, 2);
+      assert.ok(paperRows.some(row => row[8].includes('Second paper') && row[9] === 200 && row[10] === ''));
+      const history = await getPool().query("SELECT after_data FROM audit_logs WHERE entity_type='delivery_sheet' AND entity_id=$1 AND actor_user_id=$2 AND action='papers'", [year,adminId]);
+      assert.equal(history.rowCount, 2);
+      assert.equal((await addFilteredApplicationsToMockSheet({ ...paperSelection, round: 'FINAL' })).selected, 0);
+      for (const [index, round] of ['FINAL', 'FINAL_X'].entries()) {
+        const nextRound = roundId + '-' + round;
+        await getPool().query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,
+          is_open,paper_price_satang,online_price_satang)
+          SELECT $1,competition_id,$2,year,$2,open_date,close_date,edit_close_date,false,paper_price_satang,online_price_satang
+          FROM exam_rounds WHERE id=$3`, [nextRound,round,roundId]);
+        const rowId = index ? slipIssueItem.rows[0].id : pendingItem.rows[0].id;
+        await getPool().query('UPDATE application_items SET exam_round_id=$1 WHERE id=$2', [nextRound,rowId]);
+        mockRows.splice(mockRows.findIndex(row => row[7] === rowId),1);
+        const routed = await addFilteredApplicationsToMockSheet({ ...selection, round });
+        assert.equal(routed.inserted, 1);
+        assert.equal(finalRows[index][0][7], rowId);
+        assert.equal(routed.results[0].tab, round.replace('_',' '));
+      }
     } finally {
       globalThis.fetch = originalFetch;
       await getPool().query('UPDATE exam_rounds SET active=false,final_manually_closed=true WHERE id=$1', [roundId]);

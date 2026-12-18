@@ -1,3 +1,4 @@
+import { deliveryHistory } from './deliverySheets.js';
 import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
 import { proxyPolicy } from './config.js';
@@ -510,10 +511,19 @@ export function buildApp({
     });
     return { queued: result.rowCount };
   });
+  app.get('/api/admin/mock-sheets/history', { preHandler: requireAdmin }, async (request, reply) => {
+    const { year, kind } = request.query;
+    if (typeof year !== 'string' || !['mock','papers'].includes(kind)) return reply.code(400).send({ error: 'Invalid delivery scope' });
+    return { history: await deliveryHistory(year, kind) };
+  });
   app.post('/api/admin/mock-sheets/add', { preHandler: requireAdmin, schema: { body: {
-    type: 'object', additionalProperties: false, required: ['year', 'competition', 'grade', 'startDate', 'endDate'], properties: {
+    type: 'object', additionalProperties: false, required: ['year', 'startDate', 'endDate'], properties: {
       year: { type: 'string', minLength: 1, maxLength: 30 },
       competition: { type: 'string', minLength: 1, maxLength: 80 },
+      kind: { type: 'string', enum: ['mock','papers'] },
+      approvedOnly: { type: 'boolean' },
+      round: { type: 'string', enum: ['HEAT','FINAL','FINAL_X'] },
+      paper: { type: 'string', maxLength: 2000 },
       grade: { type: 'string', minLength: 1, maxLength: 120 },
       search: { type: 'string', maxLength: 160 },
       startDate: { type: 'string', format: 'date' },
@@ -521,7 +531,7 @@ export function buildApp({
     },
   } } }, async (request, reply) => {
     if (request.body.startDate > request.body.endDate) return reply.code(400).send({ error: 'วันที่เริ่มต้นต้องไม่อยู่หลังวันที่สิ้นสุด' });
-    return addFilteredApplicationsToMockSheet(request.body);
+    return addFilteredApplicationsToMockSheet(request.body, request.user.id);
   });
   app.post('/api/admin/integration-jobs/:id/retry', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: '^[1-9][0-9]*$' } } } } }, async (request, reply) => {
     const retried = await retryIntegrationJob(request.params.id, request.user.id);

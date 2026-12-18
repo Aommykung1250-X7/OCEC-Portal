@@ -1,3 +1,4 @@
+import { DeliveryHistory, DeliveryResult } from './features/admin/DeliveryHistory.jsx';
 import { AdminYearSelect } from './features/admin/AdminYearSelect.jsx';
 import { paperRoundLabels, pastPaperReport, summarizePapers } from './features/admin/pastPaperReport.js';
 import { AdminExamImport } from './features/admin/AdminExamImport.jsx';
@@ -276,8 +277,6 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
   const [endDate, setEndDate] = useState("");
   const [mockBusy, setMockBusy] = useState(false);
   const [mockMessage, setMockMessage] = useState("");
-  const [mockSheetUrl, setMockSheetUrl] = useState("");
-  useEffect(() => { setMockMessage(""); setMockSheetUrl(""); }, [examFilter, yearFilter, gradeFilter, startDate, endDate, search]);
   const fmtMoney = (value) => `฿${Number(value || 0).toLocaleString()}`;
   const submissionDay = (value) => {
     if (!value) return "";
@@ -295,12 +294,14 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
   const selectedEntries = entries.filter(({ competition }) =>
     examFilter === "all" || (competition.short || competition.name) === examFilter
   );
-  const grades = [...new Set(selectedEntries.map(({ competition }) => competition.grade))].filter(Boolean).sort();
+  const grades = [...new Set(tab === "mock" ? selectedEntries.map(({ competition }) => competition.grade)
+    : papers.rows.filter(row => examFilter === "all" || row.exam === examFilter).map(row => row.grade))].filter(Boolean).sort();
   const query = search.trim().toLowerCase();
   const matchesSearch = (...fields) => !query || fields.some(value => value?.toLowerCase().includes(query));
   const applicantRows = selectedEntries.filter(({ application, competition }) => {
     const day = startDate || endDate ? submissionDay(application.submitted) : "";
     return matchesSearch(application.candidate, application.school)
+      && (roundFilter === "all" || competition.roundType === roundFilter)
       && (gradeFilter === "all" || competition.grade === gradeFilter)
       && (!isCivilDate(startDate) || day >= startDate)
       && (!isCivilDate(endDate) || day <= endDate);
@@ -309,8 +310,11 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
     (examFilter === "all" || exam === examFilter) && (roundFilter === "all" || round === roundFilter)
   );
   const paperNames = [...new Set(scopedPapers.map(({ paper }) => paper.name))].filter(Boolean).sort();
-  const paperRows = scopedPapers.filter(({ application, exam, paper }) =>
-    matchesSearch(application.candidate, application.school, exam, paper.name)
+  const paperRows = scopedPapers.filter(({ application, exam, paper, grade }) =>
+    (gradeFilter === "all" || grade === gradeFilter)
+      && (!isCivilDate(startDate) || submissionDay(application.submitted) >= startDate)
+      && (!isCivilDate(endDate) || submissionDay(application.submitted) <= endDate)
+      && matchesSearch(application.candidate, application.school, exam, paper.name)
       && (paperFilter === "all" || paper.name === paperFilter)
   );
   const totalPaperSets = paperRows.reduce((sum, row) => sum + row.quantity, 0);
@@ -327,21 +331,45 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
     setStartDate("");
     setEndDate("");
     setMockMessage("");
-    setMockSheetUrl("");
+    setSyncResult(null);
   }
-  const mockFiltersReady = examFilter !== "all" && yearFilter !== "all" && gradeFilter !== "all" && isCivilDate(startDate) && isCivilDate(endDate) && startDate <= endDate;
-  async function addToMockSheet() {
-    if (!mockFiltersReady) { setMockMessage("โปรดระบุรายการสอบ ปีการศึกษา ระดับชั้น และช่วงวันที่ให้ครบถ้วน ก่อนเพิ่มข้อมูลลงใน Google Sheets"); return; }
-    setMockBusy(true); setMockMessage(""); setMockSheetUrl("");
+  const [approvedOnly, setApprovedOnly] = useState(true);
+  const [syncResult, setSyncResult] = useState(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const syncCount = (tab === "mock" ? applicantRows : paperRows)
+    .filter(({ application }) => !approvedOnly || application.status === "confirmed").length;
+  const validPeriod = yearFilter !== "all" && isCivilDate(startDate) && isCivilDate(endDate) && startDate <= endDate;
+  useEffect(() => {
+    setSyncResult(null);
+    setMockMessage("");
+  }, [tab, examFilter, roundFilter, gradeFilter, paperFilter, yearFilter, startDate, endDate, search, approvedOnly]);
+
+  async function syncDelivery() {
+    if (mockBusy || !validPeriod || !syncCount) return;
+    setMockBusy(true);
+    setSyncResult(null);
+    setMockMessage("");
     try {
-      const response = await fetch("/api/admin/mock-sheets/add", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ year: yearFilter, competition: examFilter, grade: gradeFilter, startDate, endDate, ...(search.trim() ? { search: search.trim() } : {}) }) });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "ไม่สามารถเพิ่มรายชื่อใน Google Sheets ได้");
-      setMockMessage(result.selected ? `เพิ่มข้อมูลใหม่ ${result.inserted} รายการ · ปรับปรุงข้อมูล ${result.updated} รายการในแผ่นงาน ${result.tab}` : "ไม่พบใบสมัครที่ส่งแล้วและไม่ถูกปฏิเสธตามตัวกรองที่กำหนด");
-      setMockSheetUrl(result.spreadsheetUrl || "");
-    } catch (error) { setMockMessage(error.message || "ไม่สามารถเพิ่มรายชื่อใน Google Sheets ได้"); }
-    finally { setMockBusy(false); }
+      const response = await fetch("/api/admin/mock-sheets/add", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          year: yearFilter, kind: tab, startDate, endDate, approvedOnly,
+          competition: examFilter === "all" ? undefined : examFilter,
+          round: roundFilter === "all" ? undefined : roundFilter,
+          grade: gradeFilter === "all" ? undefined : gradeFilter,
+          paper: paperFilter === "all" ? undefined : paperFilter,
+          search: search.trim() || undefined,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "ซิงค์ไม่สำเร็จ");
+      setSyncResult(result);
+      setHistoryVersion(value => value + 1);
+    } catch (error) {
+      setMockMessage(error.message || "ซิงค์ไม่สำเร็จ ลองเลือกช่วงเดิมอีกครั้ง");
+    } finally { setMockBusy(false); }
   }
+
   async function exportReport() {
     if (!BACKEND_ENABLED) {
       notify("โปรดเปิดใช้งาน VITE_BACKEND_ENABLED และเชื่อมต่อฐานข้อมูลก่อนส่งออกรายงาน");
@@ -384,6 +412,7 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
         ))}
       </div>
       <section className="surface admin-mock-workspace">
+        <div inert={mockBusy}>
         <div className="admin-mock-tabs" role="tablist" aria-label="ประเภทข้อมูล">
           <button type="button" role="tab" aria-selected={tab === "mock"} className={tab === "mock" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("mock"); filterReset(); }}><Icon name="users" size={17} />รายชื่อผู้เข้าสอบ Mock <span>{entries.length}</span></button>
           <button type="button" role="tab" aria-selected={tab === "papers"} className={tab === "papers" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("papers"); filterReset(); }}><Icon name="book" size={17} />รายการซื้อข้อสอบเก่า <span>{papers.rows.length}</span></button>
@@ -397,8 +426,6 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !(tab === "mock" ? applicantRows.length : paperRows.length)}
               onClick={exportReport}>ส่งออก Excel</Button>
-            {tab === "mock" && <Button icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length}
-              onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button>}
           </div>
         </div>
         <div className={'admin-mock-filters ' + tab}>
@@ -412,17 +439,29 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
               {examOptions.map(exam => <option key={exam}>{exam}</option>)}
             </select>
           </label>
-          {tab === "papers" && <label><span>รอบสอบ</span>
+          <label><span>รอบสอบ</span>
             <select aria-label="รอบสอบ" value={roundFilter} onChange={event => { setRoundFilter(event.target.value); setPaperFilter("all"); }}>
               <option value="all">ทุกรอบสอบ</option>
               {Object.entries(paperRoundLabels).map(([round, label]) => <option key={round} value={round}>{label}</option>)}
             </select>
-          </label>}
-          {tab === "mock" ? <label><span>ระดับชั้น</span><select aria-label="ระดับชั้น" value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option value="all">ทุกระดับชั้น</option>{grades.map((grade) => <option key={grade}>{grade}</option>)}</select></label> : <label><span>ชื่อข้อสอบเก่า</span><select aria-label="ชื่อข้อสอบเก่า" value={paperFilter} onChange={(event) => setPaperFilter(event.target.value)}><option value="all">ทุกรายการ</option>{paperNames.map((paper) => <option key={paper}>{paper}</option>)}</select></label>}
-          {tab === "mock" ? <><Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field><Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field></> : null}
+          </label>
+          <label><span>ระดับชั้น</span><select aria-label="ระดับชั้น" value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option value="all">ทุกระดับชั้น</option>{grades.map((grade) => <option key={grade}>{grade}</option>)}</select></label>
+          {tab === "papers" && <label><span>ชื่อข้อสอบเก่า</span><select aria-label="ชื่อข้อสอบเก่า" value={paperFilter} onChange={(event) => setPaperFilter(event.target.value)}><option value="all">ทุกรายการ</option>{paperNames.map((paper) => <option key={paper}>{paper}</option>)}</select></label>}
+          <Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field><Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
           <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
         </div>
-        {tab === "mock" && mockMessage ? <div className="admin-mock-sheet-result" role="status"><span>{mockMessage}</span>{mockSheetUrl ? <a href={mockSheetUrl} target="_blank" rel="noreferrer">เปิด Google Sheets</a> : null}</div> : null}
+        </div>
+        <div className="delivery-bar">
+          <div>
+            <label><input type="checkbox" checked={approvedOnly} disabled={mockBusy} onChange={e => setApprovedOnly(e.target.checked)} /> ซิงค์เฉพาะใบสมัครที่อนุมัติแล้ว</label>
+            <small>{!validPeriod ? "เลือกปีการศึกษาและช่วงวันที่สมัครเพื่อซิงค์" : (approvedOnly ? "" : "รวมใบสมัครรอตรวจและสลิปมีปัญหา · ") + syncCount + " รายการก่อนตรวจซ้ำ · เพิ่มเฉพาะแถวใหม่"}</small>
+          </div>
+          <Button icon="sync" disabled={!BACKEND_ENABLED || !validPeriod || mockBusy || !syncCount} onClick={syncDelivery}>
+            {mockBusy ? "กำลังซิงค์…" : "ซิงค์เข้า Google Sheets"}
+          </Button>
+        </div>
+        {mockMessage && <div className="admin-mock-sheet-result" role="alert">{mockMessage}</div>}
+        {syncResult && <div className="admin-mock-sheet-result" role="status"><DeliveryResult result={syncResult} /></div>}
         {tab === "papers" && <section className="paper-totals" aria-label="ยอดซื้อข้อสอบเก่าแยกตามรายการสอบ">
           <h2>ยอดซื้อข้อสอบเก่าแยกตามรายการสอบ</h2>
           <p>รวมใบสมัครที่รอตรวจและยืนยันแล้ว</p>
@@ -445,8 +484,14 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
         ) : (
           <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>ผู้สมัคร</th><th>โรงเรียน</th><th>รายการสอบ</th><th>ข้อสอบเก่าที่เลือก</th><th>จำนวน</th><th>ราคา</th><th>ปี</th></tr></thead><tbody>{paperRows.map(({ application, paper, exam, round }, index) => <tr key={`${application.id}-${paper.id}-${index}`}><td><strong>{application.candidate}</strong><small>{application.contactEmail}</small></td><td>{application.school}</td><td>{exam} {paperRoundLabels[round]}</td><td><strong>{paper.name}</strong>{paper.detail ? <small>{paper.detail}</small> : null}</td><td><span className="admin-mock-quantity">1 ชุด</span></td><td>{fmtMoney(paper.fee)}</td><td>{formatGregorianCompetitionYear(application.year)}</td></tr>)}{paperRows.length === 0 ? <tr><td colSpan="7"><div className="admin-mock-empty"><Icon name="book" /><strong>ไม่มีรายการข้อสอบเก่าที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
         )}
-        <div className="admin-mock-footer"><span><Icon name="info" size={15} />{tab === "mock" ? `${applicantRows.length} รายการสอบตามตัวกรอง · ใบสมัครที่ส่งแล้วและไม่ถูกปฏิเสธ` : `${totalPaperSets} ชุดข้อสอบเก่าตามตัวกรอง`}</span>{tab === "mock" ? <Button variant="outline" icon="sync" disabled={!BACKEND_ENABLED || !mockFiltersReady || mockBusy || !applicantRows.length} onClick={addToMockSheet}>{mockBusy ? "กำลังเพิ่มข้อมูล…" : "เพิ่มรายชื่อใน Google Sheets"}</Button> : <Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !paperRows.length} onClick={exportReport}>ส่งออก Excel</Button>}</div>
+        <div className="admin-mock-footer"><span><Icon name="info" size={15} />{tab === "mock" ? `${applicantRows.length} รายการสอบตามตัวกรอง · ใบสมัครที่ส่งแล้วและไม่ถูกปฏิเสธ` : `${totalPaperSets} ชุดข้อสอบเก่าตามตัวกรอง`}</span></div>
       </section>
+      {BACKEND_ENABLED && yearFilter !== "all" && <DeliveryHistory key={tab + yearFilter} year={yearFilter} kind={tab} refresh={historyVersion} disabled={mockBusy}
+        onNext={(start, end) => {
+          setStartDate(start);
+          setEndDate(end);
+          document.querySelector(".admin-mock-filters")?.scrollIntoView({ block: "center" });
+        }} />}
     </div>
   );
 }

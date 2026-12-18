@@ -1,4 +1,5 @@
-import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow, readApplicationSheetRows } from './applicationSheetLayout.js';
+import { deliveryWorkbook, deliveryRow, selectDeliveries } from './deliverySheets.js';
+import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { createDatabaseClient, getPool, transaction } from './db.js';
 import { buildCertificatePhotoFileName } from './certificatePhotoFiles.js';
@@ -975,129 +976,91 @@ export async function syncGoogleWorkspaceSheets() {
   return { ...counters, processed: rows.length };
 }
 
-const MOCK_HEADERS = ['วันที่ส่งใบสมัคร', 'ชื่อ', 'อีเมล', 'เบอร์โทร', 'รายการสอบ', 'ระดับชั้น', 'สถานะ', 'Application Item ID', 'โน้ต'];
-
-function bangkokDate(value) {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) throw new Error('Application submission date is invalid');
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+async function deliveryBook(year, kind, row) {
+  const db = getPool();
+  const key = [year, row.competition_id, kind];
+  const existing = await db.query('SELECT * FROM delivery_workbooks WHERE academic_year=$1 AND competition_id=$2 AND kind=$3', key);
+  if (existing.rowCount) return existing.rows[0];
+  const folders = await initializeGoogleDriveFolders();
+  const definition = deliveryWorkbook(year, row.exam, kind);
+  const created = await googleRequest(`${SHEETS_API}/spreadsheets?fields=spreadsheetId,spreadsheetUrl,sheets.properties`, {
+    method: 'POST', body: JSON.stringify(definition),
+  });
+  const tabs = Object.fromEntries(definition.sheets.map(({ properties }) => [properties.title, properties.sheetId]));
+  await moveSpreadsheetToFolder(created.spreadsheetId, folders.sheets.id, googleRequest);
+  return (await db.query(`INSERT INTO delivery_workbooks(academic_year, competition_id, kind, drive_file_id, spreadsheet_url, tabs)
+    VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [...key, created.spreadsheetId, created.spreadsheetUrl, tabs])).rows[0];
 }
 
-async function configureMockTab(spreadsheetId, sheetId, title) {
-  const range = sheetRange(title, 'A1:I1');
-  await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}?valueInputOption=RAW`, {
-    method: 'PUT', body: JSON.stringify({ values: [MOCK_HEADERS] }),
-  });
-  await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
-    method: 'POST', body: JSON.stringify({ requests: [
-      { updateSheetProperties: { properties: { sheetId, gridProperties: { frozenRowCount: 1 } }, fields: 'gridProperties.frozenRowCount' } },
-      { repeatCell: { range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 9 }, cell: {
-        userEnteredFormat: { backgroundColor: { red: 0.13, green: 0.25, blue: 0.42 }, textFormat: { foregroundColor: { red: 1, green: 1, blue: 1 }, bold: true } },
-      }, fields: 'userEnteredFormat' } },
-      { updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: 7, endIndex: 8 }, properties: { hiddenByUser: true }, fields: 'hiddenByUser' } },
-      { setBasicFilter: { filter: { range: { sheetId, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: 9 } } } },
-      { setDataValidation: { range: { sheetId, startRowIndex: 1, startColumnIndex: 6, endColumnIndex: 7 }, rule: {
-        condition: { type: 'ONE_OF_LIST', values: ['รอส่ง', 'ส่งแล้ว', 'อีเมลมีปัญ'].map((userEnteredValue) => ({ userEnteredValue })) },
-        strict: true, showCustomUi: true,
-      } } },
-    ] }),
-  });
-}
-
-async function ensureMockSpreadsheetAndTab(year, competition) {
-  const tabResult = await getPool().query(`SELECT t.sheet_id,t.title,s.drive_file_id,s.spreadsheet_url
-    FROM google_workspace_mock_sheet_tabs t JOIN google_workspace_mock_spreadsheets s USING(academic_year)
-    WHERE t.academic_year=$1 AND t.competition=$2`, [year, competition]);
-  if (tabResult.rowCount) {
-    const existing = { ...tabResult.rows[0], spreadsheetId: tabResult.rows[0].drive_file_id };
-    await configureMockTab(existing.spreadsheetId, existing.sheet_id, existing.title);
-    return existing;
-  }
-
-  const title = `${competition} - Mock`.replace(/[\\/?*\[\]:]/g, '-').slice(0, 95);
-  const initialized = await initializeGoogleDriveFolders();
-  let workbook = (await getPool().query('SELECT * FROM google_workspace_mock_spreadsheets WHERE academic_year=$1', [year])).rows[0];
-  let sheetId;
-  if (!workbook) {
-    const created = await createSpreadsheet(`OCEC Mock ${year}`, title, initialized.sheets.id);
-    sheetId = created.sheets?.[0]?.properties?.sheetId;
-    workbook = (await getPool().query(`INSERT INTO google_workspace_mock_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
-      VALUES($1,$2,$3,$4) RETURNING *`, [year, created.spreadsheetId, created.properties?.title || `OCEC Mock ${year}`, created.spreadsheetUrl])).rows[0];
-  } else {
-    const metadata = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}?fields=sheets.properties`);
-    sheetId = metadata.sheets?.find((sheet) => sheet.properties?.title === title)?.properties?.sheetId;
-    if (!Number.isInteger(sheetId)) {
-      const added = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}:batchUpdate`, {
-        method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }),
-      });
-      sheetId = added.replies?.[0]?.addSheet?.properties?.sheetId;
+async function appendDeliveries(year, kind, group) {
+  const first = group[0];
+  const legacyIds = new Set();
+  let legacyUrl;
+  if (kind === 'mock') {
+    const legacy = (await getPool().query(`SELECT t.title,t.sheet_id,s.drive_file_id,s.spreadsheet_url
+      FROM google_workspace_mock_sheet_tabs t JOIN google_workspace_mock_spreadsheets s USING(academic_year)
+      WHERE t.academic_year=$1 AND t.competition=$2`, [year,first.exam])).rows[0];
+    if (legacy) {
+      const old = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(legacy.drive_file_id)}/values/${sheetRange(legacy.title,'H2:H')}`);
+      for (const [id] of old.values || []) legacyIds.add(id);
+      legacyUrl = legacy.spreadsheet_url + '#gid=' + legacy.sheet_id;
     }
   }
-  if (!Number.isInteger(sheetId)) throw new Error('Google Sheets did not return a Mock worksheet ID');
-  await configureMockTab(workbook.drive_file_id, sheetId, title);
-  await getPool().query(`INSERT INTO google_workspace_mock_sheet_tabs(academic_year,competition,sheet_id,title)
-    VALUES($1,$2,$3,$4) ON CONFLICT(academic_year,competition) DO NOTHING`, [year, competition, sheetId, title]);
-  return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: sheetId, title };
+  const book = await deliveryBook(year, kind, first);
+  const base = `${SHEETS_API}/spreadsheets/${encodeURIComponent(book.drive_file_id)}`;
+  const tabNames = Object.keys(book.tabs);
+  const params = new URLSearchParams();
+  for (const name of tabNames) params.append('ranges', `'${name}'!H1:H`);
+  const response = await googleRequest(`${base}/values:batchGet?${params}`);
+  const seen = new Set(legacyIds);
+  if (response.valueRanges?.length !== tabNames.length) throw new Error('Missing delivery tabs');
+  for (const range of response.valueRanges) {
+    if (range.values?.[0]?.[0] !== 'Delivery ID') throw new Error('Delivery ID column missing');
+    for (const [id] of range.values.slice(1)) if (id) seen.add(id);
+  }
+  const results = [];
+  const requests = [];
+  for (const [round, rows] of Map.groupBy(group, row => row.round_type)) {
+    const tab = round.replace('_', ' ');
+    const sheetId = book.tabs[tab];
+    if (!Number.isInteger(sheetId)) throw new Error('Unknown delivery round');
+    const additions = rows.filter(row => {
+      if (seen.has(row.key)) return false;
+      seen.add(row.key);
+      return true;
+    });
+    if (additions.length) requests.push({ appendCells: { sheetId, rows: additions.map(deliveryRow), fields: 'userEnteredValue,dataValidation' } });
+    const legacy = rows.filter(row => legacyIds.has(row.key)).length;
+    results.push({ competition: first.exam, tab, selected: rows.length, inserted: additions.length,
+      skipped: rows.length - additions.length, spreadsheetUrl: book.spreadsheet_url + '#gid=' + sheetId,
+      ...(legacy ? { legacy, legacyUrl } : {}) });
+  }
+  if (requests.length) await googleRequest(base + ':batchUpdate', { method: 'POST', body: JSON.stringify({ requests }) });
+  return results;
 }
 
-async function sourceSheetRowsForMock(rows) {
-  const byRound = new Map();
-  for (const row of rows) {
-    if (!byRound.has(row.exam_round_id)) byRound.set(row.exam_round_id, []);
-    byRound.get(row.exam_round_id).push(row);
-  }
-  const sourceRows = new Map();
-  for (const [roundId, roundRows] of byRound) {
-    for (const row of roundRows) {
-      await syncSheetRow(row.application_item_id, row.academic_year, { includeSubmittedNonRejected: true });
-    }
-    const location = await getPool().query(`SELECT t.title,s.drive_file_id FROM google_workspace_sheet_tabs t
-      JOIN google_workspace_spreadsheets s USING(academic_year) WHERE t.exam_round_id=$1`, [roundId]);
-    if (!location.rowCount) throw new Error('Application source sheet is not available');
-    const tab = location.rows[0];
-    const result = await readApplicationSheetRows(googleRequest, tab.drive_file_id, tab.title);
-    for (const [itemId, values] of result) sourceRows.set(itemId, values);
-  }
-  return sourceRows;
-}
-
-export async function addFilteredApplicationsToMockSheet({ year, competition, grade, startDate, endDate, search = '' }) {
-  if (!(await getConnection())) throw Object.assign(new Error('Connect Google Workspace before adding Mock applicants'), { statusCode: 400 });
-  const rows = await applicationRowsForSheets(null, { year, competition, grade, startDate, endDate, includeSubmittedNonRejected: true });
-  const query = search.trim().toLowerCase();
-  const selected = !query ? rows : rows.filter(row => {
-    const name = [row.first_name_en, row.middle_name_en, row.last_name_en].filter(Boolean).join(' ');
-    return [name, row.school_name].some(value => value?.toLowerCase().includes(query));
-  });
-  if (!selected.length) return { selected: 0, inserted: 0, updated: 0, spreadsheetUrl: null };
-  const sourceRows = await sourceSheetRowsForMock(selected);
-  return withSheetYearLock(`mock-${year}`, async () => {
-    const tab = await ensureMockSpreadsheetAndTab(year, competition);
-    const idRange = sheetRange(tab.title, 'H2:H');
-    const ids = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(tab.spreadsheetId)}/values/${idRange}`);
-    const existingRows = new Map((ids.values || []).map((entry, index) => [entry?.[0], index + 2]).filter(([id]) => id));
-    const updates = [];
-    const additions = [];
-    for (const row of selected) {
-      const source = sourceRows.get(row.application_item_id);
-      if (!source) throw new Error(`Application item ${row.application_item_id} is missing from its source sheet`);
-      const values = [bangkokDate(source[0]), [source[11], source[12]].filter(Boolean).join(' '), source[17] || '',
-        source[18] || '', `${row.short_name} ${row.round_type}`, source[7] || '', 'รอส่ง', row.application_item_id, ''];
-      const existingRow = existingRows.get(row.application_item_id);
-      if (existingRow) {
-        updates.push({ range: decodeURIComponent(sheetRange(tab.title, `A${existingRow}:F${existingRow}`)), values: [values.slice(0, 6)] });
-      } else {
-        additions.push(values);
+export async function addFilteredApplicationsToMockSheet(filters, actorId = null) {
+  if (!(await getConnection())) throw Object.assign(new Error('โปรดเชื่อมต่อ Google Workspace ก่อนซิงค์'), { statusCode: 400 });
+  const { year, kind = 'mock', startDate, endDate } = filters;
+  const selected = await selectDeliveries(filters);
+  if (selected.some(row => !row.competition_id || !row.exam)) throw Object.assign(new Error('พบข้อสอบที่ไม่ระบุรายการสอบ กรุณาตรวจสอบก่อนซิงค์'), { statusCode: 400 });
+  return withSheetYearLock(`delivery-${kind}-${year}`, async () => {
+    const results = [];
+    for (const group of Map.groupBy(selected, row => row.competition_id).values()) {
+      try {
+        results.push(...await appendDeliveries(year, kind, group));
+      } catch (error) {
+        console.error('Delivery sync failed', error.message);
+        results.push({ competition: group[0].exam, selected: group.length, failed: true });
       }
     }
-    if (updates.length) await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(tab.spreadsheetId)}/values:batchUpdate`, {
-      method: 'POST', body: JSON.stringify({ valueInputOption: 'RAW', data: updates }),
-    });
-    if (additions.length) await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(tab.spreadsheetId)}/values/${sheetRange(tab.title, 'A:I')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
-      method: 'POST', body: JSON.stringify({ values: additions }),
-    });
-    await getPool().query('UPDATE google_workspace_mock_spreadsheets SET updated_at=now() WHERE academic_year=$1', [year]);
-    return { selected: selected.length, inserted: additions.length, updated: updates.length, spreadsheetUrl: `${tab.spreadsheet_url}#gid=${tab.sheet_id}`, tab: tab.title };
+    const inserted = results.reduce((n, result) => n + (result.inserted || 0), 0);
+    const skipped = results.reduce((n, result) => n + (result.skipped || 0), 0);
+    const summary = { startDate, endDate, selected: selected.length, inserted, skipped, failed: selected.length - inserted - skipped,
+      results, approvedOnly: !!filters.approvedOnly, grade: filters.grade, paper: filters.paper, round: filters.round, competition: filters.competition };
+    await getPool().query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
+      VALUES($1,'delivery_sheet',$2,$3,$4)`, [actorId,year,kind,summary]);
+    return summary;
   });
 }
 
