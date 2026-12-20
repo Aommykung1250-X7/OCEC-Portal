@@ -114,6 +114,7 @@ export function Applications({
 }) {
   const [more, setMore] = useState(false);
   const pages = Math.max(1, Math.ceil(list.length / 10));
+  const showExamNumber = filters.round.startsWith('Final') && !(expanded && filters.status === 'pending');
   const start = expanded ? page * 10 : 0;
   const slice = list.slice(start, start + (expanded ? 10 : 5));
   const filter = (key, value) => change({ ...filters, [key]: value });
@@ -201,7 +202,7 @@ export function Applications({
             {[
               'ชื่อผู้สมัคร',
               'รายการสอบ',
-              filters.round.startsWith('Final') ? 'เลขประจำตัวสอบ' : 'ประเภท',
+              showExamNumber ? 'เลขประจำตัวสอบ' : 'ประเภท',
               'เวลาสมัคร',
               'สถานะ',
               '',
@@ -230,7 +231,7 @@ export function Applications({
                 </span>
               </td>
               <td>
-                {filters.round.startsWith('Final') ? (
+                {showExamNumber ? (
                   row.number || 'ยังไม่ได้กำหนด'
                 ) : (
                   <span className="source">

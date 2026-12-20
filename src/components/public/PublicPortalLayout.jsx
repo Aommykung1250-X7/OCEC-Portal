@@ -6,7 +6,7 @@ import { PublicGradientBackground } from "./PublicGradientBackground.jsx";
 
 export const SIGNED_OUT_NOTICE = "ออกจากระบบแล้ว";
 
-const PEARL_SERVICE_PAGES = ["results", "check-status", "lookup-choice", "edit-method", "edit-verify", "edit-application", "applications", "application-detail", "school-application-group"];
+const PEARL_SERVICE_PAGES = ["registration-receipt", "results", "check-status", "lookup-choice", "edit-method", "edit-verify", "edit-application", "applications", "application-detail", "school-application-group"];
 const FORM_PAGES = ["apply-heat", "apply-final", "slip-upload", "slip-replacement"];
 
 export function PublicPortalLayout({

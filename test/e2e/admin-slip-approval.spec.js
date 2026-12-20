@@ -10,6 +10,8 @@ test('admin approves directly after previewing an image slip end-to-end against 
   await expect(page).toHaveURL(new RegExp(`/portal-admin/applications/${fixture.id}`));
   await expect(page.locator('.review-detail')).toBeVisible();
 
+  await expect(page.locator('.review-detail .person h3 + span')).toHaveText(new RegExp(`^OC-\\d{4}-${fixture.id.toUpperCase()}$`));
+  await expect(page.locator('.review-detail')).not.toContainText('เลขประจำตัวสอบ');
   await expect(page.locator('.review-slip-image')).toBeVisible();
   const approveButton = page.getByRole('button', { name: 'ยืนยันสลิป', exact: true });
   await expect(approveButton).toBeEnabled();
@@ -136,4 +138,22 @@ test('admin must open PDF slip document viewer before approving against real API
   } finally {
     await db.end();
   }
+});
+
+test('pending school application explains why a confirmed shared slip cannot be flagged', async ({ page }) => {
+  const fixture = await createReviewFixture({ source: 'school' });
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query(`UPDATE payments SET application_id=NULL, school_batch_id=a.school_batch_id, status='confirmed'
+      FROM applications a WHERE payments.id=$1 AND a.id=payments.application_id`, [fixture.paymentId]);
+  } finally {
+    await db.end();
+  }
+  await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(`/portal-admin/applications/${fixture.id}`)}&testPersona=admin`);
+  const drawer = page.locator('.review-detail');
+  await expect(drawer.locator('.person h3 + span')).toHaveText(new RegExp(`^OC-\\d{4}-${fixture.id.toUpperCase()}$`));
+  await expect(drawer).toContainText('สลิปร่วมของโรงเรียนยืนยันแล้ว');
+  await expect(drawer.getByRole('button', { name: 'แจ้งปัญหา', exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole('button', { name: 'ยืนยันสลิป' })).toBeEnabled();
 });

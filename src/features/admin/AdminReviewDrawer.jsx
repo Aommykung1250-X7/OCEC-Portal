@@ -160,7 +160,7 @@ export function AdminReviewDrawer({
     }
     setSlipLoading(true);
     setSlipLoadError('');
-    fetch(slipMetadata.url, { credentials: 'same-origin' })
+    fetch(slipMetadata.url, { credentials: 'same-origin', cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('เปิดไฟล์หลักฐานการชำระเงินจากฐานข้อมูลไม่สำเร็จ');
         const slipIdHeader = response.headers.get('X-Payment-Slip-Id') || slipMetadata.id || '';
@@ -205,7 +205,7 @@ export function AdminReviewDrawer({
 
   const verifiedSlipId = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipId : (slipMetadata?.id || null);
   const verifiedSlipVersion = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipVersion : (Number(slipMetadata?.version) || null);
-  const hasLoadedSlip = !backendEnabled || Boolean(selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
+  const hasLoadedSlip = !backendEnabled || Boolean(!slipLoadError && selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
   const pendingAdditionalPayment = selected?.status === 'confirmed' && selectedPayment?.status === 'pending';
   const canApproveSlip = (selected?.status === 'pending' || pendingAdditionalPayment) && !selected?.slipIssue && hasLoadedSlip;
   const expectedTransferAmount = selectedPayment
@@ -214,7 +214,6 @@ export function AdminReviewDrawer({
 
   const firstName = selected?.nameParts?.firstName || selected?.studentInformation?.firstName || selected?.candidate?.trim().split(/\s+/)[0] || '';
   const lastName = selected?.nameParts?.lastName || selected?.studentInformation?.lastName || selected?.candidate?.trim().split(/\s+/).slice(1).join(' ') || '';
-  const candidateExamNumber = selected?.kind === 'Final' ? selected?.finalId : selected?.heatId;
   const submittedDate = selected?.submitted ? new Date(selected.submitted) : null;
   const submittedAtLabel = submittedDate && Number.isFinite(submittedDate.getTime())
     ? `${new Intl.DateTimeFormat('th-TH-u-ca-gregory', {
@@ -228,7 +227,6 @@ export function AdminReviewDrawer({
     .filter(Boolean)
     .join(' ');
   const code = selected ? `OC-${selected.year}-${selected.id.toUpperCase()}` : '';
-  const sourceLabel = selected?.source === 'school' ? 'โรงเรียน' : 'รายบุคคล';
   const statusValue = selected ? reviewStatus(selected) : 'pending';
 
   const confirmTitles = {
@@ -308,10 +306,7 @@ export function AdminReviewDrawer({
             <span className="initial">{(selected.candidate || '?')[0]}</span>
             <div>
               <h3>{selected.candidate}</h3>
-              <span>
-                {code} · {sourceLabel}
-                {selected.batchId ? ` · ชุด ${selected.batchId}` : ''}
-              </span>
+              <span>{code}</span>
             </div>
             <Status value={statusValue} />
           </div>
@@ -342,7 +337,6 @@ export function AdminReviewDrawer({
           <h3>ข้อมูลผู้สมัคร</h3>
           <dl aria-label="ข้อมูลผู้สมัคร">
             <Pair label="สมัครเมื่อ" value={submittedAtLabel} />
-            {selected.batchId ? <Pair label="ชุดโรงเรียน" value={selected.batchId} /> : null}
             <Pair label="ชื่อ" value={firstName} copy notify={notify} />
             <Pair label="นามสกุล" value={lastName} copy notify={notify} />
             <Pair label="หมายเลขโทรศัพท์" value={getApplicationPhone(selected)} copy notify={notify} />
@@ -356,14 +350,12 @@ export function AdminReviewDrawer({
             const format = getApplicationCompetitionFormat(selected, competition);
             const roundType = competition.roundType || getApplicationRoundType(selected);
             const title = formatCompetitionRoundTitle(competition.short || competition.name, { roundType, year: selected.year });
-            const examNumber = competition.examNumber || candidateExamNumber;
             const examEmail = getApplicationCompetitionExamEmail(selected, competition);
             const isFinal = roundType === 'FINAL' || roundType === 'FINAL_X' || Boolean(competition.packageCode);
             return (
               <div key={competition.applicationItemId || competition.id} className="review-exam-row">
                 <dl>
                   <Pair label={title} value={fmtMoney(competition.fee)} />
-                  <Pair label="เลขประจำตัวสอบ" value={examNumber} copy={Boolean(examNumber)} notify={notify} />
                   <Pair label="ระดับชั้น" value={competition.grade || 'ไม่ระบุชั้น'} />
                   <Pair label="รูปแบบสอบ" value={format === 'Online' ? 'Online Exam' : format} />
                   <Pair label="ศูนย์สอบ" value={getApplicationCompetitionCenter(selected, competition) || 'ไม่ระบุศูนย์สอบ'} />
@@ -425,6 +417,13 @@ export function AdminReviewDrawer({
             <Pair label="ยอดรวม" value={fmtMoney(expectedTransferAmount)} />
           </dl>
 
+          {selected.status === 'pending' && selectedPayment?.status === 'confirmed' && !selected.slipIssue ? (
+            <p className="info">
+              {selected.batchId ? 'สลิปร่วมของโรงเรียน' : 'สลิปนี้'}ยืนยันแล้ว จึงแจ้งปัญหาสลิปไม่ได้
+              {paymentRecords.some(payment => payment.status === 'pending') ? ' เลือกยอดที่ยังรอตรวจเพื่อแจ้งปัญหา' : ' ยังต้องตรวจใบสมัครนี้แยกต่างหาก'}
+            </p>
+          ) : null}
+
           {paymentRecords.length > 1 ? (
             <div className="switches" role="group" aria-label="เลือกหลักฐานการชำระเงินที่ต้องการตรวจสอบ">
               {paymentRecords.map((payment, index) => (
@@ -454,7 +453,9 @@ export function AdminReviewDrawer({
             {selectedSlipDataUrl && selectedSlipType.startsWith('image/') ? (
               <span className="review-slip-thumb-wrap">
                 <img
+                  key={selectedSlipKey}
                   className="review-slip-image"
+                  onError={() => setSlipLoadError('เปิดรูปสลิปไม่ได้ โปรดตรวจสอบไฟล์หรือแจ้งปัญหาเพื่อขอภาพใหม่')}
                   src={selectedSlipDataUrl}
                   alt={`หลักฐานการชำระเงินโอนเงินของ ${selected.candidate}`}
                 />

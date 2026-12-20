@@ -200,3 +200,15 @@ test('Heat resumes the chosen school form after Google sign-in', async ({ page }
   await expect(page.getByText('นำเข้ารายชื่อจาก Excel')).toBeVisible();
   await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toHaveCount(0);
 });
+
+test('completed registration receipt uses the blue public theme at mobile width', async ({ page }) => {
+  const id = '980f7863-23bd-4c53-ab61-3023f108f36e';
+  await page.setViewportSize({width: 320,height:720});
+  await page.route('**/api/registration-queue/' + id, route => route.fulfill({
+    json: {receipt:{id,status:'completed',result:{application:{id}}}},
+  }));
+  await page.goto('/api/auth/google/start?testPersona=candidate&returnTo=' + encodeURIComponent('/applications/submission/' + id));
+  await expect(page.locator('.pc-pearl-page .registration-receipt h1')).toHaveText('ส่งใบสมัครสำเร็จ');
+  await expect(page.getByRole('button', {name:'ดูรายละเอียดใบสมัคร'})).toHaveCSS('background-color','rgb(21, 82, 237)');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});

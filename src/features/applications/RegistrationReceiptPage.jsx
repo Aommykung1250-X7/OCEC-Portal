@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button } from '../../components/ui/index.jsx';
+import { ArrowRight, CircleCheck, Clock3, AlertCircle, UserRound } from 'lucide-react';
 
 export function RegistrationReceiptPage({ id, authProfile, onSignIn, onOpen }) {
   const [receipt, setReceipt] = useState(null);
@@ -36,15 +36,17 @@ export function RegistrationReceiptPage({ id, authProfile, onSignIn, onOpen }) {
   const complete = receipt?.status === 'completed';
   const failed = receipt?.status === 'failed';
   const applicationId = receipt?.result?.application?.id || receipt?.result?.batch?.applicationIds?.[0];
+  const Marker = !authProfile ? UserRound : problem || failed ? AlertCircle : complete ? CircleCheck : Clock3;
   return (
-    <main className="mx-auto my-12 max-w-2xl px-4">
-      <section className="rounded-3xl border border-ocec-border bg-white p-6 shadow-sm sm:p-8">
-        <h1 className="text-2xl font-bold text-ocec-ink">
+    <div className="pc-results-wrap pc-service-wrap">
+      <section className="registration-receipt" aria-labelledby="receipt-title">
+        <Marker aria-hidden="true" size={56} color={failed || problem ? '#bf5016' : complete ? '#059669' : '#1954e9'} />
+        <h1 id="receipt-title">
           {!authProfile ? 'ตรวจสอบคำขอส่งใบสมัคร' : complete ? 'ส่งใบสมัครสำเร็จ' : failed ? 'บันทึกใบสมัครไม่สำเร็จ' : 'รับคำขอแล้ว กำลังดำเนินการ'}
         </h1>
-        <p className="break-all">เลขอ้างอิงคำขอ <strong>{id}</strong></p>
+        <p className="receipt-reference">เลขอ้างอิงคำขอ <strong>{id}</strong></p>
         {!authProfile ? (
-          <Button onClick={onSignIn}>เข้าสู่ระบบด้วย Google</Button>
+          <button className="pc-results-submit-btn" onClick={onSignIn}>เข้าสู่ระบบด้วย Google</button>
         ) : (
           <div aria-live="polite">
             {problem ? <p>{problem}</p> : complete ? (
@@ -56,8 +58,8 @@ export function RegistrationReceiptPage({ id, authProfile, onSignIn, onOpen }) {
             )}
           </div>
         )}
-        {applicationId && !problem ? <Button onClick={() => onOpen(applicationId)}>ดูรายละเอียดใบสมัคร</Button> : null}
+        {applicationId && !problem ? <button className="pc-results-submit-btn" onClick={() => onOpen(applicationId)}>ดูรายละเอียดใบสมัคร <ArrowRight aria-hidden="true" size={19} /></button> : null}
       </section>
-    </main>
+    </div>
   );
 }

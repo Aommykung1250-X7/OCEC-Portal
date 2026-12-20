@@ -12,6 +12,7 @@ export async function installMockGoogleWorkspace() {
   if (process.env.NODE_ENV !== 'test' || process.env.GOOGLE_OAUTH_MODE !== 'mock') throw new Error('Mock Workspace requires test mode');
   const originalFetch = globalThis.fetch;
   let nextFile = 1;
+  const uploads = new Map();
   globalThis.fetch = async (url, options = {}) => {
     const target = new URL(url);
     if (!target.hostname.endsWith('.googleapis.com')) {
@@ -26,9 +27,15 @@ export async function installMockGoogleWorkspace() {
     if (target.hostname === 'openidconnect.googleapis.com') return Response.json({ email: 'workspace@ocec.test', email_verified: true });
     if (target.pathname === '/drive/v3/files' && options.method === 'POST') return Response.json({ id: `mock-folder-${nextFile++}`, name: JSON.parse(options.body).name, mimeType: 'application/vnd.google-apps.folder' });
     if (target.pathname === '/drive/v3/files') return Response.json({ files: [] });
-    if (target.pathname === '/upload/drive/v3/files' && options.method === 'POST') return Response.json({ id: `mock-upload-${nextFile++}` });
+    if (target.pathname === '/upload/drive/v3/files' && options.method === 'POST') {
+      const id = `mock-upload-${nextFile++}`;
+      const body = options.body;
+      const start = body.indexOf('\r\n\r\n', body.indexOf('\r\n\r\n') + 4) + 4;
+      uploads.set(id, body.subarray(start, body.lastIndexOf('\r\n--')));
+      return Response.json({ id });
+    }
     if (target.pathname.startsWith('/drive/v3/files/') && options.method === 'DELETE') return new Response(null, { status: 204 });
-    if (target.pathname.startsWith('/drive/v3/files/') && target.searchParams.get('alt') === 'media') return new Response(Buffer.from('mock file'));
+    if (target.pathname.startsWith('/drive/v3/files/') && target.searchParams.get('alt') === 'media') return new Response(uploads.get(target.pathname.split('/').at(-1)) ?? Buffer.from('mock file'));
     if (target.pathname.startsWith('/drive/v3/files/')) return Response.json({ id: target.pathname.split('/').at(-1), mimeType: 'application/vnd.google-apps.folder' });
     if (target.pathname.includes('/gmail/v1/users/me/messages/send')) return Response.json({ id: `mock-mail-${nextFile++}` });
     if (target.hostname === 'sheets.googleapis.com') return Response.json({ spreadsheetId: `mock-sheet-${nextFile++}`, values: [] });

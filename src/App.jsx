@@ -687,7 +687,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
       <form className="admin-edit-layout" onSubmit={submit}>
         <div className="admin-edit-main">
           <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><h2>ข้อมูลผู้เข้าสอบ</h2></div><ApplicantProfileFields values={profile} onChange={updateProfileField} showThaiNames /></section>
-          <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><div><h2>รายการสอบ รูปแบบ และศูนย์สอบ</h2><p>รายการและระดับชั้นแก้ได้ก่อนวันสอบ รูปแบบแก้ได้ถึงวันสอบ</p></div></div>
+          <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><div><h2>รายการสอบ รูปแบบ และศูนย์สอบ</h2><p>แก้ระดับชั้นและศูนย์สอบได้ก่อนประกาศผล เปลี่ยนรายการได้ก่อนวันสอบภายในปีและรอบเดียวกัน</p></div></div>
             <div className="admin-edit-competition-list">{editCompetitions.map((competition) => {
               const active = selectedIds.includes(competition.id);
               const format = formatFor(competition.id);
@@ -696,10 +696,26 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
               const lockedFormat = formatLocked(competition);
               const dependentFormatChange = previous && getApplicationCompetitionFormat(application, previous) !== format;
               const availableCenters = centersFor(competition.id);
-              const centerLocked = lockedSelection && !dependentFormatChange;
+              const alternatives = editCompetitions.filter(item => !selectedIds.includes(item.id) && roundFor(item)?.isOpen && !selectionLocked(item));
               return <article className={`${active ? "admin-edit-competition active" : "admin-edit-competition"}${lockedSelection ? " admin-edit-competition-locked" : ""}`} key={competition.id}>
                 <label><input type="checkbox" checked={active} disabled={lockedSelection || saving} onChange={() => toggleCompetition(competition.id)} /><span className="admin-edit-checkbox"><Icon name="check" size={13} /></span><span><strong>{competition.name}</strong>{lockedSelection ? <small>ปิดการแก้ไขรายการ {examDateFor(competition)}</small> : null}</span><span className="admin-edit-fee">฿{feeForCompetition(competition).toLocaleString()}<small> / รายการ</small></span></label>
                 {active ? <div className="admin-edit-competition-options">
+                  {!lockedSelection && alternatives.length > 0 && (
+                    <Field label={`เปลี่ยนรายการสอบ ${competition.short}`} className="col-span-full">
+                      <select value={competition.id} disabled={saving} onChange={event => {
+                        const next = alternatives.find(item => item.id === event.target.value);
+                        if (!next) return;
+                        setSelectedIds(ids => ids.map(id => id === competition.id ? next.id : id));
+                        setGrades(current => ({ ...current, [next.id]: next.grades.includes(current[competition.id]) ? current[competition.id] : "" }));
+                        setFormats(current => ({ ...current, [next.id]: format }));
+                        setCenters(current => ({ ...current, [next.id]: centersFor(next.id).some(c => c.id === current[competition.id]) ? current[competition.id] : "" }));
+                        setExamEmailsByCompetition(current => ({ ...current, [next.id]: examEmailForCompetition(competition.id) }));
+                        setError("");
+                      }}>
+                        {[competition, ...alternatives].map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                      </select>
+                    </Field>
+                  )}
                   {isFinalRound ? <FinalPackageFields includeApplicantShirtSize competitionId={competition.id} competitionLabel={competition.short} roundType={roundType} {...packageRoundFor(competition)} value={finalValue(competition.id)} required={Boolean(finalValue(competition.id).packageCode) || !previous} disabled={lockedFormat || saving} onChange={value=>updateAdminFinalSelection(competition.id,value)}/> : <CompetitionFormatPicker competitionId={competition.id} prefix={`admin-${application.id}`} format={format}
                     disabled={lockedFormat || saving}
                     paperPrice={getCompetitionExamPrice(examCatalog, competition.id, roundType, "Paper-Based", competitionFees, application.year)}
@@ -714,10 +730,10 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
                       }
                       setError("");
                     }} />}
-                  {format === "Paper-Based" ? isFinalRound ? <p>Onsite</p> : <Field label={`ศูนย์สอบ ${competition.short}`} required className="competition-center-field"><select value={centers[competition.id] || ""} disabled={centerLocked || saving} onChange={(event) => setCenters((current) => ({ ...current, [competition.id]: event.target.value }))}>
+                  {format === "Paper-Based" ? isFinalRound ? <p>Onsite</p> : <Field label={`ศูนย์สอบ ${competition.short}`} required className="competition-center-field"><select value={centers[competition.id] || ""} disabled={saving} onChange={(event) => setCenters((current) => ({ ...current, [competition.id]: event.target.value }))}>
                     <option value="">เลือกศูนย์สอบ</option>{previous?.centerId && !isOnlineCenter(previous.centerSnapshot || { id: previous.centerId, code: previous.centerCode, name: previous.center }) && !availableCenters.some((item) => item.id === previous.centerId) ? <option value={previous.centerId}>{previous.center} · ปัจจุบัน</option> : null}{availableCenters.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.code}</option>)}
                   </select></Field> : <div className="competition-online-fields"><Field label={`อีเมลเข้าสอบ ${competition.short}`} required className="competition-exam-email" hint="ใช้อีเมลเดียวกับรายการอื่นได้ หากใช้บัญชีเดียวกัน"><input type="email" autoComplete="email" value={examEmailForCompetition(competition.id)} disabled={(lockedSelection && !dependentFormatChange) || saving} onChange={(event) => { setExamEmailsByCompetition((current) => ({ ...current, [competition.id]: event.target.value })); setError(""); }} placeholder="student@gmail.com" required /></Field></div>}
-                  <Field label={`ระดับชั้น ${competition.short}`} required className="competition-grade"><select value={grades[competition.id] || ""} disabled={lockedSelection || saving} onChange={(event) => setGrades((current) => ({ ...current, [competition.id]: event.target.value }))}>
+                  <Field label={`ระดับชั้น ${competition.short}`} required className="competition-grade"><select value={grades[competition.id] || ""} disabled={saving} onChange={(event) => setGrades((current) => ({ ...current, [competition.id]: event.target.value }))}>
                     <option value="">เลือกระดับชั้น</option>{grades[competition.id] && !competition.grades.includes(grades[competition.id]) ? <option value={grades[competition.id]}>{grades[competition.id]} (ปัจจุบัน)</option> : null}{competition.grades.map((grade) => <option key={grade}>{grade}</option>)}
                   </select></Field>
                 </div> : null}
@@ -2715,7 +2731,7 @@ function App() {
         );
       case "admin-application-edit":
         return loadedAdminEdit?.application
-          ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
+          ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={effectiveExamCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
           : <section className="surface empty-state"><strong role="status">{loadedAdminEdit?.error || 'กำลังโหลดรายละเอียดใบสมัคร…'}</strong><Button variant="outline" onClick={() => navigate("admin-review")}>กลับไปยังหน้าใบสมัคร</Button></section>;
       case "admin-mock-papers":
         return <AdminMockPapersPage applications={applications} competitionCatalog={competitionCatalog} examCatalog={examCatalog} notify={notify} />;

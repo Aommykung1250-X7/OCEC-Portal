@@ -848,7 +848,7 @@ export function AdminRoundPage({
                 </Button>
               ) : null}
               <label className="admin-round-year">
-                <span>ปีการศึกษา</span>
+                <span className="inline-flex items-center gap-2"><CalendarDays size={18} aria-hidden="true" />ปีการศึกษา</span>
                 <select value={groupYear} onChange={(event) => {
                   const year = event.target.value;
                   setGroupYear(year);

@@ -1301,10 +1301,10 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         const formatChanged = retained && prior.format !== format;
         const centerChanged = retained && prior.center_id !== itemInput.centerId;
         const emailChanged = retained && prior.format === format && String(prior.online_exam_email || '') !== String(format === 'online' ? itemInput.examEmail || '' : '');
-        if (retained && gradeChanged && isPastSelectionLock) throw invalid(`ถึงวันสอบแล้ว จึงแก้ระดับชั้นของ ${round.short_name} ไม่ได้`, 409);
+        if (gradeChanged && !round.selected_grade_active) throw invalid('ระดับชั้นที่เลือกไม่ได้เปิดใช้งาน');
         if (retained && emailChanged && isPastSelectionLock) throw invalid(`ถึงวันสอบแล้ว จึงแก้อีเมลเข้าสอบของ ${round.short_name} ไม่ได้`, 409);
         if (retained && formatChanged && isPastFormatLock) throw invalid(`วันสอบของ ${round.short_name} ผ่านไปแล้ว จึงแก้รูปแบบสอบไม่ได้`, 409);
-        if (retained && centerChanged && isPastSelectionLock && !formatChanged) throw invalid(`ถึงวันสอบแล้ว จึงแก้ศูนย์สอบของ ${round.short_name} ไม่ได้`, 409);
+        if (centerChanged && !overseas && !round.selected_center_active) throw invalid('ศูนย์สอบที่เลือกไม่ได้เปิดใช้งาน');
         if (!retained && isPastSelectionLock) throw invalid(`ถึงวันสอบแล้ว จึงเพิ่มหรือเปลี่ยนรายการ ${round.short_name} ไม่ได้`, 409);
 
         let finalInvitationId = null;

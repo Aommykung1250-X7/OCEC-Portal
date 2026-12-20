@@ -2059,8 +2059,8 @@ textarea {
 }
 .review .zoom-slip .review-slip-image {
   display: block;
-  width: auto;
-  height: auto;
+  width: 34%;
+  height: 150px;
   max-width: 140px;
   max-height: 150px;
   border-radius: 8px;

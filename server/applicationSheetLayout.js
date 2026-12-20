@@ -15,22 +15,41 @@ export const APPLICATION_HEADERS_WITH_MIDDLE = [
   'วันเดือนปีเกิด', 'โรงเรียน', 'อีเมลติดต่อ', 'เบอร์โทรศัพท์ติดต่อ', 'ที่อยู่', 'ข้อสอบเก่าที่สั่งซื้อ',
   'ค่าสมัครสอบรายการนี้ (บาท)', 'ค่าข้อสอบเก่ารวมต่อใบสมัคร (บาท)', 'ยอดรวมทั้งใบสมัคร (บาท)', 'สถานะการชำระเงิน', 'ยอดที่ต้องชำระตามรายการชำระเงิน (บาท)',
 ];
-export const APPLICATION_HEADERS = APPLICATION_HEADERS_WITH_MIDDLE.filter(header => header !== 'ชื่อกลาง (ภาษาอังกฤษ)');
+export const APPLICATION_HEADERS_26 = APPLICATION_HEADERS_WITH_MIDDLE.filter(header => header !== 'ชื่อกลาง (ภาษาอังกฤษ)');
 export const APPLICATION_ITEM_METADATA_KEY = 'ocecApplicationItemId';
-const widths = [200,160,160,120,250,110,140,130,160,300,300,190,220,180,220,150,340,300,190,440,380,210,240,230,190,280];
+export const APPLICATION_HEADERS = [
+  'วันที่และเวลา', 'สถานะใบสมัคร', 'ชื่อ (ภาษาอังกฤษ)', 'นามสกุล (ภาษาอังกฤษ)', 'ชื่อ (ภาษาไทย)', 'นามสกุล (ภาษาไทย)',
+  'วันเดือนปีเกิด', 'โรงเรียน', 'อีเมลติดต่อ', 'เบอร์โทรศัพท์ติดต่อ', 'ที่อยู่', 'ช่องทางสมัคร', 'รายการสอบ', 'รอบสอบ',
+  'ปีการสอบ', 'ระดับชั้น', 'รูปแบบการสอบ', 'ศูนย์สอบ', 'อีเมลสำหรับสอบออนไลน์', 'ข้อสอบเก่าที่สั่งซื้อ',
+  'ค่าสมัครสอบรายการนี้', 'ค่าข้อสอบเก่ารวมต่อใบสมัคร', 'ยอดรวมทั้งใบสมัคร', 'ยอดที่ต้องชำระตามรายการชำระเงิน', 'สถานะการชำระเงิน',
+];
+const widths = [200,160,190,220,180,220,150,340,300,190,440,160,120,130,110,130,160,300,300,380,210,240,230,280,190];
+const from26 = [0,1,11,12,13,14,15,16,17,18,19,2,3,4,5,7,8,9,10,20,21,22,23,25,24];
+const bangkok = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year:'numeric', month:'2-digit',
+  day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
+
+export function applicationValuesFrom26(values, title = '') {
+  const row = from26.map(index => values[index] ?? '');
+  if (/^\d{4}-\d{2}-\d{2}T/.test(row[0]) && Number.isFinite(Date.parse(row[0]))) {
+    row[0] = bangkok.format(new Date(row[0])).replaceAll('-', '/') + ' น.';
+  }
+  const round = /\b(FINAL[ _-]*X|FINAL|HEAT)\b/i.exec(title) || /\b(FINAL[ _-]*X|FINAL|HEAT)\b/i.exec(row[13]);
+  if (round && row[13]) row[13] = round[1].toUpperCase().replace(/^FINAL[ _-]*X$/, 'FINAL X');
+  row[19] = String(row[19]).split(' | ').join('\n');
+  return row;
+}
+
 const same = (a,b) => a.length === b.length && a.every((v,i)=>v===b[i]);
 const range = (title,cells) => encodeURIComponent(`'${title.replaceAll("'", "''")}'!${cells}`);
 const base = id => `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
 const post = body => ({method:'POST', body:JSON.stringify(body)});
 
-export function applicationValuesFromLegacy(values) {
-  return applicationValuesFromPrevious([...values.slice(3,29), values[30]]);
+export function applicationValuesFromLegacy(values, title) {
+  return applicationValuesFromPrevious([...values.slice(3,29), values[30]], title);
 }
 
-export function applicationValuesFromPrevious(values) {
-  const result = [...values.slice(0,12), ...values.slice(13,27)];
-  result[20] = String(result[20] ?? '').split(' | ').join('\n');
-  return result;
+export function applicationValuesFromPrevious(values, title) {
+  return applicationValuesFrom26([...values.slice(0,12), ...values.slice(13,27)], title);
 }
 
 export function applicationRowMetadata(sheetId,rowIndex,itemId,metadataId) {
@@ -48,7 +67,7 @@ export function applicationLayoutRequests(sheetId) {
     {repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:cols},cell:{userEnteredFormat:{backgroundColor:{red:0.03,green:0.16,blue:0.34},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},verticalAlignment:'MIDDLE'}},fields:'userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.verticalAlignment'}},
     {updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:0,endIndex:1},properties:{pixelSize:64},fields:'pixelSize'}},
     ...widths.map((pixelSize,index)=>({updateDimensionProperties:{range:{sheetId,dimension:'COLUMNS',startIndex:index,endIndex:index+1},properties:{pixelSize},fields:'pixelSize'}})),
-    ...[[21,24],[25,26]].map(([startColumnIndex,endColumnIndex])=>({repeatCell:{range:{sheetId,startRowIndex:1,startColumnIndex,endColumnIndex},cell:{userEnteredFormat:{numberFormat:{type:'NUMBER',pattern:'#,##0.00'}}},fields:'userEnteredFormat.numberFormat'}})),
+    ...[[20,24]].map(([startColumnIndex,endColumnIndex])=>({repeatCell:{range:{sheetId,startRowIndex:1,startColumnIndex,endColumnIndex},cell:{userEnteredFormat:{numberFormat:{type:'NUMBER',pattern:'#,##0.00'}}},fields:'userEnteredFormat.numberFormat'}})),
     {setBasicFilter:{filter:{range:{sheetId,startRowIndex:0,startColumnIndex:0,endColumnIndex:cols}}}},
   ];
 }
@@ -65,17 +84,33 @@ export async function ensureApplicationSheetLayout(request,spreadsheetId,title) 
   const requests=[];
   if (headers.length) {
     const legacy = same(headers,LEGACY_APPLICATION_HEADERS);
-    if (!legacy && !same(headers,APPLICATION_HEADERS_WITH_MIDDLE)) throw new Error(`Unexpected application headers in ${title}; no columns changed`);
+    const previous = same(headers.slice(0,26),APPLICATION_HEADERS_26);
+    if (!legacy && !previous && !same(headers,APPLICATION_HEADERS_WITH_MIDDLE)) throw new Error(`Unexpected application headers in ${title}; no columns changed`);
     const existing = await request(`${url}/values/${range(title,'A2:AK')}`);
     if (legacy) {
       const ids=await request(`${url}/values/${range(title,'A2:A')}`);
       (ids.values||[]).forEach((row,index)=>{if(row[0]) requests.push(applicationRowMetadata(sheet.sheetId,index+1,row[0]));});
       for (const [startIndex,endIndex] of [[31,37],[29,30],[0,3]]) requests.push({deleteDimension:{range:{sheetId:sheet.sheetId,dimension:'COLUMNS',startIndex,endIndex}}});
     }
-    requests.push({deleteDimension:{range:{sheetId:sheet.sheetId,dimension:'COLUMNS',startIndex:12,endIndex:13}}});
+    const columns = (startIndex) => ({sheetId:sheet.sheetId, dimension:'COLUMNS', startIndex, endIndex:startIndex+1});
+    if (!previous) requests.push({deleteDimension:{range:columns(12)}});
+    // Move the original columns intact, including cell formats and staff annotations.
+    const positions = APPLICATION_HEADERS_26.map((_, i) => i);
+    from26.forEach((original, destinationIndex) => {
+      const source = positions.indexOf(original);
+      if (source === destinationIndex) return;
+      requests.push({moveDimension:{source:columns(source), destinationIndex}});
+      positions.splice(destinationIndex,0,...positions.splice(source,1));
+    });
+    requests.push({deleteDimension:{range:columns(APPLICATION_HEADERS.length)}});
+    const convert = legacy ? applicationValuesFromLegacy : previous ? applicationValuesFrom26 : applicationValuesFromPrevious;
     for (const [index,values] of (existing.values||[]).entries()) {
-      const papers = legacy ? applicationValuesFromLegacy(values)[20] : applicationValuesFromPrevious(values)[20];
-      requests.push({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:index+1,columnIndex:20},rows:[{values:[{userEnteredValue:{stringValue:String(papers??'')}}]}],fields:'userEnteredValue'}});
+      const row = convert(values, title);
+      for (const columnIndex of [0,13,19]) {
+        if (!row[columnIndex]) continue;
+        requests.push({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:index+1,columnIndex},
+          rows:[{values:[{userEnteredValue:{stringValue:String(row[columnIndex])}}]}],fields:'userEnteredValue'}});
+      }
     }
     if(existing.values?.length) requests.push({autoResizeDimensions:{dimensions:{sheetId:sheet.sheetId,dimension:'ROWS',startIndex:1,endIndex:existing.values.length+1}}});
   } else if (sheet.gridProperties.columnCount < APPLICATION_HEADERS.length) {
@@ -94,11 +129,11 @@ export async function writeApplicationSheetRow(request,spreadsheetId,title,itemI
   if(matches.length>1) throw new Error('Duplicate application row metadata; sync stopped');
   if(matches.length) {
     const rowNumber=matches[0].startIndex+1;
-    await request(`${url}/values/${range(title,`A${rowNumber}:Z${rowNumber}`)}?valueInputOption=RAW`,{method:'PUT',body:JSON.stringify({values:[values]})});
+    await request(`${url}/values/${range(title,`A${rowNumber}:Y${rowNumber}`)}?valueInputOption=RAW`,{method:'PUT',body:JSON.stringify({values:[values]})});
     await request(`${url}:batchUpdate`,post({requests:[{autoResizeDimensions:{dimensions:{sheetId:sheet.sheetId,dimension:'ROWS',startIndex:rowNumber-1,endIndex:rowNumber}}}]}));
     return {outcome:'updated',rowNumber};
   }
-  const existing=await request(`${url}/values/${range(title,'A:Z')}`);
+  const existing=await request(`${url}/values/${range(title,'A:Y')}`);
   const rowIndex=Math.max(1,existing.values?.length||0);
   const requests=[];
   if(rowIndex>=sheet.gridProperties.rowCount) requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:rowIndex-sheet.gridProperties.rowCount+1}});
@@ -132,7 +167,7 @@ export async function readApplicationSheetRows(request,spreadsheetId,title) {
   const sheet=await ensureApplicationSheetLayout(request,spreadsheetId,title);
   const url=base(spreadsheetId);
   const result=await request(`${url}/developerMetadata:search`,post({dataFilters:[{developerMetadataLookup:{metadataKey:APPLICATION_ITEM_METADATA_KEY,locationType:'ROW',visibility:'DOCUMENT'}}]}));
-  const rows=await request(`${url}/values/${range(title,'A2:Z')}`);
+  const rows=await request(`${url}/values/${range(title,'A2:Y')}`);
   const values=new Map();
   for(const {developerMetadata:metadata} of result.matchedDeveloperMetadata||[]) {
     const location=metadata.location.dimensionRange;
@@ -237,19 +272,19 @@ function normalizeCellCompare(value) {
 }
 
 const IDENTITY_COLUMN_CHECKS = [
-  ['competition', 3],
-  ['grade', 7],
-  ['firstNameEn', 11],
-  ['lastNameEn', 12],
-  ['contactEmail', 17],
-  ['contactPhone', 18],
+  ['competition', 12],
+  ['grade', 15],
+  ['firstNameEn', 2],
+  ['lastNameEn', 3],
+  ['contactEmail', 8],
+  ['contactPhone', 9],
 ];
 
 /**
  * Pure read-only target verification for Google Sheets clear jobs.
  * Never creates, migrates, formats, or mutates any worksheet or headers.
- * Verifies spreadsheet ID, worksheet title & sheetId, and current 26-column
- * Portal headers (A1:Z1, preserving staff-added columns AA+).
+ * Verifies spreadsheet ID, worksheet title & sheetId, and current 25-column
+ * Portal headers (A1:Y1, preserving staff-added columns Z+).
  */
 export async function verifyApplicationSheetClearTarget(request, spreadsheetId, title, { expectedSheetId = null } = {}) {
   const normalizedSpreadsheetId = String(spreadsheetId || '').trim();
@@ -285,12 +320,12 @@ export async function verifyApplicationSheetClearTarget(request, spreadsheetId, 
 }
 
 /**
- * Automatically clear ONLY the Portal-managed columns (`0..APPLICATION_HEADERS.length`, A:Z)
+ * Automatically clear ONLY the Portal-managed columns (`0..APPLICATION_HEADERS.length`, A:Y)
  * on the single verified target row identified by developer metadata (`ocecApplicationItemId`),
  * preserving the header row, cell formatting, other applicants' rows, and any staff-added
- * columns outside A:Z (`AA+`).
+ * columns outside A:Y (`Z+`).
  *
- * 1. Verifies target spreadsheet ID, tab sheetId, and current A1:Z1 headers strictly
+ * 1. Verifies target spreadsheet ID, tab sheetId, and current A1:Y1 headers strictly
  *    read-only (never calls `ensureApplicationSheetLayout` or mutates layout).
  * 2. Searches workbook-wide developer metadata (`ocecApplicationItemId`):
  *    - 0 matches -> idempotent no-op ONLY if `hasVerifiedClearEvidence` confirms a prior
@@ -300,13 +335,13 @@ export async function verifyApplicationSheetClearTarget(request, spreadsheetId, 
  *    - Validates single data ROW on expected `sheetId` with valid `metadataId`.
  * 3. Reads current row values via `values:batchGetByDataFilter` (bound to `clearLookup`):
  *    - Stops BEFORE writing (`manualReviewRequired`, 0 writes) if metadata vanished mid-read,
- *      `valueRange` is missing/ambiguous, A:Z is already blank without prior clear evidence
+ *      `valueRange` is missing/ambiguous, A:Y is already blank without prior clear evidence
  *      (possible Sort-range row move leaving stale metadata on an empty row), or row content
  *      mismatches `expectedRowIdentity` (possible Sort-range row swap).
  * 4. Executes the write via `spreadsheets.values.batchUpdateByDataFilter` bound to
  *    `clearLookup` (`Application Item ID` + `metadataId` + `sheetId`, NEVER a static row index)
- *    with a 26-cell empty row payload so Google resolves the row at write time and leaves
- *    columns beyond A:Z and cell formatting intact per the Google Sheets API v4 contract.
+ *    with a 25-cell empty row payload so Google resolves the row at write time and leaves
+ *    columns beyond A:Y and cell formatting intact per the Google Sheets API v4 contract.
  * 5. Deletes ONLY that item's developer metadata via `deleteDeveloperMetadata` (`clearLookup`).
  */
 export async function clearApplicationSheetRowByItemId(
@@ -411,7 +446,7 @@ export async function clearApplicationSheetRowByItemId(
   const parsedRange = parseTargetRowValueRange(valueRange.range, title);
   if (!parsedRange) {
     throw manualReviewError(
-      `Google Sheets read for item ${normalizedItemId} returned ambiguous or incomplete range "${valueRange.range || ''}" (must be a single data row covering A:Z on "${title}"); manual inspection required without modifying the sheet`,
+      `Google Sheets read for item ${normalizedItemId} returned ambiguous or incomplete range "${valueRange.range || ''}" (must be a single data row covering A:Y on "${title}"); manual inspection required without modifying the sheet`,
     );
   }
   const observedRowNumber = parsedRange.rowNumber;
@@ -441,7 +476,7 @@ export async function clearApplicationSheetRowByItemId(
       };
     }
     throw manualReviewError(
-      `Metadata row "${parsedRange.range}" (sheetId ${sheet.sheetId}) for item ${normalizedItemId} is already empty in A:Z without a prior clear record (applicant data may have moved via Sort range); clear stopped without modifying the sheet`,
+      `Metadata row "${parsedRange.range}" (sheetId ${sheet.sheetId}) for item ${normalizedItemId} is already empty in A:Y without a prior clear record (applicant data may have moved via Sort range); clear stopped without modifying the sheet`,
     );
   }
 
@@ -461,8 +496,8 @@ export async function clearApplicationSheetRowByItemId(
   }
 
   // Bind the clear command directly to Application Item ID metadata at Google write time
-  // and send exactly APPLICATION_HEADERS.length (26, A:Z) empty strings so header, formatting,
-  // other rows, and staff-added columns (AA+) remain intact.
+  // and send exactly APPLICATION_HEADERS.length (25, A:Y) empty strings so header, formatting,
+  // other rows, and staff-added columns (Z+) remain intact.
   const updateResult = await request(`${url}/values:batchUpdateByDataFilter`, post({
     valueInputOption: 'RAW',
     data: [

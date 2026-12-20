@@ -1,5 +1,5 @@
-import { deliveryWorkbook, deliveryRow, selectDeliveries } from './deliverySheets.js';
-import { APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow } from './applicationSheetLayout.js';
+import { deliveryLayout, migrateDeliveryTab, deliveryWorkbook, deliveryRow, selectDeliveries } from './deliverySheets.js';
+import { APPLICATION_HEADERS_26, applicationValuesFrom26, APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { createDatabaseClient, getPool, transaction } from './db.js';
 import { buildCertificatePhotoFileName } from './certificatePhotoFiles.js';
@@ -795,7 +795,7 @@ function rowValues(row) {
   const papers = (row.past_papers || []).map((paper) => [paper.title, paper.detail].filter(Boolean).join(' — ')).join('\n');
   return applicationValuesFromLegacy([
     row.application_item_id, row.application_id, row.school_batch_id || '', row.submitted_at?.toISOString?.() || row.submitted_at || '',
-    row.application_status, row.source, row.short_name, row.round_title || row.round_type, row.academic_year,
+    row.application_status, row.source, row.short_name, row.round_type, row.academic_year,
     row.exam_date?.toISOString?.().slice(0, 10) || row.exam_date || '', row.grade_label,
     row.format === 'online' ? 'Online Exam' : 'Paper-Based', row.center_name, row.online_exam_email || '',
     row.first_name_en, row.middle_name_en, row.last_name_en, row.first_name_th || '', row.last_name_th || '',
@@ -1009,17 +1009,44 @@ async function appendDeliveries(year, kind, group) {
   const book = await deliveryBook(year, kind, first);
   const base = `${SHEETS_API}/spreadsheets/${encodeURIComponent(book.drive_file_id)}`;
   const tabNames = Object.keys(book.tabs);
-  const params = new URLSearchParams();
-  for (const name of tabNames) params.append('ranges', `'${name}'!H1:H`);
-  const response = await googleRequest(`${base}/values:batchGet?${params}`);
-  const seen = new Set(legacyIds);
-  if (response.valueRanges?.length !== tabNames.length) throw new Error('Missing delivery tabs');
-  for (const range of response.valueRanges) {
-    if (range.values?.[0]?.[0] !== 'Delivery ID') throw new Error('Delivery ID column missing');
-    for (const [id] of range.values.slice(1)) if (id) seen.add(id);
+  async function readRanges(ranges) {
+    const params = new URLSearchParams();
+    for (const range of ranges) params.append('ranges', range);
+    const response = await googleRequest(`${base}/values:batchGet?${params}`);
+    if (response.valueRanges?.length !== ranges.length) throw new Error('Missing delivery tabs');
+    return response.valueRanges.map(range => range.values || []);
   }
+  const headers = await readRanges(tabNames.map(name => `'${name}'!1:1`));
+  const layouts = headers.map(([header]) => deliveryLayout(kind, header));
+  const ids = await readRanges(tabNames.map((name, i) => {
+    const col = layouts[i].idColumn;
+    return `'${name}'!${col}1:${col}`;
+  }));
+  const seen = new Set(legacyIds);
   const results = [];
   const requests = [];
+  for (const [i, name] of tabNames.entries()) {
+    if (ids[i][0]?.[0] !== 'Delivery ID') throw new Error('Delivery ID column missing');
+    const keys = ids[i].slice(1).map(([id]) => id);
+    for (const key of keys) if (key) seen.add(key);
+    if (!layouts[i].legacy) continue;
+    const names = [];
+    if (kind === 'papers' && keys.length) {
+      const [original] = await readRanges([`'${name}'!B2:B`]);
+      const applicants = await getPool().query(`SELECT a.id, concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,'')) AS first,
+        ap.last_name_en AS last FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=ANY($1::uuid[])`,
+        [[...new Set(keys.map(key => key?.split(':')[0]).filter(id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))]]);
+      const byId = new Map(applicants.rows.map(row => [row.id, row]));
+      keys.forEach((key, index) => {
+        const applicant = byId.get(key?.split(':')[0]);
+        // Leave handwritten names intact when they no longer match the application.
+        if (applicant && original[index]?.[0] === applicant.first + ' ' + applicant.last) {
+          names.push({ rowIndex: index + 1, first: applicant.first, last: applicant.last });
+        }
+      });
+    }
+    requests.push(...migrateDeliveryTab(kind, book.tabs[name], layouts[i].legacy, names));
+  }
   for (const [round, rows] of Map.groupBy(group, row => row.round_type)) {
     const tab = round.replace('_', ' ');
     const sheetId = book.tabs[tab];
@@ -1083,7 +1110,7 @@ export async function updateGoogleWorkspaceApplicationLayouts({ dryRun = false }
     for (const { properties: sheet } of metadata.sheets || []) {
       const response = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(file.id)}/values/${sheetRange(sheet.title, 'A1:AK1')}`);
       const headers = response.values?.[0] || [];
-      const known = [APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS].some(expected => expected.length === headers.length && expected.every((value, index) => headers[index] === value));
+      const known = [APPLICATION_HEADERS, APPLICATION_HEADERS_26, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS].some(expected => expected.length === headers.length && expected.every((value, index) => headers[index] === value));
       if (!known && headers.length) throw new Error(`Unexpected headers in ${file.name} / ${sheet.title}; migration stopped`);
       tabs.push({ spreadsheetId: file.id, workbook: file.name, title: sheet.title, previousColumns: headers.length, url: `https://docs.google.com/spreadsheets/d/${file.id}/edit#gid=${sheet.sheetId}` });
     }
@@ -1093,9 +1120,9 @@ export async function updateGoogleWorkspaceApplicationLayouts({ dryRun = false }
       const url = `${SHEETS_API}/spreadsheets/${encodeURIComponent(tab.spreadsheetId)}`;
       const before = await googleRequest(`${url}/values/${sheetRange(tab.title, 'A2:AK')}?valueRenderOption=UNFORMATTED_VALUE`);
       await ensureApplicationSheetLayout(googleRequest, tab.spreadsheetId, tab.title);
-      const after = await googleRequest(`${url}/values/${sheetRange(tab.title, 'A2:Z')}?valueRenderOption=UNFORMATTED_VALUE`);
+      const after = await googleRequest(`${url}/values/${sheetRange(tab.title, 'A2:Y')}?valueRenderOption=UNFORMATTED_VALUE`);
       const normalize = values => Array.from({ length: APPLICATION_HEADERS.length }, (_, i) => values[i] ?? '');
-      const expected = (before.values || []).map(values => normalize(tab.previousColumns === LEGACY_APPLICATION_HEADERS.length ? applicationValuesFromLegacy(values) : tab.previousColumns === APPLICATION_HEADERS_WITH_MIDDLE.length ? applicationValuesFromPrevious(values) : values));
+      const expected = (before.values || []).map(values => normalize(tab.previousColumns === LEGACY_APPLICATION_HEADERS.length ? applicationValuesFromLegacy(values, tab.title) : tab.previousColumns === APPLICATION_HEADERS_WITH_MIDDLE.length ? applicationValuesFromPrevious(values, tab.title) : tab.previousColumns === APPLICATION_HEADERS_26.length ? applicationValuesFrom26(values, tab.title) : values));
       const actual = (after.values || []).map(normalize);
       if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error(`Data verification failed after updating ${tab.title}`);
       tab.verifiedRows = actual.length;

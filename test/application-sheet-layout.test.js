@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   APPLICATION_HEADERS,
+  APPLICATION_HEADERS_26,
   APPLICATION_HEADERS_WITH_MIDDLE,
   LEGACY_APPLICATION_HEADERS,
   applicationValuesFromPrevious,
@@ -126,8 +127,8 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
           const rowIdx = dim.startIndex - 1;
           const row = state.rows[rowIdx];
           if (!row) continue;
-          // Mirror Google Sheets API v4 contract: write ONLY the provided columns (e.g. A:Z),
-          // leaving any columns beyond values.length (e.g. staff columns AA+) untouched.
+          // Mirror Google Sheets API v4 contract: write ONLY the provided columns (e.g. A:Y),
+          // leaving any columns beyond values.length (e.g. staff columns Z+) untouched.
           for (let col = 0; col < values.length; col += 1) {
             row[col] = values[col];
           }
@@ -157,13 +158,13 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
     }
     if (path.endsWith('/values:batchClearByDataFilter')) {
       state.writeRequests.push({ method: options.method || 'POST', path, body: structuredClone(body) });
-      throw new Error(`Unexpected batchClearByDataFilter request (would wipe staff columns AA+): ${path}`);
+      throw new Error(`Unexpected batchClearByDataFilter request (would wipe staff columns Z+): ${path}`);
     }
     if (path.includes('!A1:AK1')) return { values: [state.headers] };
     if (path.endsWith('!A2:AK')) return { values: state.rows };
-    if (path.endsWith('!A2:Z')) return { values: state.rows };
+    if (path.endsWith('!A2:Y')) return { values: state.rows };
     if (path.endsWith('!A2:A')) return { values: state.rows.map((row) => [row[0]]) };
-    if (path.endsWith('!A:Z')) return { values: [state.headers, ...state.rows] };
+    if (path.endsWith('!A:Y')) return { values: [state.headers, ...state.rows] };
     if (options.method === 'PUT') {
       state.writeRequests.push({ method: 'PUT', path, body: structuredClone(body) });
       const row = Number(path.match(/!A(\d+):/)[1]) - 2;
@@ -176,6 +177,10 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
       for (const req of body.requests) {
         if (req.repeatCell || req.updateSheetProperties || req.setBasicFilter || req.updateDimensionProperties || req.deleteDimension) {
           state.formatMutations.push(structuredClone(req));
+        }
+        if (req.moveDimension) {
+          const {source, destinationIndex} = req.moveDimension;
+          for (const row of [state.headers, ...state.rows]) row.splice(destinationIndex,0,...row.splice(source.startIndex,1));
         }
         if (req.deleteDimension) {
           const { startIndex, endIndex } = req.deleteDimension.range;
@@ -212,13 +217,13 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
   return { state, request };
 }
 
-test('removes exactly original A:C, AD and AF:AK; preserves remaining data and row identity', async () => {
+test('migrates legacy rows in the requested order and preserves row identity', async () => {
   const { state, request } = mockSheet();
   const oldRow = [...state.rows[0]];
   await ensureApplicationSheetLayout(request, 'workbook', 'BBB - Heat 2026');
-  assert.equal(APPLICATION_HEADERS.length, 26);
-  assert.deepEqual(state.rows[0], applicationValuesFromLegacy(oldRow));
-  assert.deepEqual(state.rows[0], [...oldRow.slice(3, 15), ...oldRow.slice(16, 29), oldRow[30]]);
+  assert.equal(APPLICATION_HEADERS.length, 25);
+  assert.deepEqual(state.rows[0], applicationValuesFromLegacy(oldRow, state.title));
+  assert.deepEqual(state.rows[0], [oldRow[3], oldRow[4], oldRow[14], ...oldRow.slice(16,24), oldRow[5], oldRow[6], 'HEAT', oldRow[8], ...oldRow.slice(10,14), ...oldRow.slice(24,28), oldRow[30], oldRow[28]]);
   assert.deepEqual(state.headers, APPLICATION_HEADERS);
   assert.equal(state.metadata[0].metadataValue, 'item-1');
   assert.equal(state.metadata[0].metadataKey, APPLICATION_ITEM_METADATA_KEY);
@@ -296,8 +301,8 @@ test('migrates the existing 27-column sheet and splits past papers into separate
   const before = [...state.rows[0]];
   await ensureApplicationSheetLayout(request, 'workbook', 'BBB - Heat 2026');
   assert.deepEqual(state.headers, APPLICATION_HEADERS);
-  assert.deepEqual(state.rows[0], applicationValuesFromPrevious(before));
-  assert.equal(state.rows[0][20], 'Paper 2024 — Level 1\nPaper 2025 — Level 1');
+  assert.deepEqual(state.rows[0], applicationValuesFromPrevious(before, state.title));
+  assert.equal(state.rows[0][19], 'Paper 2024 — Level 1\nPaper 2025 — Level 1');
   assert.equal(state.metadata.length, 0, 'existing row identities are preserved');
   assert.ok(state.batches[0].some((r) => r.autoResizeDimensions));
 });
@@ -322,7 +327,7 @@ test('Mock source reads and application updates follow row metadata after sortin
   assert.deepEqual(state.rows[0], second);
 });
 
-test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicate/Sort-range-swap mismatches, clears ONLY target A:Z via metadata-bound batchUpdateByDataFilter even after mid-flight sort and row insertion, preserves header/formatting/other applicants/AA+ staff columns, and is idempotent', async () => {
+test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicate/Sort-range-swap mismatches, clears ONLY target A:Y via metadata-bound batchUpdateByDataFilter even after mid-flight sort and row insertion, preserves header/formatting/other applicants/Z+ staff columns, and is idempotent', async () => {
   // 1) Same tab title but different sheetId (even with legacy 37-col headers!) -> MANUAL_REVIEW_REQUIRED with ZERO writes!
   {
     const { state, request } = mockSheet(LEGACY_APPLICATION_HEADERS, { sheetId: 99, title: 'BBB - Heat 2026' });
@@ -370,10 +375,10 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
     assert.equal(state.writeRequests.length, 0);
   }
 
-  // Setup normal 26-column sheet with staff columns AA:AB and two applicants A (row 2) and B (row 3)
+  // Setup normal 25-column sheet with staff columns Z:AA and two applicants A (row 2) and B (row 3)
   const { state, request } = mockSheet();
-  const rowA = APPLICATION_HEADERS.map((_, i) => (i === 3 ? 'BBB' : i === 7 ? 'Primary 1' : i === 11 ? 'Alice' : i === 12 ? 'Alpha' : i === 17 ? 'alice@example.test' : i === 18 ? '0811111111' : `A-${i}`));
-  const rowB = APPLICATION_HEADERS.map((_, i) => (i === 3 ? 'BBB' : i === 7 ? 'Primary 1' : i === 11 ? 'Bob' : i === 12 ? 'Bravo' : i === 17 ? 'bob@example.test' : i === 18 ? '0822222222' : `B-${i}`));
+  const rowA = APPLICATION_HEADERS.map((_, i) => (i === 12 ? 'BBB' : i === 15 ? 'Primary 1' : i === 2 ? 'Alice' : i === 3 ? 'Alpha' : i === 8 ? 'alice@example.test' : i === 9 ? '0811111111' : `A-${i}`));
+  const rowB = APPLICATION_HEADERS.map((_, i) => (i === 12 ? 'BBB' : i === 15 ? 'Primary 1' : i === 2 ? 'Bob' : i === 3 ? 'Bravo' : i === 8 ? 'bob@example.test' : i === 9 ? '0822222222' : `B-${i}`));
   await writeApplicationSheetRow(request, 'workbook', 'BBB - Heat 2026', 'item-1', rowA);
   await writeApplicationSheetRow(request, 'workbook', 'BBB - Heat 2026', 'item-2', rowB);
   state.headers.push('Staff Note', 'Checked By');
@@ -389,7 +394,7 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   const identityB = { competition: 'BBB', grade: 'Primary 1', firstNameEn: 'Bob', lastNameEn: 'Bravo', contactEmail: 'bob@example.test', contactPhone: '0822222222' };
 
   // 5) Sort range swaps row data in place (B moves into row 2, A moves into row 3) while DeveloperMetadata stays on row 2 ->
-  //    pre-write identity check detects Sort range swap BEFORE any write, ZERO writes sent, B + A + AA:AB stay 100% intact!
+  //    pre-write identity check detects Sort range swap BEFORE any write, ZERO writes sent, B + A + Z:AA stay 100% intact!
   state.onAfterMetadataSearch = () => {
     const tmp = state.rows[0];
     state.rows[0] = state.rows[1];
@@ -400,10 +405,10 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
     (err) => err.manualReviewRequired === true && /possible Sort range row swap/.test(err.message),
   );
   assert.equal(state.writeRequests.length, 0, 'Sort range row swap must send ZERO write requests');
-  assert.deepEqual(state.rows[0].slice(0, 26), rowB, 'Applicant B data must stay 100% intact');
-  assert.deepEqual(state.rows[0].slice(26), ['Keep note B', 'Officer B']);
-  assert.deepEqual(state.rows[1].slice(0, 26), rowA, 'Applicant A data must stay untouched');
-  assert.deepEqual(state.rows[1].slice(26), ['Keep note A', 'Officer A']);
+  assert.deepEqual(state.rows[0].slice(0, 25), rowB, 'Applicant B data must stay 100% intact');
+  assert.deepEqual(state.rows[0].slice(25), ['Keep note B', 'Officer B']);
+  assert.deepEqual(state.rows[1].slice(0, 25), rowA, 'Applicant A data must stay untouched');
+  assert.deepEqual(state.rows[1].slice(25), ['Keep note A', 'Officer A']);
 
   // Restore row order so A is back on row 2, B on row 3
   [state.rows[0], state.rows[1]] = [state.rows[1], state.rows[0]];
@@ -433,7 +438,7 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
     (err) => err.manualReviewRequired === true && /metadata was not found/.test(err.message),
   );
   assert.equal(state.writeRequests.length, 0);
-  assert.deepEqual(state.rows[0].slice(0, 26), rowA);
+  assert.deepEqual(state.rows[0].slice(0, 25), rowA);
   state.metadata.push(savedMeta1);
 
   // 8) Metadata disappears between search and pre-write read -> MANUAL_REVIEW_REQUIRED, ZERO writes!
@@ -463,7 +468,7 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   );
   state.batchGetResponseOverride = (body) => ({
     spreadsheetId: 'workbook',
-    valueRanges: [{ dataFilters: body.dataFilters, valueRange: { range: "'Other Tab'!A2:Z2", majorDimension: 'ROWS' } }],
+    valueRanges: [{ dataFilters: body.dataFilters, valueRange: { range: "'Other Tab'!A2:Y2", majorDimension: 'ROWS' } }],
   });
   await assert.rejects(
     clearApplicationSheetRowByItemId(request, 'workbook', 'BBB - Heat 2026', 'item-1', { expectedSheetId: 7, expectedRowIdentity: identityA }),
@@ -471,7 +476,7 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   );
   state.batchGetResponseOverride = () => ({
     spreadsheetId: 'workbook',
-    valueRanges: [{ dataFilters: [], valueRange: { range: "'BBB - Heat 2026'!A2:Z2", majorDimension: 'ROWS' } }],
+    valueRanges: [{ dataFilters: [], valueRange: { range: "'BBB - Heat 2026'!A2:Y2", majorDimension: 'ROWS' } }],
   });
   await assert.rejects(
     clearApplicationSheetRowByItemId(request, 'workbook', 'BBB - Heat 2026', 'item-1', { expectedSheetId: 7, expectedRowIdentity: identityA }),
@@ -481,7 +486,7 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
 
   // 10) Empty metadata row without prior clear record (e.g. A moved while stale metadata stayed on empty row) -> MANUAL_REVIEW_REQUIRED, ZERO writes!
   const savedRowAValues = [...state.rows[0]];
-  for (let c = 0; c < 26; c += 1) state.rows[0][c] = '';
+  for (let c = 0; c < 25; c += 1) state.rows[0][c] = '';
   await assert.rejects(
     clearApplicationSheetRowByItemId(request, 'workbook', 'BBB - Heat 2026', 'item-1', { expectedSheetId: 7, expectedRowIdentity: identityA }),
     (err) => err.manualReviewRequired === true && /without a prior clear record/.test(err.message),
@@ -506,22 +511,22 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
     itemId: 'item-1',
     sheetId: 7,
     rowNumber: 3,
-    clearedColumnCount: 26,
+    clearedColumnCount: 25,
     metadataId: savedMeta1.metadataId,
-    updatedRange: "'BBB - Heat 2026'!A3:Z3",
+    updatedRange: "'BBB - Heat 2026'!A3:Y3",
   });
   assert.equal(state.dataFilterUpdates.length, 1, 'clear must use values:batchUpdateByDataFilter bound to metadata');
   assert.equal(state.dataFilterUpdates[0].data[0].dataFilter.developerMetadataLookup.metadataValue, 'item-1');
-  assert.equal(state.dataFilterUpdates[0].data[0].values[0].length, 26);
+  assert.equal(state.dataFilterUpdates[0].data[0].values[0].length, 25);
   assert.equal(state.staticClearUpdateCells.length, 0, 'clear must NEVER use a static row index');
   assert.equal(state.formatMutations.length, 0, 'clear must NEVER mutate header or cell formatting');
   assert.deepEqual(state.headers, expectedHeaders, 'header row A1:AB1 must stay untouched');
   // Row 2 (A's old row, now occupied by B!) is 100% intact:
-  assert.deepEqual(state.rows[0].slice(0, 26), rowB, 'Applicant B moved into A old row must stay 100% intact');
-  assert.deepEqual(state.rows[0].slice(26), ['Keep note B', 'Officer B']);
-  // Row 3 (A's moved row) has ONLY A:Z cleared while staff columns AA:AB are preserved:
-  assert.deepEqual(state.rows[1].slice(0, 26), Array(26).fill(''), 'Applicant A moved row A:Z must be cleared');
-  assert.deepEqual(state.rows[1].slice(26), ['Keep note A', 'Officer A'], 'Applicant A staff columns AA:AB must be preserved');
+  assert.deepEqual(state.rows[0].slice(0, 25), rowB, 'Applicant B moved into A old row must stay 100% intact');
+  assert.deepEqual(state.rows[0].slice(25), ['Keep note B', 'Officer B']);
+  // Row 3 (A's moved row) has ONLY A:Y cleared while staff columns Z:AA are preserved:
+  assert.deepEqual(state.rows[1].slice(0, 25), Array(25).fill(''), 'Applicant A moved row A:Y must be cleared');
+  assert.deepEqual(state.rows[1].slice(25), ['Keep note A', 'Officer A'], 'Applicant A staff columns Z:AA must be preserved');
   assert.equal(state.metadata.some((m) => m.metadataValue === 'item-1'), false, 'item-1 metadata must be deleted');
   assert.equal(state.metadata.some((m) => m.metadataValue === 'item-2'), true, 'item-2 metadata must stay intact');
 
@@ -534,9 +539,9 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   });
   assert.deepEqual(rerunA, { cleared: false, alreadyCleared: true, itemId: 'item-1', sheetId: 7 });
   assert.equal(state.writeRequests.length, writesBeforeIdempotent, 'idempotent re-run must send ZERO writes');
-  assert.deepEqual(state.rows[0].slice(0, 26), rowB);
-  assert.deepEqual(state.rows[0].slice(26), ['Keep note B', 'Officer B']);
-  assert.deepEqual(state.rows[1].slice(26), ['Keep note A', 'Officer A']);
+  assert.deepEqual(state.rows[0].slice(0, 25), rowB);
+  assert.deepEqual(state.rows[0].slice(25), ['Keep note B', 'Officer B']);
+  assert.deepEqual(state.rows[1].slice(25), ['Keep note A', 'Officer A']);
 
   // 13) Automatic clear of B (item-2) when a new row is INSERTED AT TOP between search/read and write (shifting B from row 2 to row 3)!
   state.onAfterBatchGet = () => {
@@ -549,12 +554,31 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   const clearB = await clearApplicationSheetRowByItemId(request, 'workbook', 'BBB - Heat 2026', 'item-2', { expectedSheetId: 7, expectedRowIdentity: identityB });
   assert.equal(clearB.cleared, true);
   assert.equal(clearB.rowNumber, 3);
-  assert.equal(clearB.updatedRange, "'BBB - Heat 2026'!A3:Z3");
+  assert.equal(clearB.updatedRange, "'BBB - Heat 2026'!A3:Y3");
   assert.equal(state.staticClearUpdateCells.length, 0);
   assert.equal(state.formatMutations.length, 0);
-  assert.deepEqual(state.rows[0].slice(0, 26), APPLICATION_HEADERS.map(() => 'Inserted row'), 'inserted row at row 2 must stay intact');
-  assert.deepEqual(state.rows[0].slice(26), ['Inserted staff col', 'Officer Z']);
-  assert.deepEqual(state.rows[1].slice(0, 26), Array(26).fill(''), 'shifted B row 3 A:Z must be cleared');
-  assert.deepEqual(state.rows[1].slice(26), ['Keep note B', 'Officer B'], 'shifted B staff columns AA:AB must be preserved');
-  assert.deepEqual(state.rows[2].slice(26), ['Keep note A', 'Officer A']);
+  assert.deepEqual(state.rows[0].slice(0, 25), APPLICATION_HEADERS.map(() => 'Inserted row'), 'inserted row at row 2 must stay intact');
+  assert.deepEqual(state.rows[0].slice(25), ['Inserted staff col', 'Officer Z']);
+  assert.deepEqual(state.rows[1].slice(0, 25), Array(25).fill(''), 'shifted B row 3 A:Y must be cleared');
+  assert.deepEqual(state.rows[1].slice(25), ['Keep note B', 'Officer B'], 'shifted B staff columns Z:AA must be preserved');
+  assert.deepEqual(state.rows[2].slice(25), ['Keep note A', 'Officer A']);
+});
+
+test('26-column migration keeps staff notes, Bangkok time, round and payment order on repeat sync', async () => {
+  for (const round of ['Heat','Final','Final X']) {
+    const title = 'BBB - ' + round + ' 2097';
+    const {state, request} = mockSheet([...APPLICATION_HEADERS_26, 'Staff'], {title});
+    const old = state.rows[0];
+    old[0] = '2026-12-20T18:04:55.000Z';
+    old[4] = 'Big Bay Bei';
+    old[24] = 'confirmed';
+    old[25] = 755;
+    old[26] = 'manual note';
+    await ensureApplicationSheetLayout(request, 'workbook', title);
+    await ensureApplicationSheetLayout(request, 'workbook', title);
+    assert.equal(state.batches.length, 1);
+    assert.equal(state.rows[0][0], '2026/12/21 01:04 น.');
+    assert.equal(state.rows[0][13], round.toUpperCase());
+    assert.deepEqual(state.rows[0].slice(23), [755,'confirmed','manual note']);
+  }
 });

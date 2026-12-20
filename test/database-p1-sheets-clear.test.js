@@ -181,7 +181,7 @@ function createStatefulSheetsMock() {
       }
       if (path.endsWith('/values:batchClearByDataFilter')) {
         state.writeRequests.push({ method: options.method || 'POST', path, body: structuredClone(body) });
-        throw new Error(`Unexpected batchClearByDataFilter request (would wipe staff columns AA+): ${path}`);
+        throw new Error(`Unexpected batchClearByDataFilter request (would wipe staff columns Z+): ${path}`);
       }
       if (path.endsWith(':batchUpdate')) {
         state.writeRequests.push({ method: 'POST', path, body: structuredClone(body) });
@@ -216,11 +216,11 @@ function createStatefulSheetsMock() {
         return Response.json({});
       }
       if (path.includes('!A1:AK1')) return Response.json({ values: [state.headers] });
-      if (path.includes('!A:Z')) return Response.json({ values: [state.headers.slice(0, 26), ...state.rows.map((row) => row.slice(0, 26))] });
-      const singleRowMatch = path.match(/!A(\d+):Z(\d+)$/);
+      if (path.includes('!A:Y')) return Response.json({ values: [state.headers.slice(0, 25), ...state.rows.map((row) => row.slice(0, 25))] });
+      const singleRowMatch = path.match(/!A(\d+):Y(\d+)$/);
       if (singleRowMatch && (options.method || 'GET') === 'GET') {
         const rowNum = Number(singleRowMatch[1]);
-        return Response.json({ values: state.rows[rowNum - 2] ? [state.rows[rowNum - 2].slice(0, 26)] : [] });
+        return Response.json({ values: state.rows[rowNum - 2] ? [state.rows[rowNum - 2].slice(0, 25)] : [] });
       }
       if (singleRowMatch && options.method === 'PUT') {
         state.writeRequests.push({ method: 'PUT', path, body: structuredClone(body) });
@@ -238,7 +238,7 @@ function createStatefulSheetsMock() {
       values,
       metas: state.metadata.filter((meta) => meta.location.dimensionRange.sheetId === state.sheetId && meta.location.dimensionRange.startIndex === idx + 1),
     }));
-    combined.sort((a, b) => String(b.values[11] || '').localeCompare(String(a.values[11] || '')));
+    combined.sort((a, b) => String(b.values[2] || '').localeCompare(String(a.values[2] || '')));
     state.rows = combined.map((entry) => entry.values);
     combined.forEach((entry, idx) => {
       for (const meta of entry.metas) {
@@ -292,7 +292,7 @@ if (!testUrl) {
     await getPool().end();
   });
 
-  test('worker stops read-only on target/header/duplicate/Sort-range/legacy-job mismatches, automatically clears ONLY target A:Z via metadata-bound batchUpdateByDataFilter even after mid-flight sort and row insertion, preserves header/formatting/other applicants/AA+ staff columns, and is idempotent on re-run', async () => {
+  test('worker stops read-only on target/header/duplicate/Sort-range/legacy-job mismatches, automatically clears ONLY target A:Y via metadata-bound batchUpdateByDataFilter even after mid-flight sort and row insertion, preserves header/formatting/other applicants/Z+ staff columns, and is idempotent on re-run', async () => {
     const db = getPool();
     const runId = randomBytes(4).toString('hex');
     const mock = createStatefulSheetsMock();
@@ -348,16 +348,16 @@ if (!testUrl) {
 
     globalThis.fetch = mock.fetchMock;
     try {
-      // Sync all 3 items -> rows 2 (Alpha), 3 (Bravo), 4 (Charlie) and add staff custom columns (AA, AB)
+      // Sync all 3 items -> rows 2 (Alpha), 3 (Bravo), 4 (Charlie) and add staff custom columns (Z, AA)
       await syncGoogleWorkspaceSheetItem(appA.item1);
       await syncGoogleWorkspaceSheetItem(appB.item1);
       await syncGoogleWorkspaceSheetItem(appC.item1);
-      mock.state.rows[0][26] = 'Alpha Staff Note';
-      mock.state.rows[0][27] = 'Officer 1';
-      mock.state.rows[1][26] = 'Bravo Staff Note';
-      mock.state.rows[1][27] = 'Officer 2';
-      mock.state.rows[2][26] = 'Charlie Staff Note';
-      mock.state.rows[2][27] = 'Officer 3';
+      mock.state.rows[0][25] = 'Alpha Staff Note';
+      mock.state.rows[0][26] = 'Officer 1';
+      mock.state.rows[1][25] = 'Bravo Staff Note';
+      mock.state.rows[1][26] = 'Officer 2';
+      mock.state.rows[2][25] = 'Charlie Staff Note';
+      mock.state.rows[2][26] = 'Officer 3';
       const expectedHeaders = [...mock.state.headers];
 
       // Admin removes round1 item from appA -> enqueues sheets.clear_row with target & expectedRowIdentity
@@ -382,7 +382,7 @@ if (!testUrl) {
       mock.state.formatMutations.length = 0;
 
       // 1) Pre-write Sort range in-place row swap (Bravo -> row 2, Alpha -> row 3) while DeveloperMetadata stays on row 2 ->
-      //    detected BEFORE any write -> MANUAL_REVIEW_REQUIRED, ZERO writes, all data & AA:AB intact!
+      //    detected BEFORE any write -> MANUAL_REVIEW_REQUIRED, ZERO writes, all data & Z:AA intact!
       let searchSawRow2 = false;
       mock.state.onAfterMetadataSearch = ({ matched }) => {
         searchSawRow2 = matched.length === 1 && matched[0].developerMetadata.location.dimensionRange.startIndex === 1;
@@ -396,11 +396,11 @@ if (!testUrl) {
       assert.match(sortSwapJob.last_error, /^MANUAL_REVIEW_REQUIRED:/);
       assert.match(sortSwapJob.last_error, /possible Sort range row swap/);
       assert.equal(mock.state.writeRequests.length, 0, 'Sort range swap must send ZERO writes to Google');
-      assert.equal(mock.state.rows[0][11], `Bravo${runId}`);
+      assert.equal(mock.state.rows[0][2], `Bravo${runId}`);
       assert.deepEqual(mock.state.rows[0].slice(APPLICATION_HEADERS.length), ['Bravo Staff Note', 'Officer 2']);
-      assert.equal(mock.state.rows[1][11], `Alpha${runId}`);
+      assert.equal(mock.state.rows[1][2], `Alpha${runId}`);
       assert.deepEqual(mock.state.rows[1].slice(APPLICATION_HEADERS.length), ['Alpha Staff Note', 'Officer 1']);
-      assert.equal(mock.state.rows[2][11], `Charlie${runId}`);
+      assert.equal(mock.state.rows[2][2], `Charlie${runId}`);
       assert.deepEqual(mock.state.rows[2].slice(APPLICATION_HEADERS.length), ['Charlie Staff Note', 'Officer 3']);
 
       // Restore Alpha to row 2, Bravo to row 3
@@ -422,7 +422,7 @@ if (!testUrl) {
       assert.match(movedDataEmptyMetaRowJob.last_error, /^MANUAL_REVIEW_REQUIRED:/);
       assert.match(movedDataEmptyMetaRowJob.last_error, /without a prior clear record/);
       assert.equal(mock.state.writeRequests.length, 0);
-      assert.equal(mock.state.rows[1][11], `Alpha${runId}`);
+      assert.equal(mock.state.rows[1][2], `Alpha${runId}`);
       mock.state.rows = savedRowsBeforeMove;
 
       // 3) Same tab title, different sheetId (777 with legacy headers) -> read-only target check catches it -> MANUAL_REVIEW_REQUIRED, ZERO writes!
@@ -559,7 +559,7 @@ if (!testUrl) {
       assert.equal(completedClearJob.last_error, null);
       assert.ok(completedClearJob.completed_at);
 
-      // Verify write mechanics: 1 metadata-bound batchUpdateByDataFilter (26 empty cells), 0 static-row clears, 0 format mutations
+      // Verify write mechanics: 1 metadata-bound batchUpdateByDataFilter (25 empty cells), 0 static-row clears, 0 format mutations
       assert.equal(mock.state.dataFilterUpdates.length, 1);
       assert.equal(mock.state.dataFilterUpdates[0].data[0].dataFilter.developerMetadataLookup.metadataValue, appA.item1);
       assert.equal(mock.state.dataFilterUpdates[0].data[0].values[0].length, APPLICATION_HEADERS.length);
@@ -567,14 +567,14 @@ if (!testUrl) {
       assert.equal(mock.state.formatMutations.length, 0);
       assert.deepEqual(mock.state.headers, expectedHeaders, 'header row must remain untouched');
 
-      // Row 2 (Inserted — Alpha's old row!), Row 3 (Charlie), Row 4 (Bravo) and ALL staff cols AA:AB are 100% intact:
+      // Row 2 (Inserted — Alpha's old row!), Row 3 (Charlie), Row 4 (Bravo) and ALL staff cols Z:AA are 100% intact:
       assert.equal(mock.state.rows[0][0], 'Inserted-Note-Row');
       assert.deepEqual(mock.state.rows[0].slice(APPLICATION_HEADERS.length), ['Top Staff Note', 'Staff X']);
-      assert.equal(mock.state.rows[1][11], `Charlie${runId}`);
+      assert.equal(mock.state.rows[1][2], `Charlie${runId}`);
       assert.deepEqual(mock.state.rows[1].slice(APPLICATION_HEADERS.length), ['Charlie Staff Note', 'Officer 3']);
-      assert.equal(mock.state.rows[2][11], `Bravo${runId}`);
+      assert.equal(mock.state.rows[2][2], `Bravo${runId}`);
       assert.deepEqual(mock.state.rows[2].slice(APPLICATION_HEADERS.length), ['Bravo Staff Note', 'Officer 2']);
-      // Row 5 (Alpha's moved row) has ONLY A:Z cleared while Alpha's staff columns AA:AB are preserved!
+      // Row 5 (Alpha's moved row) has ONLY A:Y cleared while Alpha's staff columns Z:AA are preserved!
       assert.deepEqual(mock.state.rows[3].slice(0, APPLICATION_HEADERS.length), Array(APPLICATION_HEADERS.length).fill(''));
       assert.deepEqual(mock.state.rows[3].slice(APPLICATION_HEADERS.length), ['Alpha Staff Note', 'Officer 1']);
       assert.equal(mock.state.metadata.some((m) => m.metadataValue === appA.item1), false);
@@ -602,13 +602,13 @@ if (!testUrl) {
       const rerunJob = (await db.query('SELECT status,last_error FROM integration_jobs WHERE id=$1', [rerunJobId])).rows[0];
       assert.equal(rerunJob.status, 'completed', rerunJob.last_error || '');
       assert.equal(mock.state.writeRequests.length, writesBeforeIdempotent, 'idempotent re-run must send ZERO Google writes');
-      assert.equal(mock.state.rows[1][11], `Charlie${runId}`);
-      assert.equal(mock.state.rows[2][11], `Bravo${runId}`);
+      assert.equal(mock.state.rows[1][2], `Charlie${runId}`);
+      assert.equal(mock.state.rows[2][2], `Bravo${runId}`);
       assert.deepEqual(mock.state.rows[3].slice(APPLICATION_HEADERS.length), ['Alpha Staff Note', 'Officer 1']);
 
       // 12) Direct swap test: Admin removes round1 from Bravo (currently Row 4), and between read and write
       //     Charlie (Row 3) swaps DIRECTLY into Bravo's old Row 4 while Bravo moves to Row 3 ->
-      //     ONLY Bravo's moved Row 3 A:Z is cleared; Charlie (now sitting in Bravo's old Row 4!) stays 100% intact!
+      //     ONLY Bravo's moved Row 3 A:Y is cleared; Charlie (now sitting in Bravo's old Row 4!) stays 100% intact!
       await updateAdminApplication(appB.appId, {
         profile: { firstNameEn: `Bravo${runId}`, middleNameEn: '', lastNameEn: 'Tester', schoolName: 'Sheet School', contactEmail: `bravo${runId.toLowerCase()}-${runId}@example.test`, contactPhone: '0812345678', address: {} },
         items: [{ applicationItemId: appB.item2, roundId: round2, gradeId, format: 'paper', centerId }],
@@ -621,11 +621,11 @@ if (!testUrl) {
       assert.equal(await processIntegrationJob(), true);
       const completedBravoJob = (await db.query('SELECT status,last_error FROM integration_jobs WHERE id=$1', [clearBravoJob.id])).rows[0];
       assert.equal(completedBravoJob.status, 'completed', completedBravoJob.last_error || '');
-      // Row 3 (index 1, Bravo's moved row): A:Z cleared, AA:AB preserved
+      // Row 3 (index 1, Bravo's moved row): A:Y cleared, Z:AA preserved
       assert.deepEqual(mock.state.rows[1].slice(0, APPLICATION_HEADERS.length), Array(APPLICATION_HEADERS.length).fill(''));
       assert.deepEqual(mock.state.rows[1].slice(APPLICATION_HEADERS.length), ['Bravo Staff Note', 'Officer 2']);
       // Row 4 (index 2, Bravo's OLD row, now occupied by Charlie!): 100% intact!
-      assert.equal(mock.state.rows[2][11], `Charlie${runId}`, 'Applicant Charlie moved into Bravo old row must stay 100% intact');
+      assert.equal(mock.state.rows[2][2], `Charlie${runId}`, 'Applicant Charlie moved into Bravo old row must stay 100% intact');
       assert.deepEqual(mock.state.rows[2].slice(APPLICATION_HEADERS.length), ['Charlie Staff Note', 'Officer 3']);
       assert.equal(mock.state.staticClearUpdateCells.length, 0);
       assert.equal(mock.state.formatMutations.length, 0);

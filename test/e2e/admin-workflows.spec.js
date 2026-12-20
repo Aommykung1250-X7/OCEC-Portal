@@ -210,7 +210,7 @@ test('replacement link uploads once and rejects replay', async ({ page }) => {
   const token = await replacementTokenFor(fixture.email);
   await page.goto(`/slip-replacement?token=${encodeURIComponent(token)}`);
   const fileInput = page.getByLabel('เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่');
-  const image = { mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]) };
+  const image = { mimeType: 'image/png', buffer: await page.screenshot({clip:{ x:0, y:0, width:240, height:320 }}) };
   await fileInput.setInputFiles({ ...image, name: 'first-slip.png' });
   await expect(page.locator('.slip-file-ready-icon')).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'แนบไฟล์แล้ว' })).toContainText('first-slip.png');
@@ -223,6 +223,11 @@ test('replacement link uploads once and rejects replay', async ({ page }) => {
   expect(replay.status()).toBe(410);
   const invalid = await page.request.post('/api/slip-replacements/validate', { data: { token } });
   expect(invalid.status()).toBe(410);
+  await adminPage(page, fixture.id);
+  const preview = page.locator('.review-slip-image');
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate(img => img.naturalWidth)).toBe(240);
+  expect((await preview.boundingBox()).width).toBeGreaterThan(70);
 });
 
 test('admin selects a submitted non-rejected Mock batch before adding it to the yearly Google Sheet', async ({ page }) => {
@@ -367,4 +372,26 @@ test('admin header search has one focus ring and recent Sheets jobs scroll after
   await expect(list.locator('.activity-row').nth(10)).not.toBeInViewport();
   await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
   await expect(list.locator('.activity-row').last()).toBeInViewport();
+});
+
+test('admin saves a new grade and centre and can choose another open Heat competition', async ({ page }) => {
+  const fixture = await createReviewFixture();
+  await adminPage(page, fixture.id);
+  await page.getByRole('button',{name:'แก้ไขใบสมัคร',exact:true}).click();
+  const selected = page.locator('.admin-edit-competition.active');
+  await selected.locator('.competition-grade select').selectOption({label:'PRIMARY 2'});
+  await selected.locator('.competition-center-field select').selectOption('center-551');
+  await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+  await expect(page.locator('.review-detail')).toContainText('PRIMARY 2');
+  await expect(page.locator('.review-detail')).toContainText('Amnat Charoen');
+  await page.getByRole('button',{name:'แก้ไขใบสมัคร',exact:true}).click();
+  await selected.getByRole('combobox',{name:/เปลี่ยนรายการสอบ/}).selectOption('hkiso');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText('HKISO');
+  await page.locator('.admin-edit-slip input').setInputFiles({
+    name: 'additional.png', mimeType: 'image/png', buffer: await page.screenshot({clip:{x:0,y:0,width:240,height:320}}),
+  });
+  await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+  await expect(page.locator('.review-detail')).toContainText('HKISO HEAT');
+  await expect(page.locator('.review-detail')).toContainText('PRIMARY 2');
 });
