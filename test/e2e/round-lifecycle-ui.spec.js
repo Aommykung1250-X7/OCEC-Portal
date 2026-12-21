@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { nextApplicationStep, selectBirthDate } from './application-steps.js';
+import { selectSchool, nextApplicationStep, selectBirthDate } from './application-steps.js';
 
 const png = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -135,7 +135,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ชั่วคราว');
   await page.getByRole('radio', { name: 'หญิง' }).check();
   await selectBirthDate(page, '2015-06-15');
-  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
+  await selectSchool(page);
   await page.getByLabel('Email / อีเมล').fill('candidate@ocec.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('123 ถนนสุขุมวิท');

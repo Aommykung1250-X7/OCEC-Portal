@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
+import { fillApplicationStudent, selectSchool, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
 import { clearMockHeatRegistrationDrafts, closeFixtures, withHeatYear } from './fixtures.js';
 
 test.beforeEach(clearMockHeatRegistrationDrafts);
@@ -39,7 +39,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   }
   await expect(birthDate).toHaveText('DD/MM/YYYY');
   await expect(page.getByRole('textbox', { name: /Date of Birth \/ วันเกิด/ })).toHaveCount(0);
-  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
+  await selectSchool(page);
   await page.getByLabel('Email / อีเมล').fill('tailwind-applicant@example.test');
   const phone = page.getByLabel('Phone Number / หมายเลขโทรศัพท์');
   await phone.fill('08123456789');

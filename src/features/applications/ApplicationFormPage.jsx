@@ -1,3 +1,4 @@
+import { SchoolField } from "./SchoolField.jsx";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_PHONE_PATTERN, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
 import { useRef, useState } from "react";
@@ -10,7 +11,7 @@ import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType, readFileAsDataUrl } from "./formUtils.js";
-import { FORM_SCHOOLS } from "./formCatalog.js";
+import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { SchoolBatchForm } from "./SchoolBatchForm.jsx";
 import { APPLICATION_STEPS, ApplicationPaymentTotals, ApplicationProgress, ApplicationReviewBlock, ApplicationSourceStep, ApplicationStepActions, ApplicationStepTotal, useApplicationReview } from "./ApplicationSteps.jsx";
@@ -69,7 +70,6 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const paymentFormGroup = isFinal ? "final" : "heat";
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, paymentFormGroup);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
-  const schools = FORM_SCHOOLS;
   const firstStep = isFinal || hasTempLink ? APPLICATION_STEPS.student : APPLICATION_STEPS.source;
   const [step, setStep] = useState(registrationSource ? APPLICATION_STEPS.student : firstStep);
   const review = useApplicationReview(step, setStep);
@@ -402,7 +402,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     </section>;
   }
   if (!showSourceStep && !needsSignIn && applicationSource === "school") {
-    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} schools={schools} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
+    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} competitions={competitions} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
   }
   return (
     <div className="page-stack">
@@ -459,8 +459,9 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                 setBirthDateError("");
               }} />
             </ApplicationField>
-            <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={form.schoolName} onChange={(event) => { const schoolName = event.target.value; setForm((current) => ({ ...current, schoolName, certificateSchoolName: schoolName === "Other" ? "" : current.certificateSchoolName })); }} required><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
-            <ApplicationField label={form.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={form.schoolName === "Other"} hint={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนต้วยตนเอง"}><input value={form.certificateSchoolName} onChange={(event) => update("certificateSchoolName", event.target.value)} placeholder={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} required={form.schoolName === "Other"} disabled={form.schoolName !== "Other"} /></ApplicationField>
+            <SchoolField value={form.schoolName} onChange={schoolName =>
+              setForm(current => ({ ...current, schoolName, certificateSchoolName: "" }))} />
+            <ApplicationField label={form.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={form.schoolName === "Other"} hint={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนด้วยตนเอง"}><input value={form.certificateSchoolName} onChange={(event) => update("certificateSchoolName", event.target.value)} placeholder={form.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} required={form.schoolName === "Other"} disabled={form.schoolName !== "Other"} /></ApplicationField>
             <ApplicationField label="Email / อีเมล" required hint=""><input type="email" autoComplete="email" value={form.email} onChange={(event) => update("email", event.target.value)} placeholder="student@example.com" required /></ApplicationField>
             <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" error={phoneError} required>
               <input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={REGISTRATION_PHONE_MAX_LENGTH} value={form.phone} onChange={(event) => {

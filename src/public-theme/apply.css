@@ -232,7 +232,7 @@
   }
   .field-hint { font-size: 14px; line-height: 1.55; color: var(--pc-muted); }
   .field-hint[role="alert"], .required-mark { color: #b31d36; }
-  .application-field > :is(input,select,textarea), .civil-date-field > button {
+  .application-field > :is(input,select,textarea), .school-picker > input, .civil-date-field > button {
     width: 100%;
     min-width: 0;
     min-height: 50px;
@@ -248,7 +248,7 @@
     &:focus { border-color: var(--action); box-shadow: 0 0 0 4px #1556dc1a; outline: none; }
     &[aria-invalid="true"] { border-color: #c5334b; }
   }
-  .application-field > select {
+  .application-field > select, .school-picker > input {
     appearance: none;
     padding-right: 36px;
     text-overflow: ellipsis;

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import writeExcelFile from 'write-excel-file/node';
-import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { fillApplicationStudent, selectSchool, nextApplicationStep, selectApplicationSource } from './application-steps.js';
 import { clearMockHeatRegistrationDrafts, closeFixtures, completeMockSubmissionEmails } from './fixtures.js';
 
 test.beforeEach(clearMockHeatRegistrationDrafts);
@@ -87,11 +87,12 @@ test('copy previous school handles listed and custom names without linking stude
   const custom = page.getByPlaceholder('พิมพ์ชื่อโรงเรียนที่นี่');
   await expect(school).toBeVisible();
   await expect(copy).toHaveCount(0);
-  await school.selectOption('Bangkok Patana School');
+  await selectSchool(page);
   await add.click();
   await copy.click();
   await expect(school).toHaveValue('Bangkok Patana School');
-  await school.selectOption('Other');
+  await school.fill('unknown-school-qa');
+  await page.getByRole('option', { name: /^Other \// }).click();
   await custom.fill('Custom Academy');
   await add.click();
   await copy.click();
@@ -290,4 +291,36 @@ test('school application keeps applicant changes across steps and submits the re
     await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
   }
   await expect(page.getByRole('heading', { name: 'Ada Applicant' })).toBeVisible();
+});
+
+test('mobile individual school search keeps Other first and only accepts selected schools', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+  await selectApplicationSource(page);
+  const input = page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ });
+  const list = page.getByRole('listbox', { name: 'รายชื่อโรงเรียน' });
+  const options = list.getByRole('option');
+  await input.click();
+  await expect(options).toHaveCount(334);
+  await expect(options.first()).toHaveText(/^Other/);
+  await input.fill('NaNtAyA');
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toHaveText(/^Other/);
+  await expect(options.last()).toHaveText('Anantaya Primary School');
+  const box = await list.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  await expect(input).toHaveValue('Anantaya Primary School');
+  await input.fill('nonexistent-qa-school');
+  await expect(options).toHaveCount(1);
+  await expect(list).toContainText('Other');
+  await input.press('Escape');
+  await expect(list).toBeHidden();
+  await expect(input).toHaveValue('');
+  await input.click();
+  await options.first().click();
+  await expect(page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ')).toBeEnabled();
 });

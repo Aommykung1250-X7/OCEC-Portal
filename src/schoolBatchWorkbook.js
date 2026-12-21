@@ -1,3 +1,4 @@
+import { FORM_SCHOOLS } from "./schoolCatalog.js";
 import { normalizeGradeKey } from "../shared/competitionGrades.js";
 import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_PATTERN } from "../shared/registrationPhone.js";
 import { getCommonCenters, ONLINE_CENTER_CODE } from "./centers.js";
@@ -6,12 +7,6 @@ import { worksheetRows } from "./excel.js";
 const TEMPLATE_DATA_ROWS = 100;
 const FIRST_DATA_ROW = 4;
 const LOOKUP_DATA_START_ROW = FIRST_DATA_ROW + TEMPLATE_DATA_ROWS + 2;
-const DEFAULT_SCHOOLS = [
-  "AIT International School", "Aiyasiri School", "Amnuay Silpa School", "Bangkok Christian College",
-  "Bangkok Patana School", "Chulalongkorn University Demonstration School",
-  "Kasetsart University Laboratory School", "Satit Prasarnmit Demonstration School",
-  "Triam Udom Suksa School", "Other",
-];
 const FIXED_COLUMNS = [
   ["ENGLISH FIRST NAME", "firstName", true],
   ["ENGLISH LAST NAME", "lastName", true],
@@ -60,7 +55,7 @@ function columnName(index) {
   return result;
 }
 
-function createTemplateDefinition({ centerCatalog = [], competitions = [], pastPaperCatalog = [], schools = [] } = {}) {
+function createTemplateDefinition({ centerCatalog = [], competitions = [], pastPaperCatalog = [] } = {}) {
   const columns = FIXED_COLUMNS.filter(([, key]) => !["format", "centerCode"].includes(key)).map(([header, key, required]) => ({ header, key, required, kind: "field" }));
   competitions.forEach((competition) => {
     const short = competition.short || competition.name || competition.id;
@@ -77,7 +72,7 @@ function createTemplateDefinition({ centerCatalog = [], competitions = [], pastP
   const activeCenters = centerCatalog.filter((center) => center.active !== false && center.code !== ONLINE_CENTER_CODE);
   const sources = [
     { key: "gender", header: "GENDER OPTIONS", values: LISTS.gender },
-    { key: "school", header: "SCHOOL OPTIONS", values: [...new Set([...(schools.length ? schools : DEFAULT_SCHOOLS), "Other"])] },
+    { key: "school", header: "SCHOOL OPTIONS", values: FORM_SCHOOLS },
     ...competitions.flatMap((competition) => [
       { key: `apply:${competition.id}`, header: `APPLY ${competition.id}`, values: LISTS.apply },
       { key: `grade:${competition.id}`, header: `GRADE ${competition.id}`, values: competition.grades || [] },
@@ -117,7 +112,7 @@ function sheetXml(definition) {
   const lastColumn = Math.max(lastVisibleColumn, ...[...sourceColumns.values()].map((source) => source.index));
   const visibleEnd = columnName(lastVisibleColumn);
   const lastInputRow = TEMPLATE_DATA_ROWS + FIRST_DATA_ROW - 1;
-  const lastLookupRow = LOOKUP_DATA_START_ROW + Math.max(0, ...[...sourceColumns.values()].map((source) => source.values.length - 1));
+  const lastLookupRow = LOOKUP_DATA_START_ROW + Math.max(0, ...[...sourceColumns.values()].map((source) => source.values.length));
   const dimensionEnd = `${columnName(lastColumn)}${Math.max(lastInputRow, lastLookupRow)}`;
   const worksheetRows = [];
   worksheetRows.push(`<row r="1" ht="32" customHeight="1">${cellXml("A1", "OCEC · แบบฟอร์มสมัครสอบแบบกลุ่ม", 1)}</row>`);
@@ -148,7 +143,7 @@ function sheetXml(definition) {
 
   const hiddenColumns = [...sourceColumns.values()].map((source) => `<col min="${source.index + 1}" max="${source.index + 1}" width="0" hidden="1" customWidth="1"/>`).join("");
   const columnWidths = columns.map((column, index) => {
-    let width = 18;
+    let width = column.key === "school" ? 42 : 18;
     if (["ENGLISH FIRST NAME", "ENGLISH LAST NAME", "SCHOOL NAME IN ENGLISH (IF OTHER)", "EMAIL", "EXAM EMAIL", "ADDRESS LINE 1", "ADDRESS LINE 2", "DISTRICT / CITY"].includes(column.header)) width = 28;
     if (column.kind === "competition" || column.kind === "pastPaper") width = 23;
     if (column.header.startsWith("อีเมลเข้าสอบ ")) width = 28;
@@ -229,9 +224,12 @@ function createTemplateBytes(definition) {
   return zipStore(entries);
 }
 
-export function downloadSchoolTemplate({ centerCatalog = [], competitions = [], pastPaperCatalog = [], schools = [] } = {}, filename = "ocec-school-registration.xlsx") {
-  const definition = createTemplateDefinition({ centerCatalog, competitions, pastPaperCatalog, schools });
-  const bytes = createTemplateBytes(definition);
+export function schoolTemplateBytes(catalogs) {
+  return createTemplateBytes(createTemplateDefinition(catalogs));
+}
+
+export function downloadSchoolTemplate(catalogs, filename = "ocec-school-registration.xlsx") {
+  const bytes = schoolTemplateBytes(catalogs);
   const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -358,9 +356,8 @@ function parseSingleSheetWorkbook(rows, catalogs) {
     });
 
     const schoolValue = get("school");
-    const schoolCatalog = catalogs.schools?.length ? catalogs.schools : DEFAULT_SCHOOLS;
-    const schoolName = schoolCatalog.includes(schoolValue) ? schoolValue : "Other";
-    const certificateSchoolName = get("certificateSchoolName") || (schoolName === "Other" ? schoolValue : "");
+    const schoolName = FORM_SCHOOLS.includes(schoolValue) ? schoolValue : "Other";
+    const certificateSchoolName = get("certificateSchoolName") || (schoolName === "Other" && schoolValue !== "Other" ? schoolValue : "");
     if (schoolName === "Other" && !certificateSchoolName) issues.push({ sheet: "Registration", row: rowNumber, field: fields.certificateSchoolName, message: "กรอกชื่อโรงเรียนภาษาอังกฤษเมื่อเลือก Other" });
 
     return {
@@ -447,16 +444,17 @@ function parseLegacyWorkbook(workbook, catalogs) {
     const applicantId = text(row["APPLICANT ROW ID"]);
     const selected = selectionsByApplicant.get(applicantId) || [];
     const schoolValue = text(row["SCHOOL NAME"]);
-    const listedSchools = catalogs.schools?.length ? catalogs.schools : DEFAULT_SCHOOLS;
-    const school = listedSchools.includes(schoolValue) ? schoolValue : "Other";
+    const school = FORM_SCHOOLS.includes(schoolValue) ? schoolValue : "Other";
     const selectedFormats = new Set(selected.map((item) => item.format));
     const format = selectedFormats.size > 1 ? "Mixed" : selectedFormats.has("Online") ? "Online" : "Paper-Based";
     const phone = text(row.PHONE).replace(/[\s()-]/g, "");
     if (!REGISTRATION_PHONE_PATTERN.test(phone)) issues.push({ sheet: "Applicants", row: index + 2, field: "PHONE", message: REGISTRATION_PHONE_ERROR });
+    const certificateSchoolName = text(row["CERTIFICATE SCHOOL NAME"]) || (school === "Other" && schoolValue !== "Other" ? schoolValue : "");
+    if (school === "Other" && !certificateSchoolName) issues.push({ sheet: "Applicants", row: index + 2, field: "CERTIFICATE SCHOOL NAME", message: "กรอกชื่อโรงเรียนภาษาอังกฤษเมื่อเลือก Other" });
     return {
       id: `excel-applicant-${applicantId.replace(/[^a-z0-9_-]/gi, "-")}`, rowId: applicantId,
       firstName: text(row["ENGLISH FIRST NAME"]), lastName: text(row["ENGLISH LAST NAME"]), thaiFirstName: text(row["THAI FIRST NAME"]), thaiLastName: text(row["THAI LAST NAME"]),
-      gender: text(row.GENDER), dateOfBirth: text(row["DATE OF BIRTH (YYYY-MM-DD)"]), schoolName: school, certificateSchoolName: text(row["CERTIFICATE SCHOOL NAME"] || (school === "Other" ? schoolValue : "")),
+      gender: text(row.GENDER), dateOfBirth: text(row["DATE OF BIRTH (YYYY-MM-DD)"]), schoolName: school, certificateSchoolName,
       email: text(row.EMAIL), examEmail: text(row["EXAM EMAIL"]), phone, address1: text(row["ADDRESS LINE 1"]), address2: text(row["ADDRESS LINE 2"]), city: text(row["DISTRICT / CITY"]), province: text(row.PROVINCE), postalCode: text(row["POSTAL CODE"]),
       format, center: [...new Set(selected.map((item) => item.center?.name).filter(Boolean))].join(" · "),
       competitionIds: selected.map((item) => item.competition.id), formats: Object.fromEntries(selected.map((item) => [item.competition.id, item.format])), centersByCompetition: Object.fromEntries(selected.map((item) => [item.competition.id, item.center?.name || ""])), grades: Object.fromEntries(selected.map((item) => [item.competition.id, item.grade])), pastPaperIds: (papersByApplicant.get(applicantId) || []).map((item) => item.id),

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readWorkbook } from '../src/excel.js';
-import { parseSchoolWorkbook } from '../src/schoolBatchWorkbook.js';
+import readExcelFile from 'read-excel-file/node';
+import { FORM_SCHOOLS } from '../src/schoolCatalog.js';
+import { parseSchoolWorkbook, schoolTemplateBytes } from '../src/schoolBatchWorkbook.js';
 
 const catalog = {
   year: 2026,
@@ -78,4 +80,28 @@ test('paper school import rejects a center that is not offered for the selected 
   wrongCenter[18] = 'ไม่ซื้อ';
   const result = await parse(wrongCenter);
   assert.ok(result.issues.some(({ field, message }) => field.includes('ศูนย์สอบ') && /ไม่ได้เปิด/.test(message)));
+});
+
+test('Excel school dropdown lists the whole master in order and covers all 100 students', async () => {
+  const bytes = Buffer.from(schoolTemplateBytes(catalog));
+  const [{ data }] = await readExcelFile(bytes);
+  const start = data.findIndex(row => row.includes('SCHOOL OPTIONS'));
+  assert.ok(start > 0);
+  const column = data[start].indexOf('SCHOOL OPTIONS');
+  const names = data.slice(start + 1).map(row => row[column]);
+  assert.equal(names[0], 'Other');
+  assert.equal(new Set(names).size, 334);
+  assert.deepEqual(names, FORM_SCHOOLS);
+  const xml = bytes.toString('utf8');
+  assert.match(xml, /sqref="G4:G103"><formula1>\$([A-Z]+)\$107:\$\1\$440<\/formula1>/);
+});
+
+test('import distinguishes a listed school, a custom name, and incomplete Other', async () => {
+  const readSchool = name => parse(valid.map((value, i) => i === 6 ? name : value));
+  const listed = await readSchool('Yuwapat Elementary School');
+  assert.equal(listed.applicants[0].schoolName, 'Yuwapat Elementary School');
+  const custom = await readSchool('New School QA');
+  assert.equal(custom.applicants[0].schoolName, 'Other');
+  assert.equal(custom.applicants[0].certificateSchoolName, 'New School QA');
+  assert.ok((await readSchool('Other')).issues.some(issue => issue.message.includes('Other')));
 });

@@ -42,7 +42,7 @@ export async function fillApplicationStudent(page, firstName = 'Test', lastName 
   await page.getByLabel('English First Name').fill(firstName);
   await page.getByLabel('English Last Name').fill(lastName);
   await selectBirthDate(page, '2015-06-15');
-  await page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ }).selectOption('Bangkok Patana School');
+  await selectSchool(page);
   await page.getByLabel('Email / อีเมล').fill('candidate@example.test');
   await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0812345678');
   await fillApplicationContactDetails(page);
@@ -56,4 +56,11 @@ export async function fillApplicationContactDetails(page) {
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('Bangkok');
   await page.getByLabel('Province / จังหวัด').fill('Bangkok');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
+}
+
+export async function selectSchool(page) {
+  const input = page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ });
+  await input.fill('PaTaNa');
+  await page.getByRole('option', { name: 'Bangkok Patana School', exact: true }).click();
+  await expect(input).toHaveValue('Bangkok Patana School');
 }
