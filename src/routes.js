@@ -3,7 +3,7 @@ export const pageLabels = {
   "apply-heat": "สมัครสอบ",
   "apply-final": "สมัครสอบ Final",
   applications: "ใบสมัครของฉัน",
-  "school-application-group": "รายชื่อผู้สมัครผ่านโรงเรียน",
+  "school-application-group": "รายชื่อผู้สมัครแบบกลุ่ม",
   "application-detail": "รายละเอียดใบสมัคร",
   "registration-receipt": "สถานะคำขอส่งใบสมัคร",
   "lookup-choice": "ตรวจสอบ / แก้ไขใบสมัคร",

@@ -571,7 +571,8 @@ export function buildApp({
     ...submissionCandidateSchema.properties, source: { type: 'string', enum: ['self', 'guest', 'final'] }, slip: submissionSlipSchema,
     registrationDraftKey,
   } };
-  const schoolSubmissionSchema = { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants', 'slip'], properties: {
+  const schoolSubmissionSchema = { type: 'object', additionalProperties: false, required: ['source', 'applicants', 'slip'], properties: {
+    groupName: { type: 'string', maxLength: 120 },
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: submissionCandidateSchema }, slip: submissionSlipSchema,
     registrationDraftKey,
@@ -619,7 +620,8 @@ export function buildApp({
     return { draft };
   });
   app.post('/api/application-drafts', { preHandler: requireUser, schema: { body: candidateSchema } }, async (request, reply) => reply.code(201).send({ application: await createIndividualDraft(request.body, request.user.id) }));
-  app.post('/api/school-batch-drafts', { preHandler: requireUser, schema: { body: { type: 'object', additionalProperties: false, required: ['schoolName', 'source', 'applicants'], properties: {
+  app.post('/api/school-batch-drafts', { preHandler: requireUser, schema: { body: { type: 'object', additionalProperties: false, required: ['source', 'applicants'], properties: {
+    groupName: { type: 'string', maxLength: 120 },
     schoolName: { type: 'string', minLength: 1, maxLength: 255 }, source: { type: 'string', enum: ['manual', 'excel'] },
     applicants: { type: 'array', minItems: 1, maxItems: 100, items: candidateSchema },
   } } } }, async (request, reply) => reply.code(201).send({ batch: await createSchoolDraft(request.body, request.user.id, request.user.email) }));

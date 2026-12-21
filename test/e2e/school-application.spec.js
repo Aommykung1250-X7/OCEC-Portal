@@ -11,6 +11,7 @@ const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
 test('mobile Excel upload fits and school confirmation shows all recipients and one applicant at a time', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=coordinator');
+  await page.getByPlaceholder('เช่น กลุ่มคณิตศาสตร์ ป. 4').fill('Weekend Club');
   const names = ['Arin', 'Bodin', 'Chana', 'Dara', 'Erin', 'Fah', 'Grace', 'Hana', 'Iris', 'Jin'];
   const emails = names.map((name) => `${name.toLowerCase()}@example.test`);
   const headers = [
@@ -20,7 +21,7 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
     'รูปแบบสอบ HKISO [hkiso]', 'อีเมลเข้าสอบ HKISO [hkiso]',
   ];
   const rows = names.map((name, index) => [
-    name, 'Example', 'ผู้สมัคร', 'ทดสอบ', 'Female', '2015-06-15', 'Bangkok Patana School', emails[index],
+    name, 'Example', 'ผู้สมัคร', 'ทดสอบ', 'Female', '2015-06-15', index === 1 ? 'Mixed Academy' : 'Bangkok Patana School', emails[index],
     '0812345678', '123 Main Road', 'Bangkok', 'Bangkok', '10110', 'สมัคร', 'PRIMARY 2', 'Online Exam', emails[index],
   ]);
   const workbook = await writeExcelFile([headers, ...rows].map((row) => row.map((value) => ({ value }))), { sheet: 'Registration' }).toBuffer();
@@ -57,6 +58,8 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   await expect(picker.locator('option')).toHaveCount(10);
   await picker.selectOption({ label: 'Bodin Example' });
   await expect(page.locator('.detail-summary h2')).toHaveText('Bodin Example');
+  await expect(page.getByText('ชื่อกลุ่ม · Weekend Club')).toBeVisible();
+  await expect(page.locator('.detail-info-grid')).toContainText('Mixed Academy');
   await expect(page.locator('.detail-info-grid')).toContainText('bodin@example.test');
   await expect(page.locator('.detail-info-grid')).not.toContainText('arin@example.test');
   const notice = await page.getByText('สถานะ: บันทึกใบสมัคร', { exact: true }).boundingBox();
@@ -68,6 +71,36 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   expect(await completeMockSubmissionEmails(batch.applicationIds)).toBe(10);
   await expect(recipients.getByText('ส่งแล้ว', { exact: true })).toHaveCount(10, { timeout: 10000 });
   await expect(page.locator('.detail-summary h2')).toHaveText('Bodin Example');
+  await page.goto('/applications');
+  const card = page.locator('.school-application-card').filter({ hasText: 'Weekend Club' });
+  await expect(card).toContainText('2 โรงเรียน');
+  await expect(card).toContainText('ยอดทั้งกลุ่ม');
+  await card.click();
+  await expect(page.locator('.school-application-table tr').filter({ hasText: 'Bodin Example' })).toContainText('Mixed Academy');
+});
+
+test('copy previous school handles listed and custom names without linking students', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
+  const copy = page.getByRole('button', { name: 'ใช้โรงเรียนเดียวกับคนก่อนหน้า' });
+  const add = page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' });
+  const school = page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ });
+  const custom = page.getByPlaceholder('พิมพ์ชื่อโรงเรียนที่นี่');
+  await expect(school).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await school.selectOption('Bangkok Patana School');
+  await add.click();
+  await copy.click();
+  await expect(school).toHaveValue('Bangkok Patana School');
+  await school.selectOption('Other');
+  await custom.fill('Custom Academy');
+  await add.click();
+  await copy.click();
+  await expect(custom).toHaveValue('Custom Academy');
+  await custom.fill('Third School');
+  await page.locator('.school-applicant-tab').nth(1).click();
+  await expect(custom).toHaveValue('Custom Academy');
+  await page.locator('.school-applicant-tab').first().click();
+  await expect(school).toHaveValue('Bangkok Patana School');
 });
 
 test('adding a school applicant keeps the scroll position and deletion confirms only for filled entries', async ({ page }) => {
@@ -112,7 +145,7 @@ test('adding a school applicant keeps the scroll position and deletion confirms 
 test('school application remains usable with long Thai validation text at mobile and desktop widths', async ({ page }) => {
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   await selectApplicationSource(page, 'school');
-  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
   await page.getByLabel('English First Name').fill('ก'.repeat(120));
   await nextApplicationStep(page);
   await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
@@ -141,7 +174,7 @@ test('school application keeps applicant changes across steps and submits the re
     await route.fulfill({ response, json: { ...catalog, pastPapers: [{ id: 'school-test-paper', group: 'Test Papers', title: 'Test Past Paper', detail: 'Browser fixture', price: 250, active: true }] } });
   });
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
-  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
 
   const applicantTabs = page.locator('.school-applicant-tab');
   await expect(applicantTabs).toHaveCount(1);

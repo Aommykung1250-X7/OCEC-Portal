@@ -50,7 +50,7 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   await card.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   const panel = card.locator('.pc-card-verify-panel');
   await expect(panel).toBeVisible();
-  await panel.getByRole('tab', { name: 'สมัครผ่านโรงเรียน' }).click();
+  await panel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
   await panel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
   await panel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
   await expect(panel.getByText('ยืนยันหมายเลขโทรศัพท์แล้ว')).toBeVisible();
@@ -256,7 +256,7 @@ test('OAuth cancellation allows verification retry', async ({ page }) => {
   const card = page.locator('.pc-result-individual-card');
   await card.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   const panel = card.locator('.pc-card-verify-panel');
-  await panel.getByRole('tab', { name: 'สมัครผ่านโรงเรียน' }).click();
+  await panel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
   await panel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
   await panel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
   await expect(panel.getByText('ยืนยันหมายเลขโทรศัพท์แล้ว')).toBeVisible();
@@ -268,7 +268,7 @@ test('OAuth cancellation allows verification retry', async ({ page }) => {
   const retryCard = page.locator('.pc-result-individual-card');
   await retryCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
   const retryPanel = retryCard.locator('.pc-card-verify-panel');
-  await retryPanel.getByRole('tab', { name: 'สมัครผ่านโรงเรียน' }).click();
+  await retryPanel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
   await retryPanel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
   await retryPanel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
   await retryPanel.getByRole('button', { name: 'เข้าสู่ระบบ Google แล้วสมัคร' }).click();

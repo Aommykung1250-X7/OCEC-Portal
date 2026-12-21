@@ -153,7 +153,7 @@ test('pending school application explains why a confirmed shared slip cannot be 
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(`/portal-admin/applications/${fixture.id}`)}&testPersona=admin`);
   const drawer = page.locator('.review-detail');
   await expect(drawer.locator('.person h3 + span')).toHaveText(new RegExp(`^OC-\\d{4}-${fixture.id.toUpperCase()}$`));
-  await expect(drawer).toContainText('สลิปร่วมของโรงเรียนยืนยันแล้ว');
+  await expect(drawer).toContainText('สลิปร่วมของกลุ่มยืนยันแล้ว');
   await expect(drawer.getByRole('button', { name: 'แจ้งปัญหา', exact: true })).toHaveCount(0);
   await expect(drawer.getByRole('button', { name: 'ยืนยันสลิป' })).toBeEnabled();
 });

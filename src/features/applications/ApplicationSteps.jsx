@@ -108,7 +108,7 @@ export function ApplicationStepActions({ onBack, disabled = false, submitting = 
 
 const sourceOptions = [
   { value: "self", icon: "user", title: "สมัครแบบบุคคล", description: "สมัครสำหรับผู้เข้าสอบ 1 คน" },
-  { value: "school", icon: "building", title: "สมัครผ่านโรงเรียน", description: "เพิ่มผู้เข้าสอบหลายคน หรือนำเข้ารายชื่อจาก Excel" },
+  { value: "school", icon: "users", title: "สมัครแบบกลุ่ม", description: "สมัครร่วมกันได้หลายโรงเรียน กรอกทีละคนหรือนำเข้าจาก Excel" },
 ];
 
 export function ApplicationSourceStep({ value, onChange, onNext }) {

@@ -33,6 +33,8 @@ export function applicationValuesFrom26(values, title = '') {
   if (/^\d{4}-\d{2}-\d{2}T/.test(row[0]) && Number.isFinite(Date.parse(row[0]))) {
     row[0] = bangkok.format(new Date(row[0])).replaceAll('-', '/') + ' น.';
   }
+  if (row[11] === 'school') row[11] = 'สมัครแบบกลุ่ม';
+  if (['self', 'guest'].includes(row[11])) row[11] = 'สมัครรายบุคคล';
   const round = /\b(FINAL[ _-]*X|FINAL|HEAT)\b/i.exec(title) || /\b(FINAL[ _-]*X|FINAL|HEAT)\b/i.exec(row[13]);
   if (round && row[13]) row[13] = round[1].toUpperCase().replace(/^FINAL[ _-]*X$/, 'FINAL X');
   row[19] = String(row[19]).split(' | ').join('\n');

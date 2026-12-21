@@ -204,7 +204,7 @@ test('applications list and review share the new table design, hand off pending 
   await page.getByRole('button', { name: 'เปิดเมนู' }).click();
   await sidebar.getByRole('link', { name: 'ตรวจใบสมัคร', exact: true }).click();
   await expect(page).toHaveURL(/\/portal-admin\/review$/);
-  await sourceSelect.selectOption('โรงเรียน');
+  await sourceSelect.selectOption('กลุ่ม');
   await expect(records).toContainText(schoolPending.name);
   await expect(records).not.toContainText(schoolConfirmed.name);
   await expectNoHorizontalOverflow(page);

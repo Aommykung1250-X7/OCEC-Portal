@@ -169,7 +169,7 @@ test('individual application shows one poster before selected Paper-Based center
 test('school application poster follows the active applicant’s Paper-Based selections', async ({ page }) => {
   await signIn(page, 'candidate', '/apply');
   await selectApplicationSource(page, 'school');
-  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
   await fillApplicationStudent(page, 'Ada');
   await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
   await fillApplicationStudent(page, 'Grace');

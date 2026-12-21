@@ -196,7 +196,7 @@ test('Heat resumes the chosen school form after Google sign-in', async ({ page }
   await login.click();
   expect(new URL((await signInRequest).url()).searchParams.get('returnTo')).toBe('/apply?registration=school');
 
-  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบโรงเรียน', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม', exact: true })).toBeVisible();
   await expect(page.getByText('นำเข้ารายชื่อจาก Excel')).toBeVisible();
   await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toHaveCount(0);
 });

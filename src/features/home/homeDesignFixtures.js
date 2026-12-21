@@ -12,10 +12,10 @@ export function createHomeDemoApplications(profile, examCatalog) {
     if(!exam)return [];
     const [firstName,lastName]=candidate.split(' ');
     const phone='080000'+phoneLast4;
-    const school=source==='school'?'OCEC Sample School':'Sample Academy';
+    const school=source==='school' && candidate.startsWith('Pimchanok')?'OCEC Sample School':'Sample Academy';
     return [{id,candidate,status,source,school,year:exam.year,kind:'Heat',roundType:'HEAT',exam:exam.title,
       nameParts:{firstName,lastName}, contactEmail:profile.email,phone,phoneLast4,
-      owner:source==='self'?'candidate':'coordinator',batchId:source==='school'?'DEMO-SCHOOL-001':null,
+      owner:source==='self'?'candidate':'coordinator',groupName:source==='school'?'OCEC Sample Group':'',batchId:source==='school'?'DEMO-SCHOOL-001':null,
       submitted:new Date().toISOString(),editDeadline:deadline,canEdit:status==='confirmed',
       grade:'PRIMARY 3',format:'Online Exam',examEmail:profile.email,center:'Online',
       registrationFee:655,totalPayment:655,invoiceTotal:source==='school'?1310:655,pastPapers:[],pastPapersTotal:0,

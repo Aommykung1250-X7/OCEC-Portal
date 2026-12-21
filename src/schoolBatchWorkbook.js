@@ -120,7 +120,7 @@ function sheetXml(definition) {
   const lastLookupRow = LOOKUP_DATA_START_ROW + Math.max(0, ...[...sourceColumns.values()].map((source) => source.values.length - 1));
   const dimensionEnd = `${columnName(lastColumn)}${Math.max(lastInputRow, lastLookupRow)}`;
   const worksheetRows = [];
-  worksheetRows.push(`<row r="1" ht="32" customHeight="1">${cellXml("A1", "OCEC · แบบฟอร์มสมัครสอบสำหรับโรงเรียน", 1)}</row>`);
+  worksheetRows.push(`<row r="1" ht="32" customHeight="1">${cellXml("A1", "OCEC · แบบฟอร์มสมัครสอบแบบกลุ่ม", 1)}</row>`);
   worksheetRows.push(`<row r="2" ht="38" customHeight="1">${cellXml("A2", "หนึ่งแถวต่อผู้เข้าสอบ · โปรดเลือกรายการสอบ ระดับชั้น รูปแบบสอบ และศูนย์สอบแยกตามวิชา · สามารถใช้อีเมลเข้าสอบร่วมกันได้ หรือระบุอีเมลแยกในคอลัมน์ของแต่ละรายการ · เว้นช่องข้อสอบเก่าหากไม่ประสงค์ซื้อ", 2)}</row>`);
   worksheetRows.push(`<row r="3">${columns.map((column, index) => cellXml(`${columnName(index)}3`, `${column.header}${column.required ? " *" : ""}`, 3)).join("")}</row>`);
   for (let row = FIRST_DATA_ROW; row < FIRST_DATA_ROW + TEMPLATE_DATA_ROWS; row += 1) worksheetRows.push(`<row r="${row}"/>`);
@@ -262,7 +262,7 @@ function parseCenterCode(value, centerCatalog) {
 function recordsFromSingleSheet(rows) {
   const canonicalHeader = (cell) => text(cell).replace(/\s*\*$/, "").toUpperCase();
   const headerIndex = rows.findIndex((row) => row?.some((cell) => canonicalHeader(cell) === "ENGLISH FIRST NAME") && row?.some((cell) => canonicalHeader(cell).startsWith("EXAM FORMAT") || canonicalHeader(cell).startsWith("สมัคร ")));
-  if (headerIndex < 0) return { headers: [], records: [], headerIndex, issues: [{ sheet: "Registration", row: 1, field: "", message: "ไม่พบหัวตารางเทมเพลตสมัครโรงเรียน" }] };
+  if (headerIndex < 0) return { headers: [], records: [], headerIndex, issues: [{ sheet: "Registration", row: 1, field: "", message: "ไม่พบหัวตารางเทมเพลตสมัครแบบกลุ่ม" }] };
   // Lookup lists for dropdowns live in hidden columns without headers. Ignore those
   // columns so their values cannot be mistaken for extra applicant rows.
   const headerColumns = rows[headerIndex]

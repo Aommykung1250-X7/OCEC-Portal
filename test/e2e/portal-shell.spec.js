@@ -115,7 +115,7 @@ test('homepage actions open the application and status routes', async ({ page })
   await expect(page).toHaveURL(/\/apply$/);
   await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('radio', { name: /สมัครผ่านโรงเรียน/ }).check();
+  await page.getByRole('radio', { name: /สมัครแบบกลุ่ม/ }).check();
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบเพื่อกรอกข้อมูลผู้สมัคร' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible();

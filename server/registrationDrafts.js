@@ -38,6 +38,7 @@ export function registrationDraftBody(photoSchema, schoolPhotoSchema = photoSche
           }),
         },
         schoolBatch: object({
+          groupName: { type: 'string', maxLength: 120 },
           applicants: { type: 'array', minItems: 1, maxItems: 100, items: { ...object({ ...studentFields, id: fieldText, certificatePhoto: schoolPhoto }), required: ['id'] } },
           activeId: fieldText, source: { type: 'string', enum: ['manual', 'excel'] }, marketingConsent: { type: 'boolean' },
         }),

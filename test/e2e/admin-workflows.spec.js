@@ -239,13 +239,13 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   const rejectResponse = await page.request.patch(`/api/admin/applications/${rejected.id}/review`, { data: { decision: 'reject', reason: 'Test rejection' } });
   expect(rejectResponse.ok()).toBeTruthy();
   await page.reload();
+  await page.getByLabel('ปีการศึกษา', { exact: true }).selectOption({ label: 'ปี 2026' });
   await expect(page.locator('.admin-mock-table-wrap')).toContainText(fixture.name);
   await expect(page.locator('.admin-mock-table-wrap')).toContainText(pending.name);
   await expect(page.locator('.admin-mock-table-wrap')).not.toContainText(rejected.name);
   const filters = page.locator('.admin-mock-filters');
   await expect(filters.getByText('โรงเรียน')).toHaveCount(0);
   await expect(filters.getByLabel('ปีการศึกษา')).toHaveCount(0);
-  await page.getByLabel('ปีการศึกษา', { exact: true }).selectOption({ label: 'ปี 2026' });
   await filters.getByLabel('รายการสอบ', { exact: true }).selectOption('BBB');
   await filters.getByLabel('ระดับชั้น', { exact: true }).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -274,6 +274,7 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
   const fixture = await createPastPaperFixture();
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/mock-papers')}&testPersona=admin`);
   await page.getByRole('tab', { name: /รายการซื้อข้อสอบเก่า/ }).click();
+  await page.getByLabel('ปีการศึกษา', { exact: true }).selectOption({ label: 'ปี 2026' });
   await page.getByPlaceholder('ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า').fill(fixture.firstName);
   await expect(page.locator('.admin-mock-table-wrap tbody tr')).toHaveCount(1);
   const downloadPromise = page.waitForEvent('download');

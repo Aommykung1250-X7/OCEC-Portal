@@ -42,16 +42,16 @@ const slipReceived = (school) => slipReplacedEmail({
 });
 const messages = [
   ['heat-individual', 'สรุปใบสมัคร HEAT แบบบุคคล', registrationEmail(individualHeat, { testMode })],
-  ['heat-school', 'สรุปใบสมัคร HEAT ผ่านโรงเรียน', registrationEmail(sample, { testMode, schoolBatchName })],
+  ['heat-school', 'สรุปใบสมัคร HEAT แบบกลุ่ม', registrationEmail(sample, { testMode, schoolBatchName })],
   ['final', 'สรุปใบสมัคร FINAL', registrationEmail(finalSample('FINAL'), { testMode })],
   ['final-x', 'สรุปใบสมัคร FINAL X', registrationEmail(finalSample('FINAL X'), { testMode })],
   ...(!options.includes('--summaries-only') ? [
     ['approval', 'ใบสมัครได้รับการอนุมัติ', registrationEmail(sample, { testMode, approved: true })],
     ['rejection', 'แจ้งผลการพิจารณาใบสมัครสอบ', registrationEmail(sample, { testMode, rejectedApplication: true, rejectedReason: 'ตัวอย่างเหตุผลสำหรับทดสอบ' })],
     ['slip-issue-individual', 'กรุณาแก้ไขสลิปชำระเงิน (บุคคล)', slipIssue('')],
-    ['slip-issue-school', 'กรุณาแก้ไขสลิปชำระเงิน (โรงเรียน)', slipIssue(schoolBatchName)],
+    ['slip-issue-school', 'กรุณาแก้ไขสลิปชำระเงิน (กลุ่ม)', slipIssue(schoolBatchName)],
     ['slip-received-individual', 'ได้รับสลิปใหม่แล้ว (บุคคล)', slipReceived('')],
-    ['slip-received-school', 'ได้รับสลิปใหม่แล้ว (โรงเรียน)', slipReceived(schoolBatchName)],
+    ['slip-received-school', 'ได้รับสลิปใหม่แล้ว (กลุ่ม)', slipReceived(schoolBatchName)],
     ['admin-edit', `แก้ไขจากแอดมิน · ${adminEditedAt}`, registrationEmail(changed, { testMode, adminEditedAt })],
   ] : []),
 ].map(([name, heading, { text, html }]) => ({

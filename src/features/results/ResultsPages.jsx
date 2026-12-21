@@ -393,7 +393,7 @@ export function PublicResultsPage({
             setVerifyMode("account");
             setVerifyError("");
             setVerifyNotice(
-              `บัญชี Google ที่เข้าสู่ระบบอยู่ (${authProfile.email}) ไม่มีสิทธิ์เข้าถึงใบสมัครต้นทางของผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครผ่านโรงเรียนด้วยเลข 4 ตัวท้ายของหมายเลขโทรศัพท์`,
+              `บัญชี Google ที่เข้าสู่ระบบอยู่ (${authProfile.email}) ไม่มีสิทธิ์เข้าถึงใบสมัครต้นทางของผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่มด้วยเลข 4 ตัวท้ายของหมายเลขโทรศัพท์`,
             );
           }
         }
@@ -476,7 +476,7 @@ export function PublicResultsPage({
         setVerifyTargetRoundId(targetRoundId);
         setVerifyMode("account");
         setVerifyNotice(
-          `บัญชีที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่พบสิทธิ์สำหรับผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครผ่านโรงเรียน`,
+          `บัญชีที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่พบสิทธิ์สำหรับผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่ม`,
         );
       } catch (error) {
         setVerifyCard(item);
@@ -881,7 +881,7 @@ export function PublicResultsPage({
                               className={`pc-card-verify-tab${verifyMode === "school" ? " is-active" : ""}`}
                               onClick={() => { setVerifyMode("school"); setVerifyError(""); }}
                             >
-                              สมัครผ่านโรงเรียน
+                              สมัครแบบกลุ่ม
                             </button>
                           </div>
 
@@ -946,7 +946,7 @@ export function PublicResultsPage({
                               ) : (
                                 <form className="pc-card-verify-form" onSubmit={(event) => handleSchoolVerify(event, item, verifyTargetRoundId || chosenTargetRoundId)}>
                                   <p className="pc-card-verify-desc">
-                                    สำหรับผู้สมัครที่โรงเรียนยื่นใบสมัครให้ในรอบก่อนหน้า กรุณากรอกเลข 4 ตัวท้ายของหมายเลขโทรศัพท์ที่ใช้สมัครเพื่อยืนยันตัวตน
+                                    สำหรับผู้สมัครแบบกลุ่มในรอบก่อนหน้า กรุณากรอกเลข 4 ตัวท้ายของหมายเลขโทรศัพท์ที่ใช้สมัครเพื่อยืนยันตัวตน
                                   </p>
                                   <Field label="เลข 4 ตัวท้ายของหมายเลขโทรศัพท์" required>
                                     <input
@@ -1021,7 +1021,7 @@ export function PublicResultsPage({
                 <span>03</span>
                 <div>
                   <strong>ยืนยันสิทธิ์และส่งใบสมัคร</strong>
-                  <small>เข้าสู่ระบบ Google (หรือยืนยันเลข 4 ตัวท้ายสำหรับผู้สมัครผ่านโรงเรียน) แล้วตรวจสอบข้อมูลและเลือกระดับชั้นรอบใหม่</small>
+                  <small>เข้าสู่ระบบ Google (หรือยืนยันเลข 4 ตัวท้ายสำหรับผู้สมัครแบบกลุ่ม) แล้วตรวจสอบข้อมูลและเลือกระดับชั้นรอบใหม่</small>
                 </div>
               </li>
             </ol>

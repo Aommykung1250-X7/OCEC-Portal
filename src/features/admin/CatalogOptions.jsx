@@ -65,7 +65,7 @@ export function CatalogOptions({
         <div className="grid min-w-0 gap-4">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div className={`rounded-xl border p-3 text-xs ${selectedHeatAccount ? "border-[#c9d8f5] bg-[#f5f8ff] text-[#1e3570]" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-              <strong className="block text-[11px] uppercase tracking-wide text-[#5a6782]">บัญชีฟอร์ม Heat (รายบุคคล + โรงเรียน)</strong>
+              <strong className="block text-[11px] uppercase tracking-wide text-[#5a6782]">บัญชีฟอร์ม Heat (รายบุคคล + กลุ่ม)</strong>
               <span className="mt-1 block text-sm font-semibold text-[#0f1b44]">
                 {selectedHeatAccount ? `${selectedHeatAccount.bankName} · ${selectedHeatAccount.accountNumber}` : "ยังไม่ได้เลือกบัญชีสำหรับฟอร์ม Heat"}
               </span>

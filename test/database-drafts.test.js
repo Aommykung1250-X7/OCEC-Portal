@@ -881,11 +881,13 @@ if (!testUrl) {
 
   test('school draft totals all applicants while retaining one application per person', async () => {
     const batch = await createSchoolDraft({
-      schoolName: 'Test School', source: 'excel',
+      groupName: '  ', source: 'excel',
       applicants: [candidate('SchoolA'), candidate('SchoolB')],
     }, ownerId, `coordinator-${runId}@example.test`);
     assert.equal(batch.applicationIds.length, 2);
     assert.equal(batch.total, 2010);
+    const group = (await getPool().query('SELECT group_name FROM school_batches WHERE id=$1', [batch.id])).rows[0];
+    assert.equal(group.group_name, 'กลุ่มผู้สมัคร #' + batch.id.slice(0,8).toUpperCase());
     const result = await getPool().query('SELECT count(*)::integer AS n FROM applications WHERE school_batch_id=$1', [batch.id]);
     assert.equal(result.rows[0].n, 2);
   });
@@ -940,15 +942,41 @@ if (!testUrl) {
   test('invalid school batch rolls back previously inserted applicants and batch', async () => {
     const valid = candidate('RollbackA');
     const wrongSchool = candidate('RollbackB');
-    wrongSchool.applicant.schoolName = 'Different School';
+    wrongSchool.applicant.schoolName = '  ';
     const before = await getPool().query('SELECT count(*)::integer AS n FROM school_batches WHERE coordinator_user_id=$1', [ownerId]);
     await assert.rejects(createSchoolDraft({
       schoolName: 'Test School', source: 'excel', applicants: [valid, wrongSchool],
-    }, ownerId, `coordinator-${runId}@example.test`), /School name must be the same/);
+    }, ownerId, `coordinator-${runId}@example.test`), /กรุณาระบุโรงเรียน/);
     const after = await getPool().query('SELECT count(*)::integer AS n FROM school_batches WHERE coordinator_user_id=$1', [ownerId]);
     assert.equal(after.rows[0].n, before.rows[0].n);
     const applicant = await getPool().query('SELECT count(*)::integer AS n FROM applicants WHERE first_name_en=$1', [valid.applicant.firstNameEn]);
     assert.equal(applicant.rows[0].n, 0);
+  });
+
+  test('mixed group edits preserve sibling school, version, duplicate key and shared total', async () => {
+    const first = candidate('MixedFirst');
+    const second = candidate('MixedSecond');
+    second.applicant.schoolName = 'Second Academy';
+    const batch = await createSchoolDraft({ groupName: '  Study Club ', source: 'manual', applicants: [first,second] }, ownerId, 'group@example.test');
+    const [id, sibling] = batch.applicationIds;
+    await getPool().query("UPDATE applications SET status='approved',approved_at=now() WHERE school_batch_id=$1", [batch.id]);
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'");
+    const state = async (key) => (await getPool().query(`SELECT ap.school_name, a.version, ai.duplicate_key, sb.group_name, sb.total_satang
+      FROM applications a JOIN applicants ap ON ap.id=a.applicant_id JOIN application_items ai ON ai.application_id=a.id
+      JOIN school_batches sb ON sb.id=a.school_batch_id WHERE a.id=$1`, [key])).rows[0];
+    const before = await state(sibling);
+    assert.equal(before.school_name, 'Second Academy');
+    assert.equal(before.group_name, 'Study Club');
+    await updateOwnedApplicationProfile(id, { ...first.applicant, schoolName: 'New School', address: {} }, ownerId);
+    assert.equal((await state(id)).school_name, 'New School');
+    assert.deepEqual(await state(sibling), before);
+    const item = (await getPool().query('SELECT id FROM application_items WHERE application_id=$1', [id])).rows[0];
+    await updateAdminApplication(id, {
+      profile: { ...first.applicant, schoolName: 'Admin School' },
+      items: [{ applicationItemId: item.id, ...first.items[0] }],
+    }, adminId);
+    assert.equal((await state(id)).school_name, 'Admin School');
+    assert.deepEqual(await state(sibling), before);
   });
 
   test('approved owner can edit profile with audit and Sheets job; pending and other owners cannot', async () => {

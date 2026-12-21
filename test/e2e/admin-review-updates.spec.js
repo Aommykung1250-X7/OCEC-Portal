@@ -132,8 +132,9 @@ test('new individual and school submissions update the open review list and coun
   await expectReviewState([individual]);
 
   const applicants = [candidate(`LiveSchoolA${suffix}`), candidate(`LiveSchoolB${suffix}`)];
+  applicants[1].applicant.schoolName = 'Another School';
   const schoolResponse = await submitRegistration(request, '/api/school-batches/submit',
-    { schoolName, source: 'manual', applicants });
+    { groupName: schoolName, source: 'manual', applicants });
   expect(schoolResponse.status(), await schoolResponse.text()).toBe(201);
   await expectReviewState([individual, ...applicants]);
 });
@@ -213,6 +214,10 @@ test('rejected individual and shared-slip school applications leave pending coun
     const person = i === 0 ? individual : applicants[0];
     await search.fill(person.applicant.firstNameEn);
     await search.press('Enter');
+    await expect(page).toHaveURL(/\/portal-admin\/registrations$/);
+    await expect(search).toHaveValue(person.applicant.firstNameEn);
+    await expect(page.locator('.records .who')).toHaveCount(1);
+    await expect(page.locator('.records .who')).toContainText(person.applicant.firstNameEn);
     await page.locator('.records .who').click();
     await page.getByRole('button', { name: 'ปฏิเสธ', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'ปฏิเสธใบสมัคร' });
@@ -265,7 +270,7 @@ test('rejected individual and shared-slip school applications leave pending coun
   const sourceFilter = page.getByLabel('ประเภท', { exact: true });
   for (const [sourceLabel, person] of [
     ['รายบุคคล', individual],
-    ['โรงเรียน', applicants[0]],
+    ['กลุ่ม', applicants[0]],
   ]) {
     await sourceFilter.selectOption(sourceLabel);
     const rows = page.locator('.records tbody tr');

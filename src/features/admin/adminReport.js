@@ -1,7 +1,7 @@
 import { formatGregorianCompetitionYear } from '../../competitionDisplay.js';
 
 export const states = { confirmed: 'ยืนยันแล้ว', pending: 'รอตรวจสลิป', issue: 'สลิปมีปัญหา', rejected: 'ไม่อนุมัติ' };
-export const sources = ['รายบุคคล', 'โรงเรียน'];
+export const sources = ['รายบุคคล', 'กลุ่ม'];
 export const clearFilters = { status: 'all', exam: 'all', source: 'all', round: 'all', day: null, query: '' };
 export const fmt = value => value.toLocaleString('th-TH');
 const logos = import.meta.glob('../home/exam-logos/*.png', { eager: true, import: 'default' });
@@ -44,7 +44,7 @@ export function reportRow(item) {
     day: Number.isFinite(time) ? dayOf(Date.now()) - dayOf(time) : null,
     time: Number.isFinite(time) ? clock.format(time) : '',
     search: [code, item.candidate, [item.studentInformation?.thaiFirstName, item.studentInformation?.thaiLastName].filter(Boolean).join(" "),
-      item.contactEmail, item.phone, item.studentInformation?.phone, item.batchId,
+      item.contactEmail, item.phone, item.studentInformation?.phone, item.batchId, item.groupName,
       item.school, item.heatId, item.finalId, ...numbers].filter(Boolean).join(' ').toLowerCase(),
     original: item,
   };
@@ -64,7 +64,7 @@ export function exportApplications(applications) {
     return '"' + safe.replaceAll('"', '""') + '"';
   };
   const rows = applications.map(({ original: item }) => [
-    item.id, item.candidate, item.school, item.exam, item.year, item.submitted, item.status, item.totalPayment, item.roundType, item.competitions.map(c => c.examNumber).filter(Boolean).join(", "), item.source, item.slipIssue,
+    item.id, item.candidate, item.school, item.exam, item.year, item.submitted, item.status, item.totalPayment, item.roundType, item.competitions.map(c => c.examNumber).filter(Boolean).join(", "), sources[item.source === 'school' ? 1 : 0], item.slipIssue,
   ]);
   const headers = ["เลขที่ใบสมัคร", "ชื่อ", "โรงเรียน", "รายการสอบ", "ปี", "วันที่สมัคร", "สถานะ", "ยอดชำระ", "รอบสอบ", "เลขประจำตัวสอบ", "ประเภท", "ปัญหาสลิป"];
   const csv = [headers, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");

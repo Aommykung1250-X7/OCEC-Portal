@@ -110,12 +110,18 @@ function getSchoolApplicationGroups(applications) {
   applications.filter((application) => application.source === "school" && application.batchId).forEach((application) => {
     (application.competitions || []).forEach((competition) => {
       const key = `${application.batchId}:${competition.roundId || `${competition.id}:${competition.roundType}:${application.year}`}`;
-      const group = schoolGroups.get(key) || { key, batchId: application.batchId, school: application.school, competition, year: application.year, rows: [] };
+      const group = schoolGroups.get(key) || { key, batchId: application.batchId, name: application.groupName || application.school, competition, year: application.year, rows: [] };
       group.rows.push({ application, competition });
       schoolGroups.set(key, group);
     });
   });
-  return [...schoolGroups.values()];
+  return [...schoolGroups.values()].map((group) => {
+    const schools = [...new Set(group.rows.map(({ application }) => application.school?.trim()).filter(Boolean))];
+    const school = schools.length > 1 ? `${schools.length} โรงเรียน` : schools[0];
+    const total = group.rows[0].application.invoiceTotal;
+    const summary = [group.name, school !== group.name && school, total != null && `ยอดทั้งกลุ่ม ฿${Number(total).toLocaleString()}`].filter(Boolean).join(" · ");
+    return { ...group, summary };
+  });
 }
 
 export function SchoolApplicationGroupPage({ applications, groupKey, navigate }) {
@@ -143,16 +149,16 @@ export function SchoolApplicationGroupPage({ applications, groupKey, navigate })
       <div className="pc-results-container">
         <header className="pc-results-header pc-service-header-row">
           <div>
-            <p className="pc-results-eyebrow">สมัครผ่านโรงเรียน · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</p>
+            <p className="pc-results-eyebrow">สมัครแบบกลุ่ม · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</p>
             <h1>{groupTitle(group)}</h1>
-            <p className="pc-results-lead">{group.school || "ไม่ระบุโรงเรียน"} · ผู้สมัคร {group.rows.length} คน</p>
+            <p className="pc-results-lead">{group.summary} · ผู้สมัคร {group.rows.length} คน</p>
           </div>
           <button type="button" className="pc-service-outline-btn" onClick={() => navigate("applications")}>
             <Icon name="arrow" size={15} className="pc-icon-flip" />
             <span>กลับไปยังใบสมัครของฉัน</span>
           </button>
         </header>
-        <section className="pc-results-card surface school-application-detail" aria-label="รายชื่อผู้สมัครผ่านโรงเรียน">
+        <section className="pc-results-card surface school-application-detail" aria-label="รายชื่อผู้สมัครแบบกลุ่ม">
           <div className="school-application-detail-heading">
             <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
             <div><strong>รายชื่อผู้สมัคร</strong><small>{group.competition.short} · {EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} · {group.rows.length} คน</small></div>
@@ -163,7 +169,7 @@ export function SchoolApplicationGroupPage({ applications, groupKey, navigate })
               <tbody>{group.rows.map(({ application, competition }) => (
                 <tr key={`${application.id}:${competition.applicationItemId || competition.id}`}>
                   <td data-label="เลขประจำตัวสอบ"><strong className="mono-number">{competition.examNumber || "รอจัดสรรเลขประจำตัวสอบ"}</strong></td>
-                  <td data-label="ชื่อผู้สมัคร"><strong>{application.candidate}</strong></td>
+                  <td data-label="ชื่อผู้สมัคร"><strong>{application.candidate}</strong><small className="block">{application.school}</small></td>
                   <td data-label="ระดับชั้น">{competition.grade || "—"}</td>
                   <td data-label="หมายเลขโทรศัพท์">{getApplicationPhone(application) || "—"}</td>
                   <td data-label="สถานะ"><StatusBadge status={application.status} /></td>
@@ -213,12 +219,12 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
         </div>
         <div className="pc-apps-grid grid grid-cols-1 gap-4 min-[760px]:grid-cols-2">
           {visibleSchoolGroups.map((group) => (
-            <button type="button" className="school-application-card" key={group.key} onClick={() => navigate("school-application-group", group.key)} aria-label={`ดูผู้สมัคร ${group.competition.name || group.competition.short} รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} โรงเรียน ${group.school} ${group.rows.length} คน`}>
+            <button type="button" className="school-application-card" key={group.key} onClick={() => navigate("school-application-group", group.key)} aria-label={`ดูผู้สมัคร ${group.competition.name || group.competition.short} รอบ ${EXAM_ROUND_LABELS[group.competition.roundType] || "HEAT"} ${group.summary} ${group.rows.length} คน`}>
               <span className="school-application-card-summary">
                 <span className="school-application-card-icon"><Icon name="users" size={23} /></span>
-                <span className="school-application-card-heading"><small>สมัครผ่านโรงเรียน · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</small><strong>{group.competition.name || group.competition.short}</strong><span>{groupTitle(group)}</span></span>
+                <span className="school-application-card-heading"><small>สมัครแบบกลุ่ม · ปีการศึกษา {formatGregorianCompetitionYear(group.year)}</small><strong>{group.competition.name || group.competition.short}</strong><span>{groupTitle(group)}</span></span>
                 <span className="school-application-card-count"><strong>{group.rows.length}</strong><small>คน</small></span>
-                <span className="school-application-card-school"><Icon name="building" size={17} /><span>{group.school || "ไม่ระบุโรงเรียน"}</span></span>
+                <span className="school-application-card-school"><Icon name="building" size={17} /><span>{group.summary}</span></span>
                 <span className="school-application-card-action">ดูรายชื่อ <Icon name="arrow" size={15} /></span>
               </span>
             </button>
@@ -613,6 +619,7 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
         </header>
         <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-[18px] max-[960px]:grid-cols-1">
           <div className="grid gap-4">
+            {application.groupName && <p className="break-words">ชื่อกลุ่ม · {application.groupName}</p>}
             {schoolApplicants.length ? pendingNotice : null}
             {schoolApplicants.length > 1 ? (
               <Field label="เลือกผู้เข้าสอบ" className="pc-results-card p-4">

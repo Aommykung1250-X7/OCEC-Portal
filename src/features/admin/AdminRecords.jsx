@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, GraduationCap, School, Search, SlidersHorizontal, UserRound, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, GraduationCap, Users, Search, SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { clearFilters, date, fmt, sources, states } from './adminReport.js';
 
 export function Dialog({ title, close, children, side = false, menu = false }) {
@@ -163,7 +163,7 @@ export function Applications({
           <Choose
             label="ประเภท"
             value={filters.source}
-            values={{ all: 'ทุกประเภท', รายบุคคล: 'รายบุคคล', โรงเรียน: 'โรงเรียน' }}
+            values={{ all: 'ทุกประเภท', รายบุคคล: 'รายบุคคล', กลุ่ม: 'กลุ่ม' }}
             onChange={(v) => filter('source', v)}
           />
           <Choose
@@ -235,7 +235,7 @@ export function Applications({
                   row.number || 'ยังไม่ได้กำหนด'
                 ) : (
                   <span className="source">
-                    {row.source === sources[0] ? <UserRound /> : <School />}
+                    {row.source === sources[0] ? <UserRound /> : <Users />}
                     {row.source}
                   </span>
                 )}

@@ -37,6 +37,21 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const activeApplicant = batch.applicants.find((applicant) => applicant.id === batch.activeId) || batch.applicants[0];
   const activeIndex = Math.max(0, batch.applicants.findIndex((applicant) => applicant.id === activeApplicant.id));
+  const previous = batch.applicants[activeIndex - 1];
+  const canCopySchool = previous?.schoolName && (previous.schoolName !== "Other" || previous.certificateSchoolName?.trim());
+
+  function copyPreviousSchool() {
+    if (!canCopySchool) return;
+    setBatch((current) => ({
+      ...current,
+      applicants: current.applicants.map((applicant) => applicant.id === activeApplicant.id
+        ? { ...applicant, schoolName: previous.schoolName, certificateSchoolName: previous.schoolName === "Other" ? previous.certificateSchoolName : "" }
+        : applicant),
+    }));
+    setFormError("");
+    setErrorSection("");
+  }
+
   function storeDraftPhoto(file) {
     return backendEnabled && draftKey
       ? stageSchoolDraftPhoto(draftKey, { fileName: file.name, mimeType: file.type, blob: file })
@@ -240,21 +255,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
     return true;
   }
 
-  function validateSchool() {
-    const schoolFor = (applicant) => (applicant.schoolName === "Other" ? applicant.certificateSchoolName : applicant.schoolName).normalize("NFKC").trim().replace(/\s+/g, " ");
-    const firstSchool = schoolFor(batch.applicants[0]);
-    const differentSchoolIndex = batch.applicants.findIndex((applicant) => schoolFor(applicant).toLowerCase() !== firstSchool.toLowerCase());
-    if (differentSchoolIndex >= 0) {
-      const applicant = batch.applicants[differentSchoolIndex];
-      setBatch((current) => ({ ...current, activeId: applicant.id }));
-      setFormError(`ผู้สมัครในชุดเดียวกันต้องระบุชื่อโรงเรียนให้ตรงกัน: ${applicant.firstName} ${applicant.lastName} ระบุ “${schoolFor(applicant)}” ขณะที่ผู้สมัครคนแรกระบุ “${firstSchool}” โปรดแก้ไขชื่อโรงเรียนของผู้สมัครรายนี้`);
-      setErrorSection("applicant");
-      setStep(APPLICATION_STEPS.student);
-      return false;
-    }
-    return true;
-  }
-
   async function handleSubmit(event) {
     event.preventDefault();
     if (isSubmitting || slipUploading || photoUploading) return;
@@ -263,7 +263,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
     const paymentStep = step === APPLICATION_STEPS.payment;
     if (studentStep || paymentStep) {
       if (!validateApplicants(studentIssue, APPLICATION_STEPS.student)) return;
-      if (!validateSchool()) return;
     }
     if (examStep || paymentStep || (studentStep && review.editing)) {
       if (!validateApplicants(examIssue, APPLICATION_STEPS.competition)) return;
@@ -331,6 +330,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         certificatePhoto: applicant.certificatePhoto || null,
         sourceHeatId: prefill?.id || "",
         batchId,
+        groupName: batch.groupName?.trim() || "",
+        invoiceTotal: batchTotals.totalPayment,
       };
     });
     setIsSubmitting(true);
@@ -342,7 +343,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         batchApplications,
         totalPayment: batchTotals.totalPayment,
         paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })),
-        schoolBatch: { source: batch.source || "manual", paymentSlipFileName: batch.paymentSlipFileName, paymentSlipFile: batch.paymentSlipFile, marketingConsent: Boolean(batch.marketingConsent) },
+        schoolBatch: { groupName: batch.groupName?.trim() || "", source: batch.source || "manual", paymentSlipFileName: batch.paymentSlipFileName, paymentSlipFile: batch.paymentSlipFile, marketingConsent: Boolean(batch.marketingConsent) },
       });
       if (outcome?.ok === false) {
         setFormError(outcome.error);
@@ -386,8 +387,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       <PageHeading
         className="application-form-heading"
         titleFirst
-        eyebrow={`สมัครผ่านโรงเรียน · ปีการศึกษา ${formatGregorianCompetitionYear(activeExamYear)}`}
-        title={kind === "Final" ? "สมัครสอบ Final แบบโรงเรียน" : "สมัครสอบแบบโรงเรียน"}
+        eyebrow={`สมัครแบบกลุ่ม · ปีการศึกษา ${formatGregorianCompetitionYear(activeExamYear)}`}
+        title={kind === "Final" ? "สมัครสอบ Final แบบกลุ่ม" : "สมัครสอบแบบกลุ่ม"}
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
       />
       <ApplicationProgress step={step} />
@@ -397,7 +398,15 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           {step === APPLICATION_STEPS.student ? (
           <section className="form-zone student-information mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="school-zone-student">
             <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="school-zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">สร้างใบสมัครแยก 1 ใบต่อผู้เข้าสอบ</small></div><span className="applicant-count-chip inline-flex shrink-0 items-center gap-1 rounded-full border border-ocec-border bg-ocec-brand-soft px-2.5 py-1.5 text-xs font-semibold text-ocec-brand"><Icon name="users" size={14} />{batch.applicants.length} คน</span></div>
-            <div className="school-mode-note mb-3 flex items-start gap-2 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-sm leading-relaxed text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="info" size={17} /><span>ผู้สมัครแต่ละรายมีข้อมูล รายการสอบ และระดับชั้นแยกจากกัน · เลือกชื่อผู้สมัครเพื่อแก้ไขข้อมูล</span></div>
+            <div className="mb-4">
+              <ApplicationField label="ชื่อกลุ่ม (ไม่บังคับ)" hint="หากเว้นว่าง ระบบจะตั้งชื่อกลุ่มให้เมื่อส่งใบสมัคร">
+                <input value={batch.groupName || ""} maxLength={120} placeholder="เช่น กลุ่มคณิตศาสตร์ ป. 4" onChange={(event) => {
+                  const groupName = event.target.value;
+                  setBatch((current) => ({ ...current, groupName }));
+                }} />
+              </ApplicationField>
+            </div>
+            <div className="school-mode-note mb-3 flex items-start gap-2 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-sm leading-relaxed text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="info" size={17} /><span>ผู้สมัครในกลุ่มมาจากต่างโรงเรียนได้ เลือกโรงเรียน รายการสอบ และระดับชั้นแยกแต่ละคน · เลือกชื่อผู้สมัครเพื่อแก้ไขข้อมูล</span></div>
             <section className="school-import-panel grid min-w-0 gap-3 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby="school-excel-heading">
               <div className="school-import-copy flex min-w-0 items-start gap-3"><span className="school-import-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="file" /></span><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold text-ocec-brand" id="school-excel-heading">นำเข้ารายชื่อจาก Excel</strong><small className="text-xs leading-relaxed text-ocec-muted">ใช้ชีตเดียว · 1 แถวต่อผู้เข้าสอบ · เลือกรายการสอบ ระดับชั้น รูปแบบสอบ ศูนย์สอบ และอีเมลเข้าสอบออนไลน์แยกตามรายการในแถวเดียวกัน</small></div></div>
               <div className="school-import-actions grid grid-cols-1 items-stretch gap-2 sm:grid-cols-2">
@@ -435,8 +444,14 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 <ApplicationField label="นามสกุล (ภาษาไทย)" required><input value={activeApplicant.thaiLastName} onChange={(event) => updateApplicant(activeApplicant.id, "thaiLastName", event.target.value)} placeholder="นามสกุลภาษาไทย" /></ApplicationField>
                 <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" name={`gender-${activeApplicant.id}`} value={value} checked={activeApplicant.gender === value} onChange={() => updateApplicant(activeApplicant.id, "gender", value)} required /><span>{label}</span></label>)}</div></fieldset>
                 <ApplicationField label="Date of Birth / วันเกิด" required><CivilDateInput calendarOnly value={activeApplicant.dateOfBirth} max={getBangkokTodayISO()} onChange={(date) => updateApplicant(activeApplicant.id, "dateOfBirth", date)} /></ApplicationField>
-                <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={activeApplicant.schoolName} onChange={(event) => { const schoolName = event.target.value; setBatch((current) => ({ ...current, applicants: current.applicants.map((applicant) => applicant.id === activeApplicant.id ? { ...applicant, schoolName, certificateSchoolName: schoolName === "Other" ? "" : applicant.certificateSchoolName } : applicant) })); setFormError(""); setErrorSection(""); }}><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
-                <ApplicationField label={activeApplicant.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={activeApplicant.schoolName === "Other"} hint={activeApplicant.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนต้วยตนเอง"}><input value={activeApplicant.certificateSchoolName} onChange={(event) => updateApplicant(activeApplicant.id, "certificateSchoolName", event.target.value)} placeholder={activeApplicant.schoolName === "Other" ? "พิมพ์ชื่อโรงเรียนที่นี่" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} disabled={activeApplicant.schoolName !== "Other"} /></ApplicationField>
+                {previous && (
+                  <button type="button" className="button button-outline col-span-full justify-self-start disabled:opacity-50"
+                    disabled={!canCopySchool} onClick={copyPreviousSchool}>
+                    <Icon name="building" size={16} />ใช้โรงเรียนเดียวกับคนก่อนหน้า
+                  </button>
+                )}
+                <ApplicationField label="School Name / โรงเรียน" required hint="โปรดเลือกชื่อโรงเรียนจากรายการ หากไม่พบ ให้เลือก Other แล้วกรอกชื่อโรงเรียนในช่องถัดไป"><select value={activeApplicant.schoolName} onChange={(event) => { const schoolName = event.target.value; setBatch((current) => ({ ...current, applicants: current.applicants.map((applicant) => applicant.id === activeApplicant.id ? { ...applicant, schoolName, certificateSchoolName: "" } : applicant) })); setFormError(""); setErrorSection(""); }}><option value="">เลือกโรงเรียน</option>{schools.map((school) => <option key={school} value={school}>{school === "Other" ? "Other / ไม่มีชื่อโรงเรียนในรายการ" : school}</option>)}</select></ApplicationField>
+                <ApplicationField label={activeApplicant.schoolName === "Other" ? "School Name in English / ชื่อโรงเรียน" : "Other School Name / โรงเรียน"} required={activeApplicant.schoolName === "Other"} hint={activeApplicant.schoolName === "Other" ? "ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร" : "เลือก Other เพื่อระบุชื่อโรงเรียนด้วยตนเอง"}><input value={activeApplicant.certificateSchoolName} onChange={(event) => updateApplicant(activeApplicant.id, "certificateSchoolName", event.target.value)} placeholder={activeApplicant.schoolName === "Other" ? "พิมพ์ชื่อโรงเรียนที่นี่" : "เลือก Other เพื่อพิมพ์ชื่อโรงเรียน"} disabled={activeApplicant.schoolName !== "Other"} /></ApplicationField>
                 <ApplicationField label="Email / อีเมล" required hint=""><input type="email" autoComplete="email" value={activeApplicant.email} onChange={(event) => updateApplicant(activeApplicant.id, "email", event.target.value)} placeholder="student@example.com" /></ApplicationField>
                 <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" required><input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={REGISTRATION_PHONE_MAX_LENGTH} value={activeApplicant.phone} onChange={(event) => updateApplicant(activeApplicant.id, "phone", registrationPhoneDigits(event.target.value).slice(0, REGISTRATION_PHONE_MAX_LENGTH))} placeholder="0812345678" /></ApplicationField>
                 <section className="address-subzone col-span-full min-w-0 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby={`address-${activeApplicant.id}`}>
@@ -491,6 +506,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           {step === APPLICATION_STEPS.payment ? (
           <section className="form-zone form-zone-payment min-w-0" id="school-payment-zone" aria-labelledby="school-zone-payment">
             <h2 id="school-zone-payment" className="mb-3 text-lg font-bold text-ocec-ink">สรุปใบสมัคร</h2>
+            {batch.groupName?.trim() && <p className="mb-3 break-words">ชื่อกลุ่ม · {batch.groupName.trim()}</p>}
             <div className="grid gap-2">
               <ApplicationReviewBlock title="ข้อมูลผู้สมัคร" onEdit={() => editReviewStep(APPLICATION_STEPS.student)} disabled={isSubmitting}>
                 <ol className="m-0 list-none divide-y divide-ocec-border p-0">

@@ -29,7 +29,7 @@ function student(index, certificatePhoto) {
 
 function snapshot(applicants) {
   return { step: 4, applicationSource: 'school', form: {}, certificatePhoto: null, finalSelections: {},
-    schoolBatch: { applicants, activeId: applicants[0].id, source: 'manual', marketingConsent: false } };
+    schoolBatch: { groupName: 'Draft group', applicants, activeId: applicants[0].id, source: 'manual', marketingConsent: false } };
 }
 
 async function stagePhoto(request, index) {
@@ -65,6 +65,7 @@ test('100 one-MiB school photos survive closing the form, reopening and submitti
   await expect(restored).toBeOK();
   expect((await restored.json()).draft.snapshot.schoolBatch.applicants.map((row) => row.certificatePhoto))
     .toEqual(applicants.map((row) => row.certificatePhoto));
+  await expect(reopened.getByText('ชื่อกลุ่ม · Draft group')).toBeVisible();
   const preview = reopened.getByRole('img', { name: 'รูปนักเรียนที่เลือก' });
   await expect(preview).toBeVisible();
   await expect.poll(() => preview.evaluate((image) => image.naturalWidth)).toBe(1);
@@ -86,6 +87,7 @@ test('100 one-MiB school photos survive closing the form, reopening and submitti
   await expect(reopened.getByRole('heading', { name: 'ส่งใบสมัครสำเร็จ', exact: true })).toBeVisible();
   const status = await reopened.request.get(`/api/registration-queue/${receipt.id}`);
   expect((await status.json()).receipt.result.batch.applicationIds).toHaveLength(100);
+  expect(response.request().postDataJSON().groupName).toBe('Draft group');
   expect(response.request().postDataJSON().applicants.map((row) => row.certificatePhoto.uploadId))
     .toEqual(applicants.map((row) => row.certificatePhoto.uploadId));
   expect((await (await owner.request.get(key)).json()).draft).toBeNull();

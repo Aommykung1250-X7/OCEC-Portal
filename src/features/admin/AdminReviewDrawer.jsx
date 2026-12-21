@@ -341,6 +341,7 @@ export function AdminReviewDrawer({
             <Pair label="นามสกุล" value={lastName} copy notify={notify} />
             <Pair label="หมายเลขโทรศัพท์" value={getApplicationPhone(selected)} copy notify={notify} />
             <Pair label="อีเมล" value={selected.contactEmail} copy notify={notify} />
+            {selected.groupName && <Pair label="ชื่อกลุ่ม" value={selected.groupName} />}
             <Pair label="โรงเรียน" value={selected.school} />
             <Pair label="ที่อยู่" value={addressText} />
           </dl>
@@ -419,7 +420,7 @@ export function AdminReviewDrawer({
 
           {selected.status === 'pending' && selectedPayment?.status === 'confirmed' && !selected.slipIssue ? (
             <p className="info">
-              {selected.batchId ? 'สลิปร่วมของโรงเรียน' : 'สลิปนี้'}ยืนยันแล้ว จึงแจ้งปัญหาสลิปไม่ได้
+              {selected.batchId ? 'สลิปร่วมของกลุ่ม' : 'สลิปนี้'}ยืนยันแล้ว จึงแจ้งปัญหาสลิปไม่ได้
               {paymentRecords.some(payment => payment.status === 'pending') ? ' เลือกยอดที่ยังรอตรวจเพื่อแจ้งปัญหา' : ' ยังต้องตรวจใบสมัครนี้แยกต่างหาก'}
             </p>
           ) : null}

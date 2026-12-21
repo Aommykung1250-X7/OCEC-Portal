@@ -19,7 +19,7 @@ const roundKey = "upper(c.short_name) || '|' || replace(r.round_type, '_', ' ') 
 export async function listAdminReviewQueue({ source = 'all', status = 'pending', examRound = 'all', search = '', page = 1 } = {}) {
   const { rows: [queue] } = await getPool().query(`
     WITH submitted AS MATERIALIZED (
-      SELECT a.id, a.source, a.status, a.submitted_at, a.total_satang, a.review_note, a.applicant_id,
+      SELECT a.id, a.source, a.status, a.submitted_at, a.total_satang, a.review_note, a.applicant_id, a.school_batch_id,
         EXISTS (SELECT 1 FROM payments p WHERE p.status='pending' AND p.application_id=a.id)
           OR (a.school_batch_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM payments p WHERE p.status='pending' AND p.school_batch_id=a.school_batch_id
@@ -49,6 +49,8 @@ export async function listAdminReviewQueue({ source = 'all', status = 'pending',
         WHERE ai.application_id=s.id AND ${roundKey} = $3
       )) AND ($4 = '' OR strpos(lower(concat_ws(' ', ap.first_name_en, nullif(ap.middle_name_en, ''), ap.last_name_en)), $4) > 0
         OR strpos(lower(concat_ws(' ', ap.first_name_th, ap.last_name_th)), $4) > 0
+        OR EXISTS (SELECT 1 FROM school_batches sb WHERE sb.id=s.school_batch_id
+          AND strpos(lower(coalesce(sb.group_name,sb.school_name)), $4) > 0)
         OR strpos(lower(ap.school_name), $4) > 0 OR strpos(lower(ap.contact_email), $4) > 0
         OR strpos(s.id::text, $4) > 0 OR EXISTS (
           SELECT 1 FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id

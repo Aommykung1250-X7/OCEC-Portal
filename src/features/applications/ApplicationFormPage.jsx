@@ -76,7 +76,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const [applicationSource, setApplicationSource] = useState(registrationSource);
   const [schoolBatch, setSchoolBatch] = useState(() => {
     const firstApplicant = createSchoolApplicant("school-applicant-1", prefill);
-    return { applicants: [firstApplicant], activeId: firstApplicant.id, confirmDetails: false, marketingConsent: false, paymentSlipFileName: "", paymentSlipFile: null, paymentSlipError: "", source: "manual" };
+    return { groupName: "", applicants: [firstApplicant], activeId: firstApplicant.id, confirmDetails: false, marketingConsent: false, paymentSlipFileName: "", paymentSlipFile: null, paymentSlipError: "", source: "manual" };
   });
   const [form, setForm] = useState(() => ({
     source: applicationMode === "guest" ? "guest" : "self",
@@ -166,7 +166,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const draft = useRegistrationDraft(backendEnabled ? draftOwnerId : "", draftKey, {
     step, applicationSource, certificatePhoto, finalSelections, form: { ...form, confirmDetails: undefined },
     schoolBatch: {
-      applicants: schoolBatch.applicants, activeId: schoolBatch.activeId,
+      groupName: schoolBatch.groupName || "", applicants: schoolBatch.applicants, activeId: schoolBatch.activeId,
       source: schoolBatch.source, marketingConsent: schoolBatch.marketingConsent,
     },
   }, (saved) => {

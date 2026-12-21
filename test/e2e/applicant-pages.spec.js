@@ -44,7 +44,7 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await expect(page.locator('.pc-pearl-page')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'เลือกรูปแบบการสมัคร' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'สมัครด้วยตัวเอง', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'สมัครผ่านโรงเรียน', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true })).toBeVisible();
   await expect(desktopNav.getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
   await expect(desktopNav.getByRole('button', { name: 'ตรวจสอบสถานะ' })).not.toHaveAttribute('aria-current', 'page');
   await expectNoHorizontalOverflow(page);
@@ -184,7 +184,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
   // Verify page starts with disabled submit button until fields are valid
   await page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
   await expect(page).toHaveURL('/edit');
-  await page.getByRole('button', { name: 'สมัครผ่านโรงเรียน', exact: true }).click();
+  await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
   await expect(page).toHaveURL(/\/edit\/verify$/);
   const verifySubmit = page.getByRole('button', { name: 'ยืนยันตัวตนและค้นหาใบสมัคร' });
   await expect(verifySubmit).toBeDisabled();
@@ -217,7 +217,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
-    await page.getByRole('button', { name: 'สมัครผ่านโรงเรียน', exact: true }).click();
+    await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
     await expect(page).toHaveURL(/\/edit\/verify$/);
     await page.getByLabel('ชื่อภาษาอังกฤษตามใบสมัคร').fill(approvedFixture.name);
     await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
@@ -236,7 +236,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
 
     // Re-verify to prove the saved change persisted in PostgreSQL
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
-    await page.getByRole('button', { name: 'สมัครผ่านโรงเรียน', exact: true }).click();
+    await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
     await page.getByLabel('ชื่อภาษาอังกฤษตามใบสมัคร').fill(approvedFixture.name);
     await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
     await page.getByRole('button', { name: 'ยืนยันตัวตนและค้นหาใบสมัคร' }).click();
@@ -528,9 +528,9 @@ test('pending status displays as บันทึกใบสมัคร across 
   await expect(page.locator('.detail-summary .status-badge')).toHaveText('บันทึกใบสมัคร');
   await expect(page.locator('.notice-amber')).toContainText('เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน');
 
-  // 3) Admin dashboard preserves บันทึกใบสมัคร in chart legend while review filters pending via รอตรวจสลิป
+  // 3) Admin dashboard and review queue use the same pending label
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
-  await expect(page.locator('.admin-status-legend')).toContainText('บันทึกใบสมัคร');
+  await expect(page.locator('.admin-live-metric.pending')).toContainText('รอตรวจสลิป');
 
   await page.goto('/portal-admin/review');
   await expect(page.locator('.portal-admin main h1')).toHaveText('ตรวจใบสมัคร');

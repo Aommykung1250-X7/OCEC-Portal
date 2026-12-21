@@ -169,7 +169,7 @@
   .school-application-card-heading > span { color: var(--action); }
   .school-application-card-count { background: #fff2cc; color: #824a03; }
   .school-application-card-school { padding: 16px; background: var(--tint); border-radius: 14px; }
-  .school-application-card-school span { white-space: normal; }
+  .school-application-card-school span { white-space: normal; overflow-wrap: anywhere; }
   .school-application-card-action { justify-self: end; border-radius: 999px; padding: 12px 22px; font-size: 15px; }
   .school-application-table th { font-size: 14px; background: var(--tint); }
   .school-application-table td { font-size: 15px; }

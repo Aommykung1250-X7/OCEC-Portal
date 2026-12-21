@@ -290,7 +290,7 @@ export function EditMethodPage({ navigate }) {
       page: "applications",
     },
     {
-      label: "สมัครผ่านโรงเรียน",
+      label: "สมัครแบบกลุ่ม",
       description: "ยืนยันตัวตนด้วยชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายตามใบสมัคร",
       icon: "users",
       page: "edit-verify",

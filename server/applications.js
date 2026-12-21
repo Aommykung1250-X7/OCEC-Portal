@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
 import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
@@ -151,7 +151,7 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
   const statusLabel = rejected ? `ไม่อนุมัติใบสมัคร${rejectedReason ? ` · เหตุผล: ${rejectedReason}` : ''}`
     : adminEditedAt ? `แก้ไขจากแอดมิน · ${adminEditedAt}`
     : testMode ? 'อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่ใช่ใบสมัครจริง'
-    : schoolBatchName ? `สมัครผ่านโรงเรียน ${schoolBatchName} · รอตรวจสอบการชำระเงิน`
+    : schoolBatchName ? `สมัครแบบกลุ่ม · ${schoolBatchName} · รอตรวจสอบการชำระเงิน`
     : 'ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป';
   const emailTypeLabel = rejected ? 'APPLICATION REJECTED' : adminEditedAt ? 'APPLICATION UPDATED' : 'REGISTRATION SUMMARY';
   const emailTitle = rejected ? 'ใบสมัครไม่ผ่านการอนุมัติ' : adminEditedAt ? 'สรุปใบสมัครหลังแก้ไข' : 'สรุปข้อมูลการสมัครสอบ';
@@ -162,7 +162,7 @@ export function registrationEmail(summary, { schoolBatchName = '', testMode = fa
     rejected ? `สถานะ: ใบสมัครไม่ผ่านการอนุมัติ${rejectedReason ? ` · เหตุผล: ${rejectedReason}` : ''}`
       : adminEditedAt ? `สถานะ: ${statusLabel}`
       : testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่ใช่ใบสมัครจริง)'
-      : schoolBatchName ? `โรงเรียน: ${schoolBatchName} · รอเจ้าหน้าที่ตรวจสอบการชำระเงินของโรงเรียน`
+      : schoolBatchName ? `ชื่อกลุ่ม: ${schoolBatchName} · รอเจ้าหน้าที่ตรวจสอบการชำระเงินของกลุ่ม`
       : 'สถานะ: ได้รับใบสมัครแล้ว · รอเจ้าหน้าที่ตรวจสอบสลิป',
     '',
     'ข้อมูลผู้สมัคร',
@@ -279,13 +279,13 @@ export function slipIssueEmail({ applications = [], schoolBatchName = '', affect
   const headerStatus = [];
   if (testMode) headerStatus.push('อีเมลทดสอบ · ข้อมูลตัวอย่าง ไม่มีผลกับใบสมัครจริง');
   if (schoolBatchName) {
-    headerStatus.push(`บิลสมัครของโรงเรียน ${schoolBatchName}`, `ใบสมัครที่ได้รับผล ${Number(affectedApplications) || 1} ใบ`);
+    headerStatus.push(`ใบชำระเงินของกลุ่ม ${schoolBatchName}`, `ใบสมัครที่ได้รับผล ${Number(affectedApplications) || 1} ใบ`);
   }
   const text = [
     `${EMAIL_BRAND} · แจ้งให้แก้ไขสลิปชำระเงิน`,
     ...examHeadings.map(({ title }) => title),
     testMode ? 'อีเมลทดสอบระบบ · ข้อมูลตัวอย่าง (ไม่มีผลกับใบสมัครจริง)' : '',
-    schoolBatchName ? `บิลสมัครของโรงเรียน ${schoolBatchName}` : '',
+    schoolBatchName ? `ใบชำระเงินของกลุ่ม ${schoolBatchName}` : '',
     schoolBatchName ? `จำนวนใบสมัครที่ได้รับผล: ${affectedApplications} ใบ` : '',
     '',
     `เหตุผล: ${reason || 'ต้องตรวจสอบสลิป'}`,
@@ -527,6 +527,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
 }
 
 async function insertDraft(client, candidate, ownerId, source, batchId = null, status = 'draft', finalGrantToken = null, options = {}) {
+  if (batchId && (!candidate.applicant.schoolName?.trim() || candidate.applicant.schoolName.trim() === 'Other')) throw invalid('กรุณาระบุโรงเรียนของผู้สมัครแต่ละคน');
   const { items, papers } = await resolveDraft(client, candidate, ownerId, finalGrantToken, status !== 'draft', options);
   const hasFinal = items.some(({ round }) => ['FINAL', 'FINAL_X'].includes(round.round_type));
   if (status !== 'draft' && hasFinal && source !== 'final') throw invalid('Final registration requires the Final flow', 403);
@@ -600,20 +601,30 @@ export async function createIndividualDraft(candidate, ownerId, finalGrantToken 
   catch (error) { throw await clarifyDuplicate(error, [candidate], ownerId); }
 }
 
+async function insertGroup(client, batch, ownerId, coordinatorEmail, status) {
+  const id = randomUUID();
+  const code = id.slice(0, 8).toUpperCase();
+  // Legacy clients still submit a shared school name. Never use it as a student's school.
+  const legacyName = batch.groupName == null ? batch.schoolName?.trim() : '';
+  const groupName = batch.groupName?.trim() || legacyName || `กลุ่มผู้สมัคร #${code}`;
+  const slipOwner = legacyName || `GROUP-${code}`;
+  await client.query(`INSERT INTO school_batches(id,coordinator_user_id,coordinator_email,school_name,source,total_satang,status,group_name)
+    VALUES($1,$2,$3,$4,$5,0,$6,$7)`, [id, ownerId, coordinatorEmail, slipOwner, batch.source, status, groupName]);
+  return { id, groupName, slipOwner };
+}
+
 export async function createSchoolDraft(batch, ownerId, coordinatorEmail) {
   try { return await transaction(async (client) => {
-    const result = await client.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
-      VALUES($1,$2,$3,$4,0,'draft') RETURNING id`, [ownerId, coordinatorEmail, batch.schoolName, batch.source]);
+    const group = await insertGroup(client, batch, ownerId, coordinatorEmail, 'draft');
     const applicationIds = [];
     let total = 0;
     for (const candidate of batch.applicants) {
-      if (normalize(candidate.applicant.schoolName) !== normalize(batch.schoolName)) throw invalid('School name must be the same for all applicants in a batch');
-      const draft = await insertDraft(client, candidate, ownerId, 'school', result.rows[0].id);
+      const draft = await insertDraft(client, candidate, ownerId, 'school', group.id);
       applicationIds.push(draft.id);
       total += Math.round(draft.total * 100);
     }
-    await client.query('UPDATE school_batches SET total_satang=$1 WHERE id=$2', [total, result.rows[0].id]);
-    return { id: result.rows[0].id, applicationIds, total: money(total) };
+    await client.query('UPDATE school_batches SET total_satang=$1 WHERE id=$2', [total, group.id]);
+    return { id: group.id, applicationIds, total: money(total) };
   }); }
   catch (error) { throw await clarifyDuplicate(error, batch.applicants, ownerId); }
 }
@@ -769,39 +780,37 @@ export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, reques
         await client.query('SELECT 1 FROM registration_drafts WHERE owner_id=$1 AND draft_key=$2 FOR UPDATE',
           [ownerId, batch.registrationDraftKey]);
       }
-      const schoolBatch = await client.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
-        VALUES($1,$2,$3,$4,0,'pending') RETURNING id`, [ownerId, coordinatorEmail, batch.schoolName.trim(), batch.source]);
+      const group = await insertGroup(client, batch, ownerId, coordinatorEmail, 'pending');
       const applicationIds = [];
       let totalSatang = 0;
       for (const [index, candidate] of batch.applicants.entries()) {
-        if (normalize(candidate.applicant.schoolName) !== normalize(batch.schoolName)) throw invalid('School name must be the same for all applicants in a batch');
-        const application = await insertDraft(client, candidate, ownerId, 'school', schoolBatch.rows[0].id, 'pending', null, options);
+        const application = await insertDraft(client, candidate, ownerId, 'school', group.id, 'pending', null, options);
         applicationIds.push(application.id);
         totalSatang += Math.round(application.total * 100);
         if (photos[index]) {
           await uploadInitialCertificatePhoto(client, application.id, photos[index], ownerId, uploadedPhotoIds);
         }
-        const email = registrationEmail(application.emailSummary, { schoolBatchName: batch.schoolName.trim() });
+        const email = registrationEmail(application.emailSummary, { schoolBatchName: group.groupName });
         await queueEmail(client, {
           to: candidate.applicant.contactEmail,
           subject: 'OCEC | สรุปใบสมัครสอบ',
           ...email,
         }, `application-submitted:${application.id}`, { sensitive: true });
       }
-      await client.query('UPDATE school_batches SET total_satang=$1 WHERE id=$2', [totalSatang, schoolBatch.rows[0].id]);
+      await client.query('UPDATE school_batches SET total_satang=$1 WHERE id=$2', [totalSatang, group.id]);
       const payment = await createPaymentWithSlip(client, {
-        batchId: schoolBatch.rows[0].id,
+        batchId: group.id,
         expectedSatang: totalSatang,
         slip,
         ownerId,
-        owner: { isSchoolBatch: true, schoolName: batch.schoolName },
+        owner: { isSchoolBatch: true, schoolName: group.slipOwner },
         formGroup: 'heat',
       });
       uploadedFileId = payment.driveFileId;
-      await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'school_batch', schoolBatch.rows[0].id, 'submit', { applicationIds, total: money(totalSatang), paymentId: payment.paymentId }]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'school_batch', group.id, 'submit', { applicationIds, total: money(totalSatang), paymentId: payment.paymentId }]);
       await deleteRegistrationDraft(client, ownerId, batch.registrationDraftKey);
       await notifyApplicationSubmitted(client);
-      return { id: schoolBatch.rows[0].id, applicationIds, paymentId: payment.paymentId, total: money(totalSatang) };
+      return { id: group.id, applicationIds, paymentId: payment.paymentId, total: money(totalSatang) };
     });
   } catch (error) {
     if (uploadedFileId) await deleteGoogleDriveFile(uploadedFileId).catch(() => {});
@@ -1022,7 +1031,7 @@ export async function reviewApplication(applicationId, review, adminUserId) {
   return transaction(async (client) => {
     const priorResult = await client.query(`SELECT a.*,ap.contact_email,ap.first_name_en,ap.middle_name_en,ap.last_name_en,
         ap.first_name_th,ap.last_name_th,ap.school_name AS applicant_school_name,
-        sb.coordinator_email,sb.school_name AS batch_school_name
+        sb.coordinator_email,coalesce(sb.group_name,sb.school_name) AS batch_school_name
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
       LEFT JOIN school_batches sb ON sb.id=a.school_batch_id
       WHERE a.id=$1 FOR UPDATE OF a`, [applicationId]);
@@ -1376,29 +1385,10 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       const results = protectedItemIds.length ? await client.query('SELECT application_item_id FROM results WHERE application_item_id=ANY($1::uuid[]) LIMIT 1', [protectedItemIds]) : { rowCount: 0 };
       if (results.rowCount) throw invalid('ไม่สามารถเปลี่ยนแปลงรายการสอบที่ประกาศผลแล้วได้', 409);
 
-      const affectedApplications = application.school_batch_id
-        ? await client.query(`SELECT a.id AS application_id,a.applicant_id,ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.date_of_birth,ap.school_name
-            FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.school_batch_id=$1 ORDER BY a.id FOR UPDATE OF a,ap`, [application.school_batch_id])
-        : { rows: [{ application_id: application.id, applicant_id: application.applicant_id, first_name_en: application.first_name_en,
-          middle_name_en: application.middle_name_en, last_name_en: application.last_name_en, date_of_birth: application.date_of_birth, school_name: application.school_name }] };
-      const affectedIds = affectedApplications.rows.map((row) => row.application_id);
-      const predictedKeys = [];
-      for (const sibling of affectedApplications.rows) {
-        const isTarget = sibling.application_id === applicationId;
-        const identity = {
-          firstNameEn: isTarget ? nextProfile.firstName : sibling.first_name_en,
-          middleNameEn: isTarget ? nextProfile.middleName : sibling.middle_name_en,
-          lastNameEn: isTarget ? nextProfile.lastName : sibling.last_name_en,
-          dateOfBirth: dateOnly(sibling.date_of_birth),
-          schoolName: application.school_batch_id ? nextProfile.school : (isTarget ? nextProfile.school : sibling.school_name),
-        };
-        const roundsForSibling = isTarget ? prepared.map((item) => item.round.id) : (await client.query('SELECT exam_round_id FROM application_items WHERE application_id=$1', [sibling.application_id])).rows.map((row) => row.exam_round_id);
-        predictedKeys.push(...roundsForSibling.map((roundId) => ({ applicationId: sibling.application_id, key: duplicateKey(identity, roundId) })));
-      }
-      const keys = predictedKeys.map((entry) => entry.key);
+      const keys = prepared.map((item) => item.key);
       if (new Set(keys).size !== keys.length) throw invalid('ข้อมูลนี้ทำให้เกิดใบสมัครซ้ำกัน', 409);
       const duplicateConflict = await client.query(`SELECT application_id FROM application_items
-        WHERE duplicate_key=ANY($1::text[]) AND NOT (application_id=ANY($2::uuid[])) LIMIT 1`, [keys, affectedIds]);
+        WHERE duplicate_key=ANY($1::text[]) AND application_id<>$2 LIMIT 1`, [keys, applicationId]);
       if (duplicateConflict.rowCount) throw invalid('ข้อมูลนี้ซ้ำกับใบสมัครอื่น', 409);
 
       const canceledNumbers = [];
@@ -1461,7 +1451,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         }
         await client.query('DELETE FROM application_items WHERE id=ANY($1::uuid[])', [removedIds]);
       }
-      await client.query("UPDATE application_items SET duplicate_key='admin-edit-'||id::text WHERE application_id=ANY($1::uuid[])", [affectedIds]);
+      await client.query("UPDATE application_items SET duplicate_key='admin-edit-'||id::text WHERE application_id=$1", [applicationId]);
 
       const profileChanges = [
         ['ชื่อภาษาอังกฤษ', application.first_name_en, nextProfile.firstName], ['ชื่อกลางภาษาอังกฤษ', application.middle_name_en, nextProfile.middleName],
@@ -1475,33 +1465,9 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         profileChanges.push(['ที่อยู่', JSON.stringify(previousAddress), JSON.stringify(nextProfile.address)]);
       }
       const changedApplicationIds = [];
-      const schoolChanged = String(application.school_name || '').trim() !== nextProfile.school;
-      if (schoolChanged && application.school_batch_id) {
-        for (const sibling of affectedApplications.rows) {
-          if (sibling.application_id !== applicationId && String(sibling.school_name || '').trim() !== nextProfile.school) {
-            await client.query('UPDATE applicants SET school_name=$1 WHERE id=$2', [nextProfile.school, sibling.applicant_id]);
-            await client.query('UPDATE applications SET version=version+1 WHERE id=$1', [sibling.application_id]);
-            changedApplicationIds.push(sibling.application_id);
-            await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
-              VALUES($1,'application',$2,'admin_edit',$3,$4)`, [adminUserId, sibling.application_id,
-              { fields: { โรงเรียน: sibling.school_name } }, { changes: [{ label: 'โรงเรียน', oldValue: sibling.school_name, newValue: nextProfile.school }] }]);
-          }
-        }
-        await client.query('UPDATE school_batches SET school_name=$1 WHERE id=$2', [nextProfile.school, application.school_batch_id]);
-      }
       await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
           contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [nextProfile.firstName,nextProfile.middleName,nextProfile.lastName,
         nextProfile.thaiFirstName,nextProfile.thaiLastName,nextProfile.school,nextProfile.email,nextProfile.phone,JSON.stringify(nextProfile.address),application.applicant_id]);
-      for (const sibling of affectedApplications.rows) {
-        if (sibling.application_id === applicationId) continue;
-        const siblingItems = await client.query('SELECT id,exam_round_id FROM application_items WHERE application_id=$1', [sibling.application_id]);
-        const siblingIdentity = { firstNameEn: sibling.first_name_en, middleNameEn: sibling.middle_name_en, lastNameEn: sibling.last_name_en,
-          dateOfBirth: dateOnly(sibling.date_of_birth), schoolName: application.school_batch_id ? nextProfile.school : sibling.school_name };
-        for (const siblingItem of siblingItems.rows) {
-          await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateKey(siblingIdentity, siblingItem.exam_round_id), siblingItem.id]);
-        }
-      }
-
       const itemChanges = [];
       let adjustmentIncrease = removedItems.reduce((sum, item) => sum + Number(item.fee_satang), 0);
       const itemsToReassign = [];
@@ -1564,9 +1530,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
           { changes: changeList, examNumbersAssigned: numberAssignments, additionalDue: money(additionalDue), status: application.status }]);
       }
 
-      if (application.school_batch_id && schoolChanged) {
-        await client.query(`UPDATE school_batches SET total_satang=(SELECT coalesce(sum(total_satang),0) FROM applications WHERE school_batch_id=$1) WHERE id=$1`, [application.school_batch_id]);
-      } else if (application.school_batch_id && nextTotalSatang !== Number(application.total_satang || 0)) {
+      if (application.school_batch_id && nextTotalSatang !== Number(application.total_satang || 0)) {
         await client.query(`UPDATE school_batches SET total_satang=(SELECT coalesce(sum(total_satang),0) FROM applications WHERE school_batch_id=$1) WHERE id=$1`, [application.school_batch_id]);
       }
       if (additionalDue > 0) {
@@ -1597,10 +1561,6 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       }
       if (application.status === 'approved') {
         for (const item of affectedItemIds.rows) await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${version.rows[0].version}`);
-      }
-      if (schoolChanged && application.school_batch_id) {
-        const siblingItems = await client.query(`SELECT ai.id,a.version FROM application_items ai JOIN applications a ON a.id=ai.application_id WHERE a.school_batch_id=$1`, [application.school_batch_id]);
-        for (const item of siblingItems.rows) if (application.status === 'approved') await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${item.version}`);
       }
       return { id: applicationId, version: version.rows[0].version, total: money(nextTotalSatang), additionalDue: money(additionalDue), canceledNumbers, numberAssignments };
     });
@@ -1643,31 +1603,16 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     };
     if (!next.firstName || !next.lastName || !next.schoolName || !next.contactEmail || !next.contactPhone) throw invalid('First name, last name, school, contact email, and phone are required');
     if (next.contactPhone.replace(/\D/g, '').length < 4) throw invalid('หมายเลขโทรศัพท์ต้องมีตัวเลขอย่างน้อย 4 หลัก');
-    const schoolChanged = String(target.school_name || '').trim() !== next.schoolName;
-    const updateWholeSchoolBatch = Boolean(target.school_batch_id && schoolChanged && ownerId);
-    if (updateWholeSchoolBatch) await client.query('SELECT id FROM school_batches WHERE id=$1 FOR UPDATE', [target.school_batch_id]);
-    const affected = updateWholeSchoolBatch
-      ? (await client.query(`SELECT a.id AS application_id,a.applicant_id,ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.date_of_birth,ap.school_name
-          FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.school_batch_id=$1 ORDER BY a.id FOR UPDATE OF a,ap`, [target.school_batch_id])).rows
-      : [target];
-    const affectedIds = affected.map((row) => row.application_id);
-    const duplicateUpdates = [];
-    for (const row of affected) {
-      const isTarget = row.applicant_id === target.applicant_id;
-      const identity = {
-        firstNameEn: isTarget ? next.firstName : row.first_name_en,
-        middleNameEn: isTarget ? next.middleName : row.middle_name_en,
-        lastNameEn: isTarget ? next.lastName : row.last_name_en,
-        dateOfBirth: row.date_of_birth,
-        schoolName: schoolChanged ? next.schoolName : row.school_name,
-      };
-      const items = await client.query('SELECT id,exam_round_id FROM application_items WHERE application_id=$1', [row.application_id]);
-      for (const item of items.rows) duplicateUpdates.push({ itemId: item.id, applicationId: row.application_id, key: duplicateKey(identity, item.exam_round_id) });
-    }
+    const identity = {
+      firstNameEn: next.firstName, middleNameEn: next.middleName, lastNameEn: next.lastName,
+      dateOfBirth: target.date_of_birth, schoolName: next.schoolName,
+    };
+    const items = await client.query('SELECT id,exam_round_id FROM application_items WHERE application_id=$1', [applicationId]);
+    const duplicateUpdates = items.rows.map((item) => ({ itemId: item.id, key: duplicateKey(identity, item.exam_round_id) }));
     const keys = duplicateUpdates.map((row) => row.key);
     if (new Set(keys).size !== keys.length) throw invalid('These details would create a duplicate application', 409);
     const conflicts = await client.query(`SELECT application_id FROM application_items
-      WHERE duplicate_key=ANY($1::text[]) AND NOT (application_id=ANY($2::uuid[])) LIMIT 1`, [keys, affectedIds]);
+      WHERE duplicate_key=ANY($1::text[]) AND application_id<>$2 LIMIT 1`, [keys, applicationId]);
     if (conflicts.rowCount) throw invalid('These details would create a duplicate application', 409);
 
     const targetChanges = [
@@ -1682,33 +1627,19 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     }
     if (!targetChanges.length) return { id: applicationId, status: 'approved', editDeadline: deadline.rows[0].edit_deadline };
 
-    for (const row of affected) {
-      const isTarget = row.applicant_id === target.applicant_id;
-      const changes = isTarget ? targetChanges : [['โรงเรียน', row.school_name, next.schoolName]]
-        .filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
-      if (!changes.length) continue;
-      if (isTarget) {
-        await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
-          contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
-      } else {
-        await client.query('UPDATE applicants SET school_name=$1 WHERE id=$2', [next.schoolName, row.applicant_id]);
-      }
-      await client.query('UPDATE applications SET version=version+1 WHERE id=$1', [row.application_id]);
-      for (const duplicateUpdate of duplicateUpdates.filter((item) => item.applicationId === row.application_id)) {
-        await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateUpdate.key, duplicateUpdate.itemId]);
-      }
-      await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
-        VALUES($1,'application',$2,$3,$4,$5)`, [ownerId, row.application_id, publicIdentity ? 'edit_profile_public' : 'edit_profile',
-        { fields: Object.fromEntries(changes.map(([label, before]) => [label, before])) },
-        { changes: changes.map(([label, before, after]) => ({ label, oldValue: before || '', newValue: after || '' })) }]);
-      const items = await client.query('SELECT id FROM application_items WHERE application_id=$1', [row.application_id]);
-      const version = await client.query('SELECT version FROM applications WHERE id=$1', [row.application_id]);
-      for (const item of items.rows) {
-        await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${version.rows[0].version}`);
-      }
+    await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
+      contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
+    const updated = await client.query('UPDATE applications SET version=version+1 WHERE id=$1 RETURNING version', [applicationId]);
+    for (const duplicateUpdate of duplicateUpdates) {
+      await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateUpdate.key, duplicateUpdate.itemId]);
     }
-    if (updateWholeSchoolBatch) await client.query('UPDATE school_batches SET school_name=$1 WHERE id=$2', [next.schoolName, target.school_batch_id]);
-    const updated = await client.query('SELECT version FROM applications WHERE id=$1', [applicationId]);
+    await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data)
+      VALUES($1,'application',$2,$3,$4,$5)`, [ownerId, applicationId, publicIdentity ? 'edit_profile_public' : 'edit_profile',
+      { fields: Object.fromEntries(targetChanges.map(([label, before]) => [label, before])) },
+      { changes: targetChanges.map(([label, before, after]) => ({ label, oldValue: before || '', newValue: after || '' })) }]);
+    for (const item of items.rows) {
+      await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${updated.rows[0].version}`);
+    }
     return { id: applicationId, status: 'approved', version: updated.rows[0].version, editDeadline: deadline.rows[0].edit_deadline };
   });
 }
@@ -1948,7 +1879,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       ap.first_name_en, ap.middle_name_en, ap.last_name_en, ap.first_name_th, ap.last_name_th,
       ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.school_name, ap.contact_email,
       ap.contact_phone, ap.address,
-      sb.total_satang AS batch_total_satang, sb.coordinator_email, sb.source AS batch_source,
+      coalesce(sb.group_name,sb.school_name) AS group_name, sb.total_satang AS batch_total_satang, sb.coordinator_email, sb.source AS batch_source,
       submission_email.payload->>'to' AS submission_email_recipient, submission_email.status AS submission_email_status,
       ai.id AS application_item_id, ai.exam_round_id, ai.grade_id, ai.format, ai.center_id,
       ai.online_exam_email, ai.fee_satang, ai.snapshot, ai.exam_number, ai.shirt_size,
@@ -2020,6 +1951,7 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
         editDeadline: row.edit_deadline?.toISOString?.().slice(0, 10) || row.edit_deadline || '',
         canEdit: row.application_status === 'approved' && Boolean(row.edit_window_open),
         batchId: row.school_batch_id || '',
+        groupName: row.group_name || '',
         ...(row.submission_email_recipient ? { submissionEmail: {
           recipient: row.submission_email_recipient, status: row.submission_email_status,
         } } : {}),
@@ -2269,7 +2201,7 @@ export async function getPublicApplicationForEdit(candidateName, phoneLast4, app
 
 export async function getSlipReplacementStatus(token) {
   if (!/^[A-Za-z0-9_-]{32,100}$/.test(String(token || ''))) throw invalid('This slip link is invalid or has expired', 410);
-  const result = await getPool().query(`SELECT t.expires_at,t.used_at,t.revoked_at,p.school_batch_id,sb.school_name,
+  const result = await getPool().query(`SELECT t.expires_at,t.used_at,t.revoked_at,p.school_batch_id,coalesce(sb.group_name,sb.school_name) AS school_name,
       (SELECT count(*)::integer FROM applications a WHERE (p.school_batch_id IS NOT NULL AND a.school_batch_id=p.school_batch_id OR p.school_batch_id IS NULL AND a.id=p.application_id) AND a.status='slip_issue') AS affected_applications
     FROM slip_replacement_tokens t JOIN payments p ON p.id=t.payment_id
     LEFT JOIN school_batches sb ON sb.id=p.school_batch_id
@@ -2282,7 +2214,7 @@ export async function getSlipReplacementStatus(token) {
 
 export function slipReplacedEmail({ schoolBatchName, affectedApplications }) {
   const subject = 'OCEC ได้รับสลิปใหม่แล้ว';
-  const reference = schoolBatchName ? `บิลโรงเรียน ${schoolBatchName}` : 'ใบสมัครของคุณ';
+  const reference = schoolBatchName ? `ใบชำระเงินของกลุ่ม ${schoolBatchName}` : 'ใบสมัครของคุณ';
   const text = `ระบบได้รับสลิปใหม่สำหรับ ${reference} แล้ว มี ${affectedApplications} ใบสมัครกลับเข้าสู่คิวตรวจสอบ${schoolBatchName ? ' โดยใบสมัครที่อนุมัติแล้วคงสถานะเดิม' : ''}`;
   return { subject, text: `${EMAIL_BRAND} · ได้รับสลิปใหม่แล้ว\n\n${text}`, html: shortEmailHtml('ได้รับสลิปใหม่แล้ว', `<p style="margin:0;line-height:1.6">${escapeHtml(text)}</p>`) };
 }
@@ -2302,7 +2234,7 @@ export async function replacePaymentSlip(token, slipInput, requestId) {
       const payment = paymentResult.rows[0];
       const applicationResult = await client.query(`SELECT a.id,a.status,a.applicant_id,ap.contact_email,
           ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,
-          sb.coordinator_email,sb.school_name
+          sb.coordinator_email,sb.school_name,coalesce(sb.group_name,sb.school_name) AS group_name
         FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
         LEFT JOIN school_batches sb ON sb.id=a.school_batch_id
         WHERE (a.id=$1 OR ($2::uuid IS NOT NULL AND a.school_batch_id=$2)) AND a.status='slip_issue'
@@ -2340,7 +2272,7 @@ export async function replacePaymentSlip(token, slipInput, requestId) {
       await queueEmail(client, {
         to: recipient,
         ...slipReplacedEmail({
-          schoolBatchName: payment.school_batch_id ? applicationResult.rows[0].school_name : '',
+          schoolBatchName: payment.school_batch_id ? applicationResult.rows[0].group_name : '',
           affectedApplications: affectedIds.length,
         }),
       }, `slip-replaced:${payment.id}:${version.rows[0].next_version}`);

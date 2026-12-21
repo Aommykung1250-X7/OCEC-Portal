@@ -690,7 +690,8 @@ if (!testUrl) {
       }
       const single = await submit('/api/applications/submit/queue', { ...candidate('QueueIndividual'), slip:await stageSlip() });
       const school = await submit('/api/school-batches/submit/queue', {
-        schoolName:'Queue Test School', source:'manual', applicants:[candidate('QueueStudentOne'), candidate('QueueStudentTwo')],
+        groupName:'Mixed group', source:'manual', applicants:[candidate('QueueStudentOne'),
+          { ...candidate('QueueStudentTwo'), applicant: { ...candidate('QueueStudentTwo').applicant, schoolName:'Second School' } }],
         slip:await stageSlip(),
       });
       const mailCount = async () => (await db.query(`
@@ -756,6 +757,7 @@ if (!testUrl) {
       assert.equal(mock.state.rows.length, 3);
       for (const item of items) await syncGoogleWorkspaceSheetItem(item.id);
       assert.equal(mock.state.rows.length, 3);
+      assert.deepEqual(mock.state.rows.filter(row => row[11] === 'สมัครแบบกลุ่ม').map(row => row[7]).sort(), ['Queue Test School', 'Second School']);
     } finally {
       await worker?.stop();
       await app.close();

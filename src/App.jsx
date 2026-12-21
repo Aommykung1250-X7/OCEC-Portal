@@ -235,7 +235,7 @@ function SlipReplacementPage() {
       {linkStatus === "loading" ? <div className="empty-inline"><Icon name="sync" /><span>กำลังตรวจสอบลิงก์…</span></div> : null}
       {linkStatus === "invalid" ? <div className="notice notice-amber"><Icon name="info" /><div><strong>ไม่สามารถใช้ลิงก์นี้ได้</strong><p>{error || "ลิงก์อาจหมดอายุ ถูกใช้งานแล้ว หรือระบบหลังบ้านยังไม่ได้เปิดใช้งาน"}</p></div></div> : null}
       {linkStatus === "valid" && !uploaded ? <>
-        <div className="upload-token"><span className="upload-token-icon"><Icon name="upload" /></span><div><strong>{details?.schoolName ? `ชุดใบสมัครของโรงเรียน ${details.schoolName}` : "หลักฐานการชำระเงินของใบสมัคร"}</strong><small>{details?.applicationCount || 1} ใบสมัครที่อยู่ระหว่างตรวจสอบหลักฐานการชำระเงิน · ลิงก์นี้ใช้ได้ครั้งเดียว</small></div></div>
+        <div className="upload-token"><span className="upload-token-icon"><Icon name="upload" /></span><div><strong>{details?.schoolName ? `ชุดใบสมัครของกลุ่ม ${details.schoolName}` : "หลักฐานการชำระเงินของใบสมัคร"}</strong><small>{details?.applicationCount || 1} ใบสมัครที่อยู่ระหว่างตรวจสอบหลักฐานการชำระเงิน · ลิงก์นี้ใช้ได้ครั้งเดียว</small></div></div>
         <label className="file-drop">
           <input type="file" aria-label="เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่" accept="image/jpeg,image/png,application/pdf,.pdf" disabled={busy} onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} />
           <span className={`file-drop-icon${slipFile ? " slip-file-ready-icon" : ""}`}><Icon name={slipFile ? "check" : "upload"} size={22} /></span>
@@ -245,7 +245,7 @@ function SlipReplacementPage() {
           </span> : <><strong>เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่</strong><small>รองรับ JPG, PNG หรือ PDF · ขนาดไม่เกิน 10 MB</small></>}
         </label>
         {fileError || error ? <p className="inline-error" role="alert"><Icon name="info" size={15} />{fileError || error}</p> : null}
-        <div className="notice notice-blue"><Icon name="lock" /><div><strong>ลิงก์นี้ใช้สำหรับเปลี่ยนหลักฐานการชำระเงินเท่านั้น</strong><p>กรณีสมัครเป็นชุดผ่านโรงเรียน การอัปโหลดครั้งนี้จะแทนหลักฐานการชำระเงินของทั้งชุด โดยใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม</p></div></div>
+        <div className="notice notice-blue"><Icon name="lock" /><div><strong>ลิงก์นี้ใช้สำหรับเปลี่ยนหลักฐานการชำระเงินเท่านั้น</strong><p>กรณีสมัครแบบกลุ่ม การอัปโหลดครั้งนี้จะแทนหลักฐานการชำระเงินของทั้งชุด โดยใบสมัครที่อนุมัติแล้วจะคงสถานะเดิม</p></div></div>
         <Button className="button-full" icon="upload" disabled={!slipFile || busy} onClick={uploadSlip}>{busy ? "กำลังส่งหลักฐานการชำระเงิน…" : "ส่งหลักฐานฉบับใหม่"}</Button>
       </> : null}
       {uploaded ? <div className="upload-success flex items-start gap-2" role="status"><Icon name="check" className="shrink-0 text-green-700" /><p>ระบบได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว ใบสมัครที่อยู่ระหว่างตรวจสอบกลับเข้าสู่คิวตรวจสอบ และลิงก์นี้ถูกปิดใช้งานแล้ว</p></div> : null}
@@ -402,7 +402,7 @@ function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, no
         {[
           ["ผู้สมัครทั้งหมด", yearApplications.length, "users", "mock-icon-violet"],
           ["สมัครรายบุคคล", yearApplications.length - schoolCount, "user", "mock-icon-individual"],
-          ["สมัครผ่านโรงเรียน", schoolCount, "building", "mock-icon-pink"],
+          ["สมัครแบบกลุ่ม", schoolCount, "users", "mock-icon-pink"],
           ["ชุดข้อสอบเก่าทั้งหมด", papers.rows.length, "book", "mock-icon-accent"],
         ].map(([label, count, icon, tone]) => (
           <article key={label} className="admin-mock-stat">
@@ -2141,7 +2141,7 @@ function App() {
         const slipInput = { source: slipFile, kind: "slip", fileName: slipFile.name || values.schoolBatch?.paymentSlipFileName || "payment-slip", mimeType: slipFile.type, dataBase64: slipFile.dataUrl.split(",")[1] || "" };
         const candidates = applicants.map(toCandidatePayload);
         const fields = values.schoolBatch
-          ? { schoolName: applicants[0]?.school || applicants[0]?.studentInformation?.schoolName || "", source: values.schoolBatch.source || "manual", applicants: candidates }
+          ? { groupName: values.schoolBatch.groupName || "", source: values.schoolBatch.source || "manual", applicants: candidates }
           : { ...candidates[0], source: applicants[0].kind === "Final" ? "final" : applicants[0].source || "self" };
         const photos = applicants.map(({ certificatePhoto }) => certificatePhoto && { ...certificatePhoto, source: certificatePhoto, kind: "photo" });
         const files = [slipInput, ...photos];
@@ -2186,9 +2186,7 @@ function App() {
         navigate("application-detail", firstId);
         return { ok: true, applications: savedApplications };
       } catch (error) {
-        const message = error?.message === "School name must be the same for all applicants in a batch"
-          ? "ชื่อโรงเรียนในชุดใบสมัครต้องตรงกันทุกคน กรุณาตรวจชื่อโรงเรียนของผู้สมัครแต่ละคน"
-          : error?.message || "ส่งใบสมัครไม่สำเร็จ กรุณาดำเนินการอีกครั้ง";
+        const message = error?.message || "ส่งใบสมัครไม่สำเร็จ กรุณาดำเนินการอีกครั้ง";
         notify(message);
         return { ok: false, error: message };
       }
@@ -2679,7 +2677,7 @@ function App() {
                 <section className="pc-results-empty-card pc-service-gate-card">
                   <span className="pc-results-empty-icon"><Icon name="shield" size={22} /></span>
                   <strong>กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร</strong>
-                  <small>เข้าสู่ระบบหากสมัครด้วยตัวเอง หรือยืนยันตัวตนหากสมัครผ่านโรงเรียน</small>
+                  <small>เข้าสู่ระบบหากสมัครด้วยตัวเอง หรือยืนยันตัวตนหากสมัครแบบกลุ่ม</small>
                   <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={() => navigate("edit-method", "")}>
                     <Icon name="shield" size={17} />
                     <span>เลือกรูปแบบการสมัคร</span>
