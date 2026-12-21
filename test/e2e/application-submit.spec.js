@@ -152,7 +152,9 @@ test('applicant can complete and submit a Heat application from the migrated for
     const granted = page.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/uploads/staged'
       && response.request().postDataJSON()?.fileName === 'staged-portrait.png');
+    await page.route('**/api/uploads/staged/mock/**', route => route.fulfill({ status: 503 }), { times: 1 });
     await photo.setInputFiles({ name: 'staged-portrait.png', mimeType: 'image/png', buffer: photoBuffer });
+    await expect(page.getByRole('progressbar', { name: 'รูปนักเรียน' })).toBeVisible();
     await expect(page.getByText('staged-portrait.png', { exact: true })).toBeVisible();
     photoGrant = await (await granted).json();
     await confirmation.check();

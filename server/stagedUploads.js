@@ -78,7 +78,7 @@ async function mintGrant(body, actor) {
     if (recent.rows[0].grants >= limit) throw invalid('มีการขออัปโหลดไฟล์บ่อยเกินไป กรุณาลองใหม่ภายหลัง', 429);
     await client.query(`INSERT INTO staged_uploads(id, owner_scope, kind, purpose, upload_key, object_key, file_name,
       mime_type, byte_length, sha256, expires_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '30 minutes')`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+CASE WHEN $4='registration' THEN interval '2 hours' ELSE interval '30 minutes' END)`,
     [id, ownerScope, body.kind, purpose, uploadKey, objectKey, fileName, body.mimeType, body.byteLength, body.sha256]);
   });
   const signed = await createBucketUploadUrl({

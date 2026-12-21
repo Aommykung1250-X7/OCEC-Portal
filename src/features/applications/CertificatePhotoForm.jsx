@@ -1,3 +1,5 @@
+import { UploadProgress } from './UploadProgress.jsx';
+import { optimizeRegistrationImage } from './registrationImage.js';
 import { useId, useState } from 'react';
 import { FINAL_SHIRT_SIZES } from '../../../shared/finalShirts.js';
 import { readFileAsDataUrl } from './formUtils.js';
@@ -22,6 +24,7 @@ export function CertificatePhotoForm({
 }) {
   const uploadHintId = useId();
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState(null);
   const [busy, setBusy] = useState(false);
 
   async function choose(file) {
@@ -38,18 +41,23 @@ export function CertificatePhotoForm({
     setBusy(true);
     onBusyChange?.(true);
     try {
-      const stored = await storePhoto?.(file);
+      if (uploadOnSelect) {
+        setProgress({ percent: 0 });
+        file = await optimizeRegistrationImage(file, 'photo');
+      }
+      const stored = await storePhoto?.(file, setProgress);
       if (stored) {
         onChange(stored);
         return;
       }
       const data = await readFileAsDataUrl(file);
       const photo = { fileName: file.name, mimeType: file.type, dataBase64: data.split(',')[1] };
-      if (uploadOnSelect) await stageRegistrationFile(photo, { ...photo, kind: 'photo', blob: file });
+      if (uploadOnSelect) await stageRegistrationFile(photo, { ...photo, kind: 'photo', blob: file }, setProgress);
       onChange(photo);
     } catch (error) {
       setError(error.message || 'อ่านรูปภาพไม่สำเร็จ กรุณาเลือกไฟล์ใหม่');
     } finally {
+      setProgress(null);
       setBusy(false);
       onBusyChange?.(false);
     }
@@ -74,6 +82,7 @@ export function CertificatePhotoForm({
       </div>
 
       <div className={`min-w-0 rounded-xl border p-3 ${value ? 'border-ocec-border bg-ocec-background' : 'border-dashed border-ocec-accent bg-ocec-brand-soft'}`}>
+        <UploadProgress progress={progress} label="รูปนักเรียน" />
         {value ? (
           <div className="mb-3 flex min-w-0 items-center gap-3">
             <img

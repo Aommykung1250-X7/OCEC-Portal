@@ -92,6 +92,10 @@ if (!testUrl) {
     assert.equal(minted.statusCode, 200, minted.body);
     assert.equal(minted.headers['cache-control'], 'no-store');
     const signed = minted.json();
+    const { rows: [ttl] } = await getPool().query(
+      'SELECT extract(epoch from expires_at - now())::int AS seconds FROM staged_uploads WHERE id=$1', [signed.id]);
+    assert.ok(ttl.seconds > 7170 && ttl.seconds <= 7200);
+    assert.ok(new Date(signed.expiresAt).getTime() - Date.now() <= 300000);
     const alteredLength = await app.inject({ method: 'PUT', url: signed.url, headers: signed.headers, payload: pdf.subarray(1) });
     assert.equal(alteredLength.statusCode, 403);
     const alteredBytes = await app.inject({ method: 'PUT', url: signed.url, headers: signed.headers, payload: Buffer.alloc(pdf.length) });

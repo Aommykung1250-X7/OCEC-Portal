@@ -1,3 +1,5 @@
+import { UploadProgress } from './UploadProgress.jsx';
+import { prepareRegistrationSlip } from './registrationSlip.js';
 import { SchoolField } from "./SchoolField.jsx";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_PHONE_PATTERN, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
@@ -10,7 +12,7 @@ import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/i
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
-import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType, readFileAsDataUrl } from "./formUtils.js";
+import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType } from "./formUtils.js";
 import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { SchoolBatchForm } from "./SchoolBatchForm.jsx";
@@ -22,7 +24,7 @@ import { CertificatePhotoForm } from './CertificatePhotoForm.jsx';
 import { formatFinalPrice, getAvailableFinalPackageOptions, getFinalPackageOptions, isConfiguredFinalPrice, resolveFinalPackageSelection } from '../../../shared/finalPackages.js';
 import { useRegistrationDraft } from "./useRegistrationDraft.js";
 import { RegistrationDraftNotice } from "./RegistrationDraftNotice.jsx";
-import { stageRegistrationFile, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
+import { stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
 export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
   const isFinal = kind === "Final";
@@ -121,6 +123,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   }));
   const [fileName, setFileName] = useState("");
   const [slipFile, setSlipFile] = useState(null);
+  const [slipProgress, setSlipProgress] = useState(null);
   const [slipUploading, setSlipUploading] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [fileError, setFileError] = useState("");
@@ -239,8 +242,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setSlipFile(null);
     setFileError("");
     try {
-      const selected = { name: file.name, type: fileType, dataUrl: await readFileAsDataUrl(file) };
-      if (backendEnabled) await stageRegistrationFile(selected, { kind: "slip", fileName: file.name, mimeType: fileType, blob: file });
+      const selected = await prepareRegistrationSlip(file, fileType, backendEnabled, setSlipProgress);
       setSlipFile(selected);
       setFileName(file.name);
       setFileError("");
@@ -249,6 +251,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       setSlipFile(null);
       setFileError(error.message || "ไม่สามารถอัปโหลดหลักฐานการชำระเงินได้");
     } finally {
+      setSlipProgress(null);
       setSlipUploading(false);
     }
   }
@@ -583,6 +586,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
             </label>
             {fileError ? <p className="inline-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{fileError}</p> : null}
+            <UploadProgress progress={slipProgress} label="หลักฐานการชำระเงิน" />
             <div className="mt-4">
               <CertificatePhotoForm
                 value={certificatePhoto}

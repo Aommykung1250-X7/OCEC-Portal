@@ -1,3 +1,5 @@
+import { UploadProgress } from './UploadProgress.jsx';
+import { prepareRegistrationSlip } from './registrationSlip.js';
 import { SchoolField } from "./SchoolField.jsx";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_PHONE_PATTERN, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
@@ -14,17 +16,18 @@ import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { APPLICATION_STEPS, ApplicationPaymentTotals, ApplicationProgress, ApplicationReviewBlock, ApplicationStepActions, ApplicationStepTotal, useApplicationReview } from "./ApplicationSteps.jsx";
 import { getActiveExamYear, normalizeExamFormat } from "./applicationUtils.js";
-import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, groupPastPaperCatalog, readFileAsDataUrl } from "./formUtils.js";
+import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, groupPastPaperCatalog } from "./formUtils.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
-import { schoolDraftPhotoUrl, stageRegistrationFile, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
+import { schoolDraftPhotoUrl, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
 export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, draftKey, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, paymentAccounts, competitions, centerPosterVersion = null, backendEnabled = false }) {
   const confirmAction = useConfirm();
   const review = useApplicationReview(step, setStep);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
+  const [slipProgress, setSlipProgress] = useState(null);
   const [slipUploading, setSlipUploading] = useState(false);
   const [formError, setFormError] = useState("");
   const [errorSection, setErrorSection] = useState("");
@@ -53,9 +56,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
     setErrorSection("");
   }
 
-  function storeDraftPhoto(file) {
+  function storeDraftPhoto(file, onProgress) {
     return backendEnabled && draftKey
-      ? stageSchoolDraftPhoto(draftKey, { fileName: file.name, mimeType: file.type, blob: file })
+      ? stageSchoolDraftPhoto(draftKey, { fileName: file.name, mimeType: file.type, blob: file }, onProgress)
       : null;
   }
   const centersForCompetition = (competitionId) => getCommonCenters([competitionId], examCatalog, activeCenterCatalog, {
@@ -368,7 +371,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   const applicantPicker = (
     <ApplicationField label="เลือกผู้เข้าสอบ" hint={`ผู้เข้าสอบ ${activeIndex + 1} จาก ${batch.applicants.length} คน`} className="mb-4">
-      <select value={activeApplicant.id} onChange={(event) => {
+      <select disabled={photoUploading} value={activeApplicant.id} onChange={(event) => {
         setBatch((current) => ({ ...current, activeId: event.target.value }));
         setFormError("");
         setErrorSection("");
@@ -579,16 +582,17 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
               setSlipUploading(true);
               setBatch((current) => ({ ...current, paymentSlipFileName: backendEnabled ? "กำลังอัปโหลดหลักฐานการชำระเงิน…" : "กำลังอ่านหลักฐานการชำระเงิน…", paymentSlipFile: null, paymentSlipError: "" }));
               try {
-                const paymentSlipFile = { name: file.name, type: fileType, dataUrl: await readFileAsDataUrl(file) };
-                if (backendEnabled) await stageRegistrationFile(paymentSlipFile, { kind: "slip", fileName: file.name, mimeType: fileType, blob: file });
+                const paymentSlipFile = await prepareRegistrationSlip(file, fileType, backendEnabled, setSlipProgress);
                 setBatch((current) => ({ ...current, paymentSlipFileName: file.name, paymentSlipFile, paymentSlipError: "" }));
                 setFormError("");
               } catch (error) {
                 setBatch((current) => ({ ...current, paymentSlipFileName: "", paymentSlipFile: null, paymentSlipError: error.message || "ไม่สามารถอัปโหลดหลักฐานการชำระเงินได้" }));
               } finally {
+                setSlipProgress(null);
                 setSlipUploading(false);
               }
             }} /><span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={batch.paymentSlipFile?.dataUrl ? "check" : "upload"} /></span><span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{batch.paymentSlipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : batch.paymentSlipFileName || "แนบหลักฐานการชำระเงินยอดรวม 1 ไฟล์"}</strong>{batch.paymentSlipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={batch.paymentSlipFileName}>{batch.paymentSlipFileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">ยอด {totalLabel(batchTotals.totalPayment)} · JPG, PNG หรือ PDF · ไม่เกิน 10 MB{batch.paymentSlipError ? ` · ${batch.paymentSlipError}` : ""}</small></span><span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{batch.paymentSlipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span></label>
+            <UploadProgress progress={slipProgress} label="หลักฐานการชำระเงิน" />
             <div className="mt-4">
               {batch.applicants.length > 1 ? applicantPicker : null}
               <CertificatePhotoForm

@@ -269,7 +269,9 @@ test('school application keeps applicant changes across steps and submits the re
   const granted = staged && page.waitForResponse((response) =>
     new URL(response.url()).pathname === '/api/uploads/staged'
     && response.request().postDataJSON()?.fileName === receipt.name);
+  if (staged) await page.route('**/api/uploads/staged/mock/**', route => route.fulfill({ status: 503 }), { times: 1 });
   await slip.setInputFiles(receipt);
+  if (staged) await expect(page.getByRole('progressbar', { name: 'หลักฐานการชำระเงิน' })).toBeVisible();
   await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว', { exact: true })).toBeVisible();
   const slipGrant = granted && await (await granted).json();
   await page.locator('.confirm-check input').first().check();

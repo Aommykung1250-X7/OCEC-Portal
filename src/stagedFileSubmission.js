@@ -1,37 +1,42 @@
+import { putWithProgress, retryUpload } from './uploadTransfer.js';
+
 async function jsonResponse(response, fallback) {
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(result.error || fallback), { code: result.code });
+  if (!response.ok) throw Object.assign(new Error(result.error || fallback), { code: result.code, status: response.status });
   return result;
 }
 
-async function uploadFile(file, replacementToken) {
+async function uploadFile(file, replacementToken, onProgress) {
   const bytes = file.blob
     ? new Uint8Array(await file.blob.arrayBuffer())
     : Uint8Array.from(atob(file.dataBase64.replace(/^data:[^,]+,/, "")), (character) => character.charCodeAt(0));
   const checksum = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(checksum), (value) => value.toString(16).padStart(2, "0")).join("");
   const purpose = replacementToken ? "slip-replacement" : "registration";
-  const grant = await jsonResponse(await fetch("/api/uploads/staged", {
-    method: "POST",
+  const issueGrant = async () => jsonResponse(await fetch("/api/uploads/staged", {
+    method: "POST", signal: AbortSignal.timeout(30000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       purpose, kind: file.kind, fileName: file.fileName, mimeType: file.mimeType,
       byteLength: bytes.byteLength, sha256, ...(replacementToken ? { replacementToken } : {}),
     }),
   }), "ไม่สามารถเริ่มอัปโหลดไฟล์ได้");
-  const stored = await fetch(grant.url, { method: "PUT", credentials: "omit", headers: grant.headers, body: bytes });
-  if (!stored.ok) throw new Error("อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+  let grant;
+  await retryUpload(async () => {
+    if (!grant || Date.parse(grant.expiresAt) <= Date.now()) grant = await issueGrant();
+    await putWithProgress(grant, bytes, onProgress);
+  }, onProgress);
   return { uploadId: grant.id };
 }
 
 let stagedAvailability;
 const registrationUploads = new WeakMap();
-const registrationUploadReuseMs = 28 * 60 * 1000;
+const registrationUploadReuseMs = 118 * 60 * 1000;
 
-export async function stageRegistrationFile(source, file) {
+export async function stageRegistrationFile(source, file, onProgress) {
   if (!await stagedUploadsAvailable()) return;
   const started = Date.now();
-  const reference = await uploadFile(file);
+  const reference = await uploadFile(file, undefined, onProgress);
   registrationUploads.set(source, { reference, started });
 }
 
@@ -40,8 +45,8 @@ export function forgetRegistrationUploads(files) {
 }
 
 async function stagedUploadsAvailable() {
-  stagedAvailability ??= fetch("/api/uploads/staged/config", { cache: "no-store" })
-    .then(async (response) => response.status === 404 ? false : (await jsonResponse(response, "ตรวจสอบระบบอัปโหลดไม่สำเร็จ")).enabled === true)
+  stagedAvailability ??= retryUpload(() => fetch("/api/uploads/staged/config", { cache: "no-store", signal: AbortSignal.timeout(15000) })
+    .then(async (response) => response.status === 404 ? false : (await jsonResponse(response, "ตรวจสอบระบบอัปโหลดไม่สำเร็จ")).enabled === true))
     .catch((error) => {
       stagedAvailability = undefined;
       throw error;
@@ -53,14 +58,14 @@ export function schoolDraftPhotoUrl(draftKey, uploadId) {
   return `/api/registration-drafts/${encodeURIComponent(draftKey)}/photos${uploadId ? `/${encodeURIComponent(uploadId)}` : ""}`;
 }
 
-export async function stageSchoolDraftPhoto(draftKey, photo) {
+export async function stageSchoolDraftPhoto(draftKey, photo, onProgress) {
   if (!draftKey || !await stagedUploadsAvailable()) return null;
-  const { uploadId } = await uploadFile({ ...photo, kind: "photo" });
-  const { photo: reference } = await jsonResponse(await fetch(schoolDraftPhotoUrl(draftKey), {
-    method: "POST",
+  const { uploadId } = await uploadFile({ ...photo, kind: "photo" }, undefined, onProgress);
+  const { photo: reference } = await retryUpload(async () => jsonResponse(await fetch(schoolDraftPhotoUrl(draftKey), {
+    method: "POST", signal: AbortSignal.timeout(30000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ uploadId }),
-  }), "บันทึกรูปนักเรียนในฉบับร่างไม่สำเร็จ");
+  }), "บันทึกรูปนักเรียนในฉบับร่างไม่สำเร็จ"), onProgress);
   return reference;
 }
 

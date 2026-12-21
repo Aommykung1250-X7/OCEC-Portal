@@ -99,5 +99,6 @@ jobs:
         run: |
           bucket_dir=$(mktemp -d)
           trap 'rm -rf -- "$bucket_dir"' EXIT
+          PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/application-submit.spec.js test/e2e/registration-image.spec.js
           PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/admin-review-updates.spec.js test/e2e/school-application.spec.js test/e2e/school-draft-photos.spec.js
           PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/final-packages.spec.js test/e2e/final-shirts.spec.js
