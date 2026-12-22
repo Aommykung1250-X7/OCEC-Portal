@@ -25,9 +25,9 @@ test('identifies online centers from their catalog identity or saved name', () =
 
 test('center import preserves existing identity, trims cells, and adds online center', () => {
   const result = parseCenterRows([
-    ['Center', 'Code'],
-    [' Bangkok New ', ' 554 '],
-    ['New Center', '590'],
+    ['Code', 'Center'],
+    [' 554 ', ' Bangkok New '],
+    ['590', 'New Center'],
   ], centers);
   assert.deepEqual(result.issues, []);
   assert.deepEqual(result.centers.map(({ id, code, name }) => ({ id, code, name })), [
@@ -39,11 +39,11 @@ test('center import preserves existing identity, trims cells, and adds online ce
 
 test('center import reports invalid rows with spreadsheet row numbers', () => {
   const result = parseCenterRows([
-    ['Center', 'Code'],
-    ['No code', ''],
-    ['Incomplete', '000'],
-    ['Bangkok', '554'],
-    ['Duplicate', '554'],
+    ['Code', 'Center'],
+    ['', 'No code'],
+    ['000', 'Incomplete'],
+    ['554', 'Bangkok'],
+    ['554', 'Duplicate'],
   ]);
   assert.deepEqual(result.issues.map(({ row }) => row), [2, 3, 5]);
   assert.match(result.issues[0].message, /ชื่อศูนย์สอบและรหัส/);
@@ -54,10 +54,10 @@ test('center import reports invalid rows with spreadsheet row numbers', () => {
 
 test('center import preview rejects codes that cannot form a three-digit Heat prefix', () => {
   const result = parseCenterRows([
-    ['Center', 'Code'],
-    ['Too short', '55'],
-    ['Not numeric', 'ABC'],
-    ['Too long', '1234'],
+    ['Code', 'Center'],
+    ['55', 'Too short'],
+    ['ABC', 'Not numeric'],
+    ['1234', 'Too long'],
   ]);
   assert.deepEqual(result.issues.map(({ row }) => row), [2, 3, 4]);
   assert.deepEqual(result.centers.map(({ code }) => code), ['500']);

@@ -76,8 +76,8 @@ export function parseCenterRows(rows, existingCenters = []) {
 
   (rows || []).slice(1).forEach((row, index) => {
     const excelRow = index + 2;
-    const name = normalizeName(row?.[0]);
-    const code = normalizeCode(row?.[1]);
+    const code = normalizeCode(row?.[0]);
+    const name = normalizeName(row?.[1]);
     if (!name || !code) {
       issues.push({ row: excelRow, code, name, message: "ต้องมีชื่อศูนย์สอบและรหัสศูนย์สอบ" });
       return;
