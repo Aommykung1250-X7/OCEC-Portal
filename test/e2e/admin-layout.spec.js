@@ -50,7 +50,7 @@ test('ten live admin routes fit desktop, tablet and phone widths', async ({ page
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
-  const routes = ['dashboard', 'registrations', 'exams', 'form-options', 'results', 'final-ids',
+  const routes = ['dashboard', 'registrations', 'exams', 'past-paper-sales', 'form-options', 'results', 'final-ids',
     'mock-papers', 'integrations/sheets', 'review', 'applications/' + fixture.id, 'applications/' + fixture.id + '/edit'];
   for (const route of routes) {
     if (route !== 'dashboard') await page.goto('/portal-admin/' + route);

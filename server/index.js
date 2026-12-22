@@ -1,3 +1,6 @@
+import { copyOverview } from './sheetChecks.js';
+import { checkApplicationCopies } from './googleWorkspace.js';
+import { registerReports } from "./reports.js";
 import { deliveryHistory } from './deliverySheets.js';
 import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
@@ -10,7 +13,28 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getPool, transaction } from './db.js';
 import { registerApplicationReviewEvents } from './applicationReviewEvents.js';
-import { archiveExamRound, createExamRounds, createYearlyCompetitionRounds, deleteUnusedCenter, formatCatalogEtag, loadCatalog, parseCatalogRevision, saveCatalogSnapshot, saveCompetitionPastPaperSettings, saveGeneralCatalogOptions, savePaymentAccountsSnapshot, updateExamRound } from './catalog.js';
+import {
+  archiveExamRound,
+  archivePastPaper,
+  createExamRounds,
+  createPastPaper,
+  createYearlyCompetitionRounds,
+  deleteUnusedCenter,
+  formatCatalogEtag,
+  getPublicSellablePastPapers,
+  listAdminPastPapers,
+  listPastPaperSaleSettings,
+  loadCatalog,
+  parseCatalogRevision,
+  previewCopyPastPaperSaleSettings,
+  restorePastPaper,
+  saveCatalogSnapshot,
+  saveGeneralCatalogOptions,
+  savePastPaperSaleSettings,
+  savePaymentAccountsSnapshot,
+  updateExamRound,
+  updatePastPaper,
+} from './catalog.js';
 import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
 import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
@@ -186,6 +210,12 @@ export function buildApp({
     return reply.code(status).send({
       error: status === 500 ? 'Internal server error' : error.message,
       ...(error.code === 'CENTER_IN_USE' ? { code: error.code } : {}),
+      ...(['PAST_PAPER_NOT_FOR_SALE', 'PAST_PAPER_PRICE_CHANGED'].includes(error.code) ? {
+        code: error.code,
+        ...(error.invalidPastPaperIds ? { invalidPastPaperIds: error.invalidPastPaperIds } : {}),
+        ...(error.changedPastPaperIds ? { changedPastPaperIds: error.changedPastPaperIds } : {}),
+      } : {}),
+      ...(error.fieldErrors ? { fieldErrors: error.fieldErrors } : {}),
       ...(['STAGED_UPLOAD_EXPIRED', 'STAGED_UPLOAD_MISSING', 'STAGED_UPLOAD_BEING_VERIFIED'].includes(error.code) ? { code: error.code } : {}),
       ...(status === 409 && error.existingApplicationId ? { existingApplicationId: error.existingApplicationId } : {}),
       ...(['CATALOG_REVISION_CONFLICT', 'CATALOG_REVISION_REQUIRED'].includes(error.code) ? { code: error.code, currentRevision: error.currentRevision } : {}),
@@ -217,6 +247,7 @@ export function buildApp({
   const largeEditHooks = [sensitiveNoStore, admitLargeEdit];
   const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
   registerStagedUploadRoutes(app);
+  registerReports(app, { preHandler: requireAdmin, onRequest: sensitiveNoStore });
   app.get('/api/admin/integrations/metrics', { onRequest: sensitiveNoStore, preHandler: requireAdmin },
     async () => portalMetrics(getPool()));
   const centerPosterDefaultPath = join(dirname(fileURLToPath(import.meta.url)), '../public/paper-based-centers-poster.png');
@@ -341,31 +372,120 @@ export function buildApp({
     const created = await createYearlyCompetitionRounds(request.body, request.user.id, extractCatalogRevision(request, { required: true }));
     return reply.code(201).header('ETag', formatCatalogEtag(created.revision)).send(created);
   });
-  app.put('/api/admin/competitions/:id/past-papers', {
+  app.get('/api/past-papers/sellable', {
+    schema: {
+      querystring: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['year'],
+        properties: {
+          year: { type: 'string', minLength: 4, maxLength: 8 },
+          roundType: { type: 'string', enum: ['HEAT', 'FINAL', 'FINAL_X'] },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const result = await getPublicSellablePastPapers({
+      year: request.query.year,
+      roundType: request.query.roundType || 'HEAT',
+    });
+    return reply.header('ETag', formatCatalogEtag(result.revision)).header('Cache-Control', 'no-cache').send(result);
+  });
+
+  const pastPaperFormSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['competitionId', 'paperRoundType', 'paperYear', 'title', 'price'],
+    properties: {
+      competitionId: { type: 'string', minLength: 1, maxLength: 80 },
+      paperRoundType: { type: 'string', enum: ['HEAT', 'FINAL'] },
+      paperYear: { anyOf: [{ type: 'integer' }, { type: 'string', maxLength: 16 }] },
+      title: { type: 'string', minLength: 1, maxLength: 255 },
+      price: { anyOf: [{ type: 'number' }, { type: 'string', maxLength: 32 }] },
+      expectedRevision: { type: 'integer', minimum: 1 },
+    },
+  };
+
+  app.get('/api/admin/past-papers', { preHandler: requireAdmin }, async (request, reply) => {
+    const result = await listAdminPastPapers();
+    return reply.header('ETag', formatCatalogEtag(result.revision)).send(result);
+  });
+  app.post('/api/admin/past-papers', {
+    preHandler: requireAdmin,
+    schema: { body: pastPaperFormSchema },
+  }, async (request, reply) => {
+    const created = await createPastPaper(request.body, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.code(201).header('ETag', formatCatalogEtag(created.revision)).send(created);
+  });
+  app.patch('/api/admin/past-papers/:id', {
     preHandler: requireAdmin,
     schema: {
-      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 80 } } },
+      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 180 } } },
+      body: pastPaperFormSchema,
+    },
+  }, async (request, reply) => {
+    const updated = await updatePastPaper(request.params.id, request.body, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.header('ETag', formatCatalogEtag(updated.revision)).send(updated);
+  });
+  app.post('/api/admin/past-papers/:id/archive', {
+    preHandler: requireAdmin,
+    schema: {
+      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 180 } } },
+      body: { type: ['object', 'null'], additionalProperties: false, properties: { expectedRevision: { type: 'integer', minimum: 1 } } },
+    },
+  }, async (request, reply) => {
+    const archived = await archivePastPaper(request.params.id, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.header('ETag', formatCatalogEtag(archived.revision)).send(archived);
+  });
+  app.post('/api/admin/past-papers/:id/restore', {
+    preHandler: requireAdmin,
+    schema: {
+      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 180 } } },
+      body: { type: ['object', 'null'], additionalProperties: false, properties: { expectedRevision: { type: 'integer', minimum: 1 } } },
+    },
+  }, async (request, reply) => {
+    const restored = await restorePastPaper(request.params.id, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.header('ETag', formatCatalogEtag(restored.revision)).send(restored);
+  });
+
+  app.get('/api/admin/past-paper-sales', { preHandler: requireAdmin }, async (request, reply) => {
+    const result = await listPastPaperSaleSettings();
+    return reply.header('ETag', formatCatalogEtag(result.revision)).send(result);
+  });
+  app.put('/api/admin/past-paper-sales', {
+    preHandler: requireAdmin,
+    schema: {
       body: {
         type: 'object',
         additionalProperties: false,
-        required: ['selectedPastPaperIds'],
+        required: ['academicYear', 'registrationRoundType', 'paperIds'],
         properties: {
-          year: { type: ['string', 'null'], maxLength: 16 },
-          selectedPastPaperIds: { type: 'array', uniqueItems: true, maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 180 } },
-          excludedPastPaperIds: { type: 'array', uniqueItems: true, maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 180 } },
+          academicYear: { anyOf: [{ type: 'string', maxLength: 16 }, { type: 'integer' }] },
+          registrationRoundType: { type: 'string', enum: ['HEAT', 'FINAL', 'FINAL_X'] },
+          paperIds: { type: 'array', uniqueItems: true, maxItems: 500, items: { type: 'string', minLength: 1, maxLength: 180 } },
           expectedRevision: { type: 'integer', minimum: 1 },
         },
       },
     },
   }, async (request, reply) => {
-    const catalog = await saveCompetitionPastPaperSettings({
-      competitionId: request.params.id,
-      year: request.body.year || null,
-      selectedPastPaperIds: request.body.selectedPastPaperIds,
-      excludedPastPaperIds: request.body.excludedPastPaperIds,
-    }, request.user.id, extractCatalogRevision(request, { required: true }));
-    return reply.header('ETag', formatCatalogEtag(catalog.revision)).send({ catalog, revision: catalog.revision });
+    const saved = await savePastPaperSaleSettings(request.body, request.user.id, extractCatalogRevision(request, { required: true }));
+    return reply.header('ETag', formatCatalogEtag(saved.revision)).send(saved);
   });
+  app.post('/api/admin/past-paper-sales/copy-preview', {
+    preHandler: requireAdmin,
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sourceAcademicYear', 'targetAcademicYear', 'registrationRoundType'],
+        properties: {
+          sourceAcademicYear: { anyOf: [{ type: 'string', maxLength: 16 }, { type: 'integer' }] },
+          targetAcademicYear: { anyOf: [{ type: 'string', maxLength: 16 }, { type: 'integer' }] },
+          registrationRoundType: { type: 'string', enum: ['HEAT', 'FINAL', 'FINAL_X'] },
+        },
+      },
+    },
+  }, async (request) => previewCopyPastPaperSaleSettings(request.body));
 
   app.get('/api/admin/exams/:id/temp-links', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
@@ -443,6 +563,7 @@ export function buildApp({
     candidateName: { type: 'string', minLength: 1, maxLength: 255 }, award: { type: 'string', minLength: 1, maxLength: 80 },
   } };
   const finalIdRowSchema = { type: 'object', additionalProperties: false, required: ['candidateNo','schoolName','candidateName'], properties: {
+    applicationItemId: { type: 'string', format: 'uuid' },
     candidateNo: { type: 'string', minLength: 1, maxLength: 80 }, examNumber: { type: 'string', maxLength: 80 },
     grade: { type: 'string', minLength: 1, maxLength: 120 }, schoolName: { type: 'string', minLength: 1, maxLength: 255 },
     candidateName: { type: 'string', minLength: 1, maxLength: 255 },
@@ -499,7 +620,12 @@ export function buildApp({
   });
   app.post('/api/admin/google-workspace/initialize-drive', { preHandler: requireAdmin }, async () => initializeGoogleDriveFolders());
   app.post('/api/admin/google-workspace/organize-payment-slips', { preHandler: requireAdmin }, async () => organizeExistingGoogleDrivePaymentSlips());
-  app.get('/api/admin/integrations/status', { preHandler: requireAdmin }, async () => ({ workspace: await googleWorkspaceStatus(), queue: await integrationQueueStatus() }));
+  app.get('/api/admin/integrations/status', { preHandler: requireAdmin }, async () => ({ workspace: await googleWorkspaceStatus(), queue: await integrationQueueStatus(), copies: await copyOverview() }));
+  app.post('/api/admin/integrations/sheets/check', { preHandler: requireAdmin, onRequest: sensitiveNoStore,
+    schema: {body:{type:'object', additionalProperties:false, properties:{
+      year:{type:'string',maxLength:30},competition:{type:'string',maxLength:80},repair:{type:'boolean'}
+    }}}
+  }, async request => checkApplicationCopies(request.body));
   app.post('/api/admin/integrations/sheets/sync', { preHandler: requireAdmin }, async () => {
     const result = await getPool().query(`SELECT ai.id AS application_item_id,a.version FROM application_items ai
       JOIN applications a ON a.id=ai.application_id WHERE a.status='approved' AND a.deleted_at IS NULL ORDER BY a.approved_at,a.id,ai.id`);
@@ -520,9 +646,15 @@ export function buildApp({
     type: 'object', additionalProperties: false, required: ['year', 'startDate', 'endDate'], properties: {
       year: { type: 'string', minLength: 1, maxLength: 30 },
       competition: { type: 'string', minLength: 1, maxLength: 80 },
+      registeredCompetition: { type: 'string', minLength: 1, maxLength: 80 },
       kind: { type: 'string', enum: ['mock','papers'] },
       approvedOnly: { type: 'boolean' },
+      statusFilter: { type: 'string', enum: ['all', 'approved', 'pending'] },
+      source: { type: 'string', enum: ['all', 'individual', 'school'] },
       round: { type: 'string', enum: ['HEAT','FINAL','FINAL_X'] },
+      paperRound: { type: 'string', enum: ['HEAT','FINAL'] },
+      paperYear: { type: 'string', maxLength: 8 },
+      paperId: { type: 'string', maxLength: 180 },
       paper: { type: 'string', maxLength: 2000 },
       grade: { type: 'string', minLength: 1, maxLength: 120 },
       search: { type: 'string', maxLength: 160 },
@@ -557,6 +689,7 @@ export function buildApp({
         ...finalBookingItemProperties,
       } } },
       pastPaperIds: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string' } },
+      expectedPastPaperPrices: { type: 'object', additionalProperties: { type: 'number', minimum: 0 }, maxProperties: 50 },
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
       certificatePhoto: certificatePhotoSchema,
@@ -771,7 +904,7 @@ export function buildApp({
     body: { type: ['object', 'null'], additionalProperties: false, properties: { reason: { type: 'string', maxLength: 240 } } },
   } }, async (request) => deleteAdminApplication(request.params.id, request.user.id, request.body?.reason || ''));
 
-  app.patch('/api/admin/exams/:id', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } }, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { expectedRevision: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['save_draft', 'confirm_schedule', 'open_now', 'close_now', 'reopen', 'save_past_papers'] }, title: { type: 'string', minLength: 1 }, openDate: { type: ['string','null'], format: 'date' }, closeDate: { type: ['string','null'], format: 'date' }, editCloseDate: { type: ['string','null'], format: 'date' }, examDate: { type: ['string','null'], format: 'date' }, finalConfirmCloseDate: { type: ['string','null'], format: 'date' }, examStartTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, examEndTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, venueName: { type: ['string','null'], maxLength: 255 }, scheduleConfirmed: { type: 'boolean' }, manualOpenOverride: { type: 'boolean' }, manualClosed: { type: 'boolean' }, finalManuallyClosed: { type: 'boolean' }, isOpen: { type: 'boolean' }, accent: { type: ['string','null'] }, logoDataUrl: { type: 'string', maxLength: 7000000 }, description: { type: 'string' }, packagePrices: finalPackagePriceSchema, guestPrice: { type: ['number','null'], minimum: 0 }, prices: { type: 'object', additionalProperties: false, properties: { paperBased: { type: 'number', minimum: 0 }, onlineExam: { type: 'number', minimum: 0 } } }, gradeOptions: { type: 'array', uniqueItems: true, items: { type: 'string' } }, centerIds: { type: 'array', uniqueItems: true, items: { type: 'string' } }, selectedPastPaperIds: { type: 'array', uniqueItems: true, maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 180 } }, excludedPastPaperIds: { type: 'array', uniqueItems: true, maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 180 } } } } } }, async (request, reply) => {
+  app.patch('/api/admin/exams/:id', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } }, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { expectedRevision: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['save_draft', 'confirm_schedule', 'open_now', 'close_now', 'reopen'] }, title: { type: 'string', minLength: 1 }, openDate: { type: ['string','null'], format: 'date' }, closeDate: { type: ['string','null'], format: 'date' }, editCloseDate: { type: ['string','null'], format: 'date' }, examDate: { type: ['string','null'], format: 'date' }, finalConfirmCloseDate: { type: ['string','null'], format: 'date' }, examStartTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, examEndTime: { type: ['string','null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }, venueName: { type: ['string','null'], maxLength: 255 }, scheduleConfirmed: { type: 'boolean' }, manualOpenOverride: { type: 'boolean' }, manualClosed: { type: 'boolean' }, finalManuallyClosed: { type: 'boolean' }, isOpen: { type: 'boolean' }, accent: { type: ['string','null'] }, logoDataUrl: { type: 'string', maxLength: 7000000 }, description: { type: 'string' }, packagePrices: finalPackagePriceSchema, guestPrice: { type: ['number','null'], minimum: 0 }, prices: { type: 'object', additionalProperties: false, properties: { paperBased: { type: 'number', minimum: 0 }, onlineExam: { type: 'number', minimum: 0 } } }, gradeOptions: { type: 'array', uniqueItems: true, items: { type: 'string' } }, centerIds: { type: 'array', uniqueItems: true, items: { type: 'string' } } } } } }, async (request, reply) => {
     const { expectedRevision: _ignored, ...patch } = request.body;
     const updated = await updateExamRound(request.params.id, patch, request.user.id, extractCatalogRevision(request, { required: true }));
     if (!updated) return reply.code(404).send({ error: 'Exam round not found' });
@@ -790,7 +923,9 @@ export function buildApp({
 
   const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
   if (existsSync(join(distDir, 'index.html'))) {
-    app.register(fastifyStatic, { root: distDir, prefix: '/' });
+    app.register(fastifyStatic, { root: distDir, prefix: '/', setHeaders(response, path) {
+      if (/[-.][a-zA-Z0-9_-]{8}\.woff2$/.test(path)) response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } });
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found' });
       const location = new URL(request.url, 'http://localhost');

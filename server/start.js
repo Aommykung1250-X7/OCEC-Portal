@@ -1,3 +1,4 @@
+import { checkApplicationCopies, googleWorkspaceStatus } from './googleWorkspace.js';
 import { validateStartupConfig } from './config.js';
 import { app } from './index.js';
 import { startIntegrationWorker } from './integrationWorker.js';
@@ -22,7 +23,16 @@ async function cleanupUploads() {
 }
 const uploadCleanup = setInterval(cleanupUploads, 5 * 60 * 1000);
 uploadCleanup.unref();
+// A read-only comparison on Drive. Repairs require the administrator's action.
+const sheetAudit = setInterval(async () => {
+  try {
+    const status = await googleWorkspaceStatus();
+    if (status.connected && status.health !== 'reconnect') await checkApplicationCopies();
+  } catch { app.log.warn('Scheduled application sheet check failed'); }
+}, 6 * 60 * 60 * 1000);
+sheetAudit.unref();
 app.addHook('onClose', async () => {
+  clearInterval(sheetAudit);
   clearInterval(draftCleanup);
   clearInterval(uploadCleanup);
   stopIntegrationWorker();

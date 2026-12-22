@@ -126,7 +126,7 @@ export async function ensureApplicationSheetLayout(request,spreadsheetId,title) 
   return sheet;
 }
 
-export async function writeApplicationSheetRow(request,spreadsheetId,title,itemId,values) {
+export async function writeApplicationSheetRow(request,spreadsheetId,title,itemId,values,repair=false) {
   const sheet=await ensureApplicationSheetLayout(request,spreadsheetId,title);
   const url=base(spreadsheetId);
   const found=await request(`${url}/developerMetadata:search`,post({dataFilters:[{developerMetadataLookup:{metadataKey:APPLICATION_ITEM_METADATA_KEY,metadataValue:itemId,locationType:'ROW',visibility:'DOCUMENT'}}]}));
@@ -134,6 +134,17 @@ export async function writeApplicationSheetRow(request,spreadsheetId,title,itemI
   if(matches.length>1) throw new Error('Duplicate application row metadata; sync stopped');
   if(matches.length) {
     const rowNumber=matches[0].startIndex+1;
+    if (repair) {
+      const target = found.matchedDeveloperMetadata.find(({developerMetadata:m})=>m.location.dimensionRange.sheetId===sheet.sheetId).developerMetadata;
+      if (!Number.isInteger(target.metadataId)) throw new Error('Missing metadata ID for Sheets repair');
+      const result=await request(`${url}/values:batchUpdateByDataFilter`,post({
+        valueInputOption:'RAW', data:[{dataFilter:{developerMetadataLookup:{
+          metadataId:target.metadataId,metadataKey:APPLICATION_ITEM_METADATA_KEY,metadataValue:itemId,locationType:'ROW',visibility:'DOCUMENT'
+        }}, majorDimension:'ROWS',values:[values]}]
+      }));
+      if (result.totalUpdatedRows!==1) throw new Error('Sheets repair target changed');
+      return {outcome:'updated',rowNumber};
+    }
     await request(`${url}/values/${range(title,`A${rowNumber}:Y${rowNumber}`)}?valueInputOption=RAW`,{method:'PUT',body:JSON.stringify({values:[values]})});
     await request(`${url}:batchUpdate`,post({requests:[{autoResizeDimensions:{dimensions:{sheetId:sheet.sheetId,dimension:'ROWS',startIndex:rowNumber-1,endIndex:rowNumber}}}]}));
     return {outcome:'updated',rowNumber};

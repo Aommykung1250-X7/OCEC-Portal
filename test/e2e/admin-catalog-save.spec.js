@@ -196,27 +196,31 @@ test('saved catalog remains after reload', async ({ page }) => {
   await expect(centers.getByRole('textbox', { name: 'รหัสศูนย์สอบ Persisted Browser Center' })).toHaveValue('886');
 });
 
-test('past paper sale toggle is a button and deletion stays deleted after reload', async ({ page }) => {
+test('central past paper 5-field catalog adds, edits, archives, and persists archived state after reload', async ({ page }) => {
   await formOptionsPage(page);
   let papers = await openAccordion(page, 'ข้อสอบเก่าและราคา');
-  const name = `Browser Delete Paper ${Date.now()}`;
-  await papers.getByRole('textbox', { name: 'ชื่อรายการข้อสอบเก่าใหม่' }).fill(name);
-  let saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
+  const name = `Browser Archive Paper ${Date.now()}`;
+
   await papers.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
-  await saved;
+  const dialog = page.getByRole('dialog', { name: 'เพิ่มข้อสอบเก่า' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel(/รายการสอบ/).selectOption('bbb');
+  await dialog.getByLabel(/รอบสอบ/).selectOption('HEAT');
+  await dialog.getByLabel(/ปีการศึกษา/).fill('2026');
+  await dialog.getByLabel(/ชื่อข้อสอบ/).fill(name);
+  await dialog.getByLabel(/ราคา/).fill('250');
+  const created = page.waitForResponse((response) => response.url().endsWith('/api/admin/past-papers') && response.request().method() === 'POST' && response.ok());
+  await dialog.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await created;
+  await expect(dialog).not.toBeVisible();
 
   const row = papers.locator('tbody tr').filter({ hasText: name });
-  const toggleBtn = row.getByRole('button', { name: `ปิดขายข้อสอบเก่า ${name}` });
-  await expect(toggleBtn).toHaveClass(/admin-paper-toggle-close/);
-  saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await toggleBtn.click();
-  await saved;
-  await expect(row.getByRole('button', { name: `เปิดขายข้อสอบเก่า ${name}` })).toHaveClass(/admin-paper-toggle-open/);
+  await expect(row).toHaveCount(1);
 
-  saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
-  await row.getByRole('button', { name: `ลบข้อสอบเก่า ${name}` }).click();
-  await page.getByRole('dialog', { name: 'ลบข้อสอบเก่า?' }).getByRole('button', { name: 'ลบข้อสอบเก่า' }).click();
-  await saved;
+  const archived = page.waitForResponse((response) => response.url().includes('/api/admin/past-papers/') && response.url().endsWith('/archive') && response.request().method() === 'POST' && response.ok());
+  await row.getByRole('button', { name: /เก็บเข้าคลัง/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันเก็บเข้าคลัง' }).click();
+  await archived;
   await expect(row).toHaveCount(0);
 
   await page.reload();

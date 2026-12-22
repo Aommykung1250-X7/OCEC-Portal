@@ -11,7 +11,7 @@ export const APPLICATION_STEPS = {
 
 const stepLabels = ["รูปแบบสมัคร", "ข้อมูลผู้สมัคร", "รายการสอบ", "ข้อสอบเก่า", "ตรวจสอบและชำระเงิน"];
 
-export function ApplicationProgress({ step, firstStep = APPLICATION_STEPS.source, focusOnMount = false }) {
+export function ApplicationProgress({ step, firstStep = APPLICATION_STEPS.source, skipPapers = false, focusOnMount = false }) {
   const progressRef = useRef(null);
   const previousStep = useRef(focusOnMount || step !== firstStep ? null : step);
 
@@ -22,25 +22,31 @@ export function ApplicationProgress({ step, firstStep = APPLICATION_STEPS.source
     progressRef.current.scrollIntoView({ block: "start", behavior: "instant" });
   }, [step]);
 
+  const visibleSteps = stepLabels
+    .map((label, position) => ({ label, position }))
+    .filter(({ position }) => position >= firstStep && (!skipPapers || position !== APPLICATION_STEPS.papers));
+  const currentStepIndex = Math.max(
+    0,
+    visibleSteps.findIndex((item) => item.position === step),
+  );
+  const currentLabel = visibleSteps[currentStepIndex]?.label || stepLabels[step] || "";
+
   return (
     <nav className="surface grid min-w-0 scroll-mt-24 gap-3 rounded-2xl p-4 outline-none sm:p-5" aria-label="ขั้นตอนการสมัคร" ref={progressRef} tabIndex={-1}>
-      <p className="m-0 text-sm font-bold text-ocec-brand">ขั้นตอนที่ {step - firstStep + 1} จาก {stepLabels.length - firstStep} <span className="text-ocec-ink">· {stepLabels[step]}</span></p>
+      <p className="m-0 text-sm font-bold text-ocec-brand">ขั้นตอนที่ {currentStepIndex + 1} จาก {visibleSteps.length} <span className="text-ocec-ink">· {currentLabel}</span></p>
       <ol className="m-0 flex list-none gap-1.5 p-0 sm:gap-3">
-        {stepLabels.slice(firstStep).map((label, index) => {
-          const position = index + firstStep;
-          return (
-            <li key={label} className="grid min-w-0 flex-1 gap-2" aria-current={position === step ? "step" : undefined}>
-              <span className={`h-1.5 rounded-full ${position === step ? "bg-ocec-brand" : position < step ? "bg-ocec-accent" : "bg-ocec-border"}`} aria-hidden="true" />
-              <span className={`sr-only sm:not-sr-only sm:text-xs ${position === step ? "font-bold text-ocec-brand" : "text-ocec-muted"}`}>{label}</span>
-            </li>
-          );
-        })}
+        {visibleSteps.map(({ label, position }) => (
+          <li key={label} className="grid min-w-0 flex-1 gap-2" aria-current={position === step ? "step" : undefined}>
+            <span className={`h-1.5 rounded-full ${position === step ? "bg-ocec-brand" : position < step ? "bg-ocec-accent" : "bg-ocec-border"}`} aria-hidden="true" />
+            <span className={`sr-only sm:not-sr-only sm:text-xs ${position === step ? "font-bold text-ocec-brand" : "text-ocec-muted"}`}>{label}</span>
+          </li>
+        ))}
       </ol>
     </nav>
   );
 }
 
-export function useApplicationReview(step, setStep) {
+export function useApplicationReview(step, setStep, { skipPapers = false } = {}) {
   const [editing, setEditing] = useState(false);
 
   return {
@@ -50,8 +56,19 @@ export function useApplicationReview(step, setStep) {
       setStep(destination);
     },
     advance() {
-      setStep(editing ? APPLICATION_STEPS.payment : step + 1);
+      if (editing) {
+        setStep(APPLICATION_STEPS.payment);
+        setEditing(false);
+        return;
+      }
+      const next = step + 1;
+      setStep(skipPapers && next === APPLICATION_STEPS.papers ? APPLICATION_STEPS.payment : next);
       setEditing(false);
+    },
+    back(firstStep = APPLICATION_STEPS.source) {
+      const prev = step - 1;
+      const target = skipPapers && prev === APPLICATION_STEPS.papers ? APPLICATION_STEPS.competition : prev;
+      setStep(Math.max(firstStep, target));
     },
   };
 }

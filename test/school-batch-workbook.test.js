@@ -105,3 +105,74 @@ test('import distinguishes a listed school, a custom name, and incomplete Other'
   assert.equal(custom.applicants[0].certificateSchoolName, 'New School QA');
   assert.ok((await readSchool('Other')).issues.some(issue => issue.message.includes('Other')));
 });
+
+test('Excel template and import use central sellable past papers, allow cross-competition purchases, and validate closed/duplicate/zero-paper cases', async () => {
+  const multiCatalog = {
+    year: 2027,
+    roundType: 'HEAT',
+    competitions: [
+      { id: 'bbb', short: 'BBB', grades: ['G1', 'G2'], centerIds: ['center-554'] },
+      { id: 'hkiso', short: 'HKISO', grades: ['G1', 'G2'], centerIds: ['center-554'] },
+    ],
+    competitionCatalog: [
+      { id: 'bbb', short: 'BBB', name: 'Big Bay Bei' },
+      { id: 'hkiso', short: 'HKISO', name: 'HKISO' },
+      { id: 'hkico', short: 'HKICO', name: 'HKICO' },
+    ],
+    examCatalog: [
+      { id: 'bbb-heat-2027', competitionId: 'bbb', year: 2027, roundType: 'HEAT', centerIds: ['center-554'] },
+      { id: 'hkiso-heat-2027', competitionId: 'hkiso', year: 2027, roundType: 'HEAT', centerIds: ['center-554'] },
+    ],
+    centerCatalog: [
+      { id: 'center-500', code: '500', name: 'Online : Home Base', active: true },
+      { id: 'center-554', code: '554', name: 'Bangkok', active: true },
+    ],
+    pastPaperCatalog: [
+      { id: 'bbb-2026', competitionId: 'bbb', paperRoundType: 'HEAT', paperYear: 2026, title: 'BBB 2026', price: 250, active: true, archived: false },
+      { id: 'hkico-2025', competitionId: 'hkico', paperRoundType: 'HEAT', paperYear: 2025, title: 'HKICO 2025', price: 250, active: true, archived: false },
+      { id: 'not-for-sale', competitionId: 'bbb', paperRoundType: 'FINAL', paperYear: 2025, title: 'Closed Paper', price: 350, active: true, archived: false },
+    ],
+    pastPaperSaleSettings: [
+      { academicYear: '2027', registrationRoundType: 'HEAT', paperIds: ['bbb-2026', 'hkico-2025'] },
+    ],
+  };
+
+  // 1. Template includes only sellable papers (including HKICO whose exam is NOT open), excludes not-for-sale
+  const bytes = Buffer.from(schoolTemplateBytes(multiCatalog));
+  const [{ data }] = await readExcelFile(bytes);
+  const templateHeaders = data[2].map((cell) => String(cell || ''));
+  assert.ok(templateHeaders.some((h) => h.includes('[bbb-2026]')));
+  assert.ok(templateHeaders.some((h) => h.includes('[hkico-2025]')));
+  assert.ok(!templateHeaders.some((h) => h.includes('[not-for-sale]')));
+
+  // 2. Template with 0 sellable papers generates cleanly without past-paper columns
+  const zeroBytes = Buffer.from(schoolTemplateBytes({ ...multiCatalog, pastPaperSaleSettings: [{ academicYear: '2027', registrationRoundType: 'HEAT', paperIds: [] }] }));
+  const [{ data: zeroData }] = await readExcelFile(zeroBytes);
+  assert.ok(!zeroData[2].some((cell) => String(cell || '').includes('ข้อสอบเก่า')));
+
+  // 3. Cross-competition import: registers BBB only, buys BBB-2026 + HKICO-2025 -> valid!
+  const crossHeaders = [
+    ...headers.slice(0, 18),
+    'ข้อสอบเก่า BBB 2026 [bbb-2026]',
+    'ข้อสอบเก่า HKICO 2025 [hkico-2025]',
+  ];
+  const crossRow = [...valid.slice(0, 18), 'ซื้อ', 'ซื้อ'];
+  const csvCross = [crossHeaders, crossRow].map((cells) => cells.join(',')).join('\n');
+  const crossRes = await parseSchoolWorkbook(await readWorkbook({ name: 'cross.csv', type: 'text/csv', size: csvCross.length, text: async () => csvCross, arrayBuffer: async () => Buffer.from(csvCross) }), multiCatalog);
+  assert.deepEqual(crossRes.issues, []);
+  assert.deepEqual(crossRes.applicants[0].pastPaperIds, ['bbb-2026', 'hkico-2025']);
+
+  // 4. Buying a paper that was closed after template download fails with sheet/row/cell/field error
+  const closedHeaders = [...headers.slice(0, 18), 'ข้อสอบเก่า Closed Paper [not-for-sale]'];
+  const closedRow = [...valid.slice(0, 18), 'ซื้อ'];
+  const csvClosed = [closedHeaders, closedRow].map((cells) => cells.join(',')).join('\n');
+  const closedRes = await parseSchoolWorkbook(await readWorkbook({ name: 'closed.csv', type: 'text/csv', size: csvClosed.length, text: async () => csvClosed, arrayBuffer: async () => Buffer.from(csvClosed) }), multiCatalog);
+  assert.ok(closedRes.issues.some((i) => i.row === 2 && i.cell && i.sheet && /ไม่ได้เปิดขาย/.test(i.message)));
+
+  // 5. Duplicate past paper columns selected for the same applicant fails with row/cell error
+  const dupHeaders = [...headers.slice(0, 18), 'ข้อสอบเก่า BBB 2026 [bbb-2026]', 'ข้อสอบเก่า BBB 2026 Copy [bbb-2026]'];
+  const dupRow = [...valid.slice(0, 18), 'ซื้อ', 'ซื้อ'];
+  const csvDup = [dupHeaders, dupRow].map((cells) => cells.join(',')).join('\n');
+  const dupRes = await parseSchoolWorkbook(await readWorkbook({ name: 'dup.csv', type: 'text/csv', size: csvDup.length, text: async () => csvDup, arrayBuffer: async () => Buffer.from(csvDup) }), multiCatalog);
+  assert.ok(dupRes.issues.some((i) => i.row === 2 && i.cell && /ซ้ำ/.test(i.message)));
+});

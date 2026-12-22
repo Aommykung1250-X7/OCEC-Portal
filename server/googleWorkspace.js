@@ -903,8 +903,8 @@ function rowValues(row) {
   ]);
 }
 
-async function writeApplicationItem(spreadsheetId, title, row, lease) {
-  const result = await writeApplicationSheetRow(workerGoogleRequest(lease), spreadsheetId, title, row.application_item_id, rowValues(row));
+async function writeApplicationItem(spreadsheetId, title, row, lease, repair=false) {
+  const result = await writeApplicationSheetRow(workerGoogleRequest(lease), spreadsheetId, title, row.application_item_id, rowValues(row), repair);
   const firstSync = await saveGoogleResult(lease, async (client) => {
     const inserted = await client.query(`INSERT INTO google_workspace_sheet_rows(application_item_id,exam_round_id,spreadsheet_row)
       VALUES($1,$2,$3) ON CONFLICT(application_item_id) DO NOTHING`,
@@ -932,23 +932,29 @@ async function withSheetYearLock(year, work) {
   }
 }
 
-async function syncSheetRow(applicationItemId, year, { lease = null, includeSubmittedNonRejected = false } = {}) {
+async function syncSheetRow(applicationItemId, year, { lease = null, repair=false, includeSubmittedNonRejected = false } = {}) {
   return withSheetYearLock(year, async () => {
     const [row] = await applicationRowsForSheets(applicationItemId, { includeSubmittedNonRejected });
     if (!row) return { skipped: true, reason: 'Application item is not approved or no longer exists' };
     const workbook = await ensureSpreadsheetAndTab({ id: row.exam_round_id, year: row.academic_year, short_name: row.short_name, round_type: row.round_type }, lease);
-    const outcome = await writeApplicationItem(workbook.spreadsheetId, workbook.title, row, lease);
+    if(repair) {
+      const {inspectTab}=await import('./sheetChecks.js');
+      const [check]=await inspectTab({...workbook,drive_file_id:workbook.spreadsheetId},
+        [{id:row.application_item_id,cells:rowValues(row)}],workerGoogleRequest(lease));
+      if(check.state==='conflict') throw manualReviewError('Google Sheets row changed or is ambiguous; review manually');
+    }
+    const outcome = await writeApplicationItem(workbook.spreadsheetId, workbook.title, row, lease, repair);
     return { outcome, spreadsheetUrl: workbook.spreadsheet_url, tab: workbook.title };
   });
 }
 
-export async function syncGoogleWorkspaceSheetItem(applicationItemId, lease = null) {
+export async function syncGoogleWorkspaceSheetItem(applicationItemId, lease = null, repair=false) {
   const connection = await getConnection();
   if (!connection) throw new Error('Connect a Google account before syncing Sheets');
   const { rows } = await getPool().query(`SELECT r.year
     FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.id=$1`, [applicationItemId]);
   if (!rows.length) return { skipped: true, reason: 'Application item does not exist' };
-  const result = await syncSheetRow(applicationItemId, rows[0].year, { lease });
+  const result = await syncSheetRow(applicationItemId, rows[0].year, { lease, repair });
   return { applicationItemId, ...result };
 }
 
@@ -1224,4 +1230,21 @@ export async function updateGoogleWorkspaceApplicationLayouts({ dryRun = false }
     });
   }
   return { dryRun, tabs, columns: APPLICATION_HEADERS };
+}
+
+export async function checkApplicationCopies({year,competition,repair=false}={}) {
+  if(!await getConnection() || googleJobsPaused()) throw Object.assign(new Error('กรุณาเชื่อมต่อ Google อีกครั้ง'),{statusCode:409});
+  const {checkYear}=await import('./sheetChecks.js');
+  const years=year?[year]:(await getPool().query(`SELECT DISTINCT r.year FROM exam_rounds r
+    JOIN application_items i ON i.exam_round_id=r.id JOIN applications a ON a.id=i.application_id
+    WHERE a.status='approved' AND a.deleted_at IS NULL`)).rows.map(r=>r.year);
+  const totals={matched:0,missing:0,outdated:0,conflict:0,queued:0};
+  for(const y of years) {
+    await withSheetYearLock(y,async()=>{
+      const rows=await applicationRowsForSheets(null,{year:y,competition});
+      const result=await checkYear(rows,googleRequest,rowValues,repair);
+      for(const k of Object.keys(totals)) totals[k]+=result[k];
+    });
+  }
+  return totals;
 }

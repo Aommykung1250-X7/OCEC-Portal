@@ -11,7 +11,7 @@ import { paymentSlipDisplayName } from './paymentSlipFiles.js';
 import { nextPaymentSlipFileName } from './paymentSlipSequence.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
 import { computeRoundLifecycle, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
-import { isPastPaperSelectable } from '../shared/pastPapers.js';
+import { normalizeSaleAcademicYear, parsePriceToSatang } from '../shared/pastPapers.js';
 import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
@@ -484,42 +484,70 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     resolved.push({ input: item, round, fee, key, finalInvitationId, finalGrantId, finalSelection });
   }
   const paperIds = candidate.pastPaperIds || [];
-  if (new Set(paperIds).size !== paperIds.length) throw invalid('Past paper selected twice');
-  const papers = paperIds.length ? await client.query('SELECT * FROM past_papers WHERE id=ANY($1::text[]) AND active=true AND archived=false', [paperIds]) : { rows: [] };
-  if (papers.rows.length !== paperIds.length) throw invalid('Past paper unavailable');
+  if (new Set(paperIds).size !== paperIds.length) throw invalid('ไม่สามารถเลือกข้อสอบเก่าซ้ำรายการเดิมได้');
+  const papers = paperIds.length
+    ? await client.query(
+      `SELECT pp.*, c.short_name AS competition_short_name
+       FROM past_papers pp
+       LEFT JOIN competitions c ON c.id = pp.competition_id
+       WHERE pp.id = ANY($1::text[]) AND pp.active = true AND pp.archived = false`,
+      [paperIds],
+    )
+    : { rows: [] };
+  if (papers.rows.length !== paperIds.length) {
+    throw invalid('ข้อสอบเก่าบางรายการถูกปิดใช้งานหรือยกเลิกแล้ว กรุณาตรวจสอบรายการข้อสอบเก่าอีกครั้ง', 400, {
+      code: 'PAST_PAPER_NOT_FOR_SALE',
+    });
+  }
   if (papers.rows.length > 0) {
-    const [compsRes, roundsRes] = await Promise.all([
-      client.query(
-        `SELECT id, short_name AS short, name,
-                past_papers_configured AS "pastPapersConfigured",
-                selected_past_paper_ids AS "selectedPastPaperIds",
-                excluded_past_paper_ids AS "excludedPastPaperIds"
-         FROM competitions`,
-      ),
-      client.query(
-        `SELECT id, competition_id AS "competitionId", year, round_type AS "roundType",
-                past_papers_configured AS "pastPapersConfigured",
-                selected_past_paper_ids AS "selectedPastPaperIds",
-                excluded_past_paper_ids AS "excludedPastPaperIds"
-         FROM exam_rounds WHERE active=true`,
-      ),
-    ]);
-    const appYear = resolved[0]?.round?.year || '';
-    const appRoundType = resolved[0]?.round?.round_type || 'HEAT';
-    for (const paper of papers.rows) {
-      const allowed = isPastPaperSelectable(
-        {
-          id: paper.id,
-          competitionId: paper.competition_id,
-          group: paper.group_name,
-          title: paper.title,
-          detail: paper.detail,
-          active: paper.active,
-        },
-        { examCatalog: roundsRes.rows, competitionCatalog: compsRes.rows, year: appYear, roundType: appRoundType },
+    const rawYear = resolved[0]?.round?.year || '';
+    const appYear = normalizeSaleAcademicYear(rawYear) || String(rawYear || '').trim();
+    const appRoundType = String(resolved[0]?.round?.round_type || 'HEAT').trim().toUpperCase();
+    // Strict explicit allowlist from central past_paper_sale_settings.
+    // FINAL_X checks explicit FINAL_X setting first, then FINAL for the same academic year.
+    // HEAT and FINAL never fall back to each other, to another year, or to all papers.
+    let saleSettingRes = await client.query(
+      `SELECT s.id, COALESCE(array_agg(i.past_paper_id) FILTER (WHERE i.past_paper_id IS NOT NULL), ARRAY[]::text[]) AS paper_ids
+       FROM past_paper_sale_settings s
+       LEFT JOIN past_paper_sale_items i ON i.sale_setting_id = s.id
+       WHERE s.academic_year = $1 AND s.registration_round_type = $2
+       GROUP BY s.id`,
+      [appYear, appRoundType],
+    );
+    if (!saleSettingRes.rowCount && appRoundType === 'FINAL_X') {
+      saleSettingRes = await client.query(
+        `SELECT s.id, COALESCE(array_agg(i.past_paper_id) FILTER (WHERE i.past_paper_id IS NOT NULL), ARRAY[]::text[]) AS paper_ids
+         FROM past_paper_sale_settings s
+         LEFT JOIN past_paper_sale_items i ON i.sale_setting_id = s.id
+         WHERE s.academic_year = $1 AND s.registration_round_type = 'FINAL'
+         GROUP BY s.id`,
+        [appYear],
       );
-      if (!allowed) {
-        throw invalid('Past paper is not enabled for this competition');
+    }
+    const allowedSet = new Set(saleSettingRes.rows[0]?.paper_ids || []);
+    const disallowed = papers.rows.filter((paper) => !allowedSet.has(paper.id));
+    if (!saleSettingRes.rowCount || disallowed.length > 0) {
+      throw invalid(
+        'ข้อสอบเก่าบางรายการไม่ได้เปิดขายในรอบและปีการศึกษานี้ กรุณาตรวจสอบรายการและยอดชำระอีกครั้ง',
+        400,
+        { code: 'PAST_PAPER_NOT_FOR_SALE', invalidPastPaperIds: disallowed.map((paper) => paper.id) },
+      );
+    }
+    if (candidate.expectedPastPaperPrices && typeof candidate.expectedPastPaperPrices === 'object') {
+      const priceMismatches = [];
+      for (const paper of papers.rows) {
+        if (!Object.hasOwn(candidate.expectedPastPaperPrices, paper.id)) continue;
+        const expectedSatang = parsePriceToSatang(candidate.expectedPastPaperPrices[paper.id]);
+        if (expectedSatang !== null && expectedSatang !== Number(paper.price_satang)) {
+          priceMismatches.push(paper.id);
+        }
+      }
+      if (priceMismatches.length > 0) {
+        throw invalid(
+          'ราคาข้อสอบเก่ามีการเปลี่ยนแปลงระหว่างกรอกฟอร์ม กรุณาตรวจสอบรายการและยอดชำระใหม่อีกครั้ง',
+          409,
+          { code: 'PAST_PAPER_PRICE_CHANGED', changedPastPaperIds: priceMismatches },
+        );
       }
     }
   }
@@ -562,7 +590,38 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
     }
   }
   for (const paper of papers) {
-    await client.query('INSERT INTO application_past_papers(application_id,past_paper_id,price_satang,snapshot) VALUES($1,$2,$3,$4)', [application.rows[0].id, paper.id, paper.price_satang, { title: paper.title, detail: paper.detail, price: money(paper.price_satang) }]);
+    const unitPriceSatang = Number(paper.price_satang || 0);
+    const paperSnapshot = {
+      id: paper.id,
+      title: paper.title,
+      detail: paper.detail || '',
+      competitionId: paper.competition_id || null,
+      competitionShort: paper.competition_short_name || null,
+      paperYear: paper.paper_year != null ? Number(paper.paper_year) : null,
+      paperRoundType: paper.paper_round_type || null,
+      quantity: 1,
+      unitPrice: money(unitPriceSatang),
+      price: money(unitPriceSatang),
+      totalPrice: money(unitPriceSatang),
+    };
+    await client.query(
+      `INSERT INTO application_past_papers(
+         application_id, past_paper_id, price_satang, quantity, unit_price_satang, total_satang,
+         title_snapshot, competition_id_snapshot, competition_short_snapshot,
+         paper_year_snapshot, paper_round_type_snapshot, snapshot
+       ) VALUES($1,$2,$3,1,$3,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        application.rows[0].id,
+        paper.id,
+        unitPriceSatang,
+        paper.title,
+        paper.competition_id || null,
+        paper.competition_short_name || null,
+        paper.paper_year != null ? Number(paper.paper_year) : null,
+        paper.paper_round_type || null,
+        paperSnapshot,
+      ],
+    );
   }
   await client.query('INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data) VALUES($1,$2,$3,$4,$5)', [ownerId, 'application', application.rows[0].id, status === 'draft' ? 'create_draft' : 'submit', { source, registration: money(registration), papers: money(paperTotal), status, ...(options.tempLink ? { tempLinkId: options.tempLink.id } : {}) }]);
   return {
@@ -864,13 +923,13 @@ function missingFile(error) {
 }
 
 async function readApplicationFile(file, reloadCurrentFile) {
-  if (file.drive_file_id) return downloadGoogleDriveFile(file.drive_file_id);
-  if (!file.staged_upload_id) return file.content_bytes;
-  const { rows: [upload] } = await getPool().query('SELECT object_key,byte_length FROM staged_uploads WHERE id=$1', [file.staged_upload_id]);
-  if (!upload) return null;
+  if (!file.staged_upload_id) return file.drive_file_id ? downloadGoogleDriveFile(file.drive_file_id) : file.content_bytes;
+  const { rows: [upload] } = await getPool().query('SELECT object_key,byte_length,bucket_deleted_at FROM staged_uploads WHERE id=$1', [file.staged_upload_id]);
+  if (!upload || upload.bucket_deleted_at) return file.drive_file_id ? downloadGoogleDriveFile(file.drive_file_id) : null;
   try {
     return await readBucketObject(upload.object_key, Number(upload.byte_length));
   } catch (error) {
+    if (file.drive_file_id) return downloadGoogleDriveFile(file.drive_file_id);
     if (!missingFile(error)) throw error;
     const current = await reloadCurrentFile();
     if (current?.staged_upload_id === file.staged_upload_id && current?.drive_file_id) {
@@ -1889,10 +1948,29 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
       c.id AS competition_id, c.short_name, c.name AS competition_name, c.subject,
       g.label AS grade_label, ec.code AS center_code,
       coalesce(ai.snapshot->'center'->>'name', ec.name) AS center_name,
-      (SELECT coalesce(json_agg(json_build_object('id', p.past_paper_id, 'title', pp.title, 'detail', pp.detail,
-        'competitionId', pp.competition_id, 'group', pp.group_name,
-        'name', pp.title || ' — ' || pp.detail, 'fee', p.price_satang / 100.0) ORDER BY pp.group_name, pp.title), '[]'::json)
-        FROM application_past_papers p JOIN past_papers pp ON pp.id=p.past_paper_id WHERE p.application_id=a.id) AS past_papers,
+      (SELECT coalesce(json_agg(json_build_object(
+        'id', p.past_paper_id,
+        'title', coalesce(nullif(btrim(p.title_snapshot), ''), nullif(btrim(p.snapshot->>'title'), ''), pp.title),
+        'detail', coalesce(nullif(btrim(p.snapshot->>'detail'), ''), pp.detail, ''),
+        'competitionId', coalesce(nullif(btrim(p.competition_id_snapshot), ''), nullif(btrim(p.snapshot->>'competitionId'), ''), pp.competition_id),
+        'competitionShort', coalesce(nullif(btrim(p.competition_short_snapshot), ''), nullif(btrim(p.snapshot->>'competitionShort'), ''), c_pp.short_name),
+        'paperYear', coalesce(p.paper_year_snapshot, pp.paper_year),
+        'paperRoundType', coalesce(p.paper_round_type_snapshot, pp.paper_round_type),
+        'group', pp.group_name,
+        'name', CASE
+          WHEN coalesce(nullif(btrim(p.snapshot->>'detail'), ''), pp.detail, '') <> ''
+          THEN coalesce(nullif(btrim(p.title_snapshot), ''), nullif(btrim(p.snapshot->>'title'), ''), pp.title) || ' — ' || coalesce(nullif(btrim(p.snapshot->>'detail'), ''), pp.detail, '')
+          ELSE coalesce(nullif(btrim(p.title_snapshot), ''), nullif(btrim(p.snapshot->>'title'), ''), pp.title)
+        END,
+        'quantity', coalesce(p.quantity, 1),
+        'unitPrice', coalesce(p.unit_price_satang, p.price_satang) / 100.0,
+        'totalPrice', coalesce(p.total_satang, p.price_satang) / 100.0,
+        'fee', coalesce(p.total_satang, p.price_satang) / 100.0
+      ) ORDER BY coalesce(p.paper_year_snapshot, pp.paper_year) DESC NULLS LAST, coalesce(nullif(btrim(p.title_snapshot), ''), pp.title), p.past_paper_id), '[]'::json)
+        FROM application_past_papers p
+        LEFT JOIN past_papers pp ON pp.id=p.past_paper_id
+        LEFT JOIN competitions c_pp ON c_pp.id=coalesce(nullif(btrim(p.competition_id_snapshot), ''), pp.competition_id)
+        WHERE p.application_id=a.id) AS past_papers,
       pay.id AS payment_id, pay.status AS payment_status, pay.payment_account_id,
       pay.expected_satang, pay.confirmed_satang, pay.confirmed_transfer_at, pay.confirmed_account_number,
       pa.category AS payment_account_type, pa.bank_name, pa.account_name, pa.account_number,

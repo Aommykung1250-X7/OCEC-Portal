@@ -1,8 +1,20 @@
 import { FORM_SCHOOLS } from "./schoolCatalog.js";
 import { normalizeGradeKey } from "../shared/competitionGrades.js";
+import { filterSelectablePastPapers } from "../shared/pastPapers.js";
 import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_PATTERN } from "../shared/registrationPhone.js";
 import { getCommonCenters, ONLINE_CENTER_CODE } from "./centers.js";
 import { worksheetRows } from "./excel.js";
+
+function resolveWorkbookSellablePapers({ pastPaperCatalog = [], pastPaperSaleSettings = null, year = "", roundType = "HEAT" } = {}) {
+  if (Array.isArray(pastPaperSaleSettings)) {
+    return filterSelectablePastPapers(pastPaperCatalog, {
+      saleSettings: pastPaperSaleSettings,
+      year,
+      roundType: roundType || "HEAT",
+    });
+  }
+  return (pastPaperCatalog || []).filter((paper) => paper && paper.active !== false && paper.archived !== true);
+}
 
 const TEMPLATE_DATA_ROWS = 100;
 const FIRST_DATA_ROW = 4;
@@ -55,7 +67,9 @@ function columnName(index) {
   return result;
 }
 
-function createTemplateDefinition({ centerCatalog = [], competitions = [], pastPaperCatalog = [] } = {}) {
+function createTemplateDefinition(catalogs = {}) {
+  const { centerCatalog = [], competitions = [] } = catalogs || {};
+  const sellablePapers = resolveWorkbookSellablePapers(catalogs);
   const columns = FIXED_COLUMNS.filter(([, key]) => !["format", "centerCode"].includes(key)).map(([header, key, required]) => ({ header, key, required, kind: "field" }));
   competitions.forEach((competition) => {
     const short = competition.short || competition.name || competition.id;
@@ -65,8 +79,10 @@ function createTemplateDefinition({ centerCatalog = [], competitions = [], pastP
     columns.push({ header: `อีเมลเข้าสอบ ${short} [${competition.id}]`, kind: "competition", id: competition.id, role: "examEmail" });
     columns.push({ header: `ศูนย์สอบ ${short} [${competition.id}]`, kind: "competition", id: competition.id, role: "center" });
   });
-  pastPaperCatalog.filter((paper) => paper.active !== false).forEach((paper) => {
-    columns.push({ header: `ข้อสอบเก่า ${paper.title || paper.name} [${paper.id}]`, kind: "pastPaper", id: paper.id });
+  sellablePapers.forEach((paper) => {
+    const meta = [paper.paperRoundType, paper.paperYear].filter(Boolean).join(" ");
+    const label = meta ? `${paper.title || paper.name} (${meta})` : (paper.title || paper.name);
+    columns.push({ header: `ข้อสอบเก่า ${label} [${paper.id}]`, kind: "pastPaper", id: paper.id });
   });
 
   const activeCenters = centerCatalog.filter((center) => center.active !== false && center.code !== ONLINE_CENTER_CODE);
@@ -79,7 +95,7 @@ function createTemplateDefinition({ centerCatalog = [], competitions = [], pastP
       { key: `format:${competition.id}`, header: `FORMAT ${competition.id}`, values: LISTS.format },
       { key: `center:${competition.id}`, header: `CENTER ${competition.id}`, values: activeCenters.filter((center) => !competition.centerIds?.length || competition.centerIds.includes(center.id)).map((center) => `${center.code} — ${center.name}`) },
     ]),
-    ...pastPaperCatalog.filter((paper) => paper.active !== false).map((paper) => ({ key: `pastPaper:${paper.id}`, header: `PAST PAPER ${paper.id}`, values: LISTS.pastPaper })),
+    ...sellablePapers.map((paper) => ({ key: `pastPaper:${paper.id}`, header: `PAST PAPER ${paper.id}`, values: LISTS.pastPaper })),
   ];
   const sourceColumns = new Map();
   sources.forEach((source) => {
@@ -264,14 +280,16 @@ function recordsFromSingleSheet(rows) {
   // Lookup lists for dropdowns live in hidden columns without headers. Ignore those
   // columns so their values cannot be mistaken for extra applicant rows.
   const headerColumns = rows[headerIndex]
-    .map((cell, column) => ({ header: text(cell).replace(/\s*\*$/, ""), column }))
+    .map((cell, column) => ({ header: text(cell).replace(/\s*\*$/, ""), column, colLetter: columnName(column) }))
     .filter(({ header }) => header);
   const headers = headerColumns.map(({ header }) => header);
+  const headerColByName = new Map(headerColumns.map(({ header, colLetter }) => [header, colLetter]));
   const records = rows.slice(headerIndex + 1).map((cells, index) => ({
     rowNumber: headerIndex + index + 2,
     values: Object.fromEntries(headerColumns.map(({ header, column }) => [header, cells?.[column] ?? ""])),
+    entries: headerColumns.map(({ header, column, colLetter }) => ({ header, colLetter, value: cells?.[column] ?? "" })),
   }));
-  return { headers, records, headerIndex, issues: [] };
+  return { headers, headerColumns, headerColByName, records, headerIndex, issues: [] };
 }
 
 function parseSingleSheetWorkbook(rows, catalogs) {
@@ -281,17 +299,33 @@ function parseSingleSheetWorkbook(rows, catalogs) {
   if (sheet.issues.length) return { applicants: [], consent: false, issues };
 
   const competitionsById = new Map((catalogs.competitions || []).map((competition) => [competition.id, competition]));
-  const papersById = new Map((catalogs.pastPaperCatalog || []).filter((paper) => paper.active !== false).map((paper) => [paper.id, paper]));
+  const sellablePapers = resolveWorkbookSellablePapers(catalogs);
+  const papersById = new Map(sellablePapers.map((paper) => [paper.id, paper]));
+  const papersByTitle = new Map();
+  for (const paper of sellablePapers) {
+    const key = text(paper.title || paper.name).toLowerCase();
+    if (!key) continue;
+    if (!papersByTitle.has(key)) papersByTitle.set(key, []);
+    papersByTitle.get(key).push(paper);
+  }
   const fields = Object.fromEntries(FIXED_COLUMNS.map(([header, key]) => [key, header]));
   const applicantRows = sheet.records.filter(({ values }) => sheet.headers.some((header) => text(values[header])));
-  const applicants = applicantRows.map(({ values, rowNumber }) => {
+  const applicants = applicantRows.map(({ values, entries, rowNumber }) => {
+    const cellRef = (fieldName, colLetterOverride = "") => {
+      const col = colLetterOverride || sheet.headerColByName.get(fieldName) || "";
+      return col ? `${col}${rowNumber}` : "";
+    };
+    const pushIssue = (field, message, colLetterOverride = "") => {
+      const cell = cellRef(field, colLetterOverride);
+      issues.push({ sheet: "Registration", row: rowNumber, cell, field, message });
+    };
     const get = (key) => text(values[fields[key]]);
     const selected = [];
     sheet.headers.filter((header) => header.startsWith("สมัคร ")).forEach((header) => {
       const competitionId = idFromHeader(header);
       const selectionValue = text(values[header]);
       if (selectionValue && !competitionsById.has(competitionId) && normalizeChoice(selectionValue)) {
-        issues.push({ sheet: "Registration", row: rowNumber, field: header, message: `ไม่พบรายการสอบ ${competitionId} ในรอบที่เปิดรับปัจจุบัน` });
+        pushIssue(header, `ไม่พบรายการสอบ ${competitionId} ในรอบที่เปิดรับปัจจุบัน`);
       }
     });
     (catalogs.competitions || []).forEach((competition) => {
@@ -305,23 +339,23 @@ function parseSingleSheetWorkbook(rows, catalogs) {
       const grade = text(values[gradeHeader]);
       const matchedGrade = (competition.grades || []).find((entry) => normalizeGradeKey(entry) === normalizeGradeKey(grade)) || "";
       const applies = normalizeChoice(selectionValue);
-      if (selectionValue && applies == null) issues.push({ sheet: "Registration", row: rowNumber, field: selectionHeader, message: "เลือก สมัคร หรือ ไม่สมัคร จากรายการ" });
-      if (applies && !grade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: "เลือกระดับชั้นของรายการสอบที่สมัคร" });
-      if (!applies && grade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: "เลือกรายการนี้เป็น สมัคร ก่อนเลือกระดับชั้น" });
-      if (applies && grade && !matchedGrade) issues.push({ sheet: "Registration", row: rowNumber, field: gradeHeader, message: `ระดับชั้น ${grade} ใช้กับ ${competition.name || competition.short} ไม่ได้` });
+      if (selectionValue && applies == null) pushIssue(selectionHeader, "เลือก สมัคร หรือ ไม่สมัคร จากรายการ");
+      if (applies && !grade) pushIssue(gradeHeader, "เลือกระดับชั้นของรายการสอบที่สมัคร");
+      if (!applies && grade) pushIssue(gradeHeader, "เลือกรายการนี้เป็น สมัคร ก่อนเลือกระดับชั้น");
+      if (applies && grade && !matchedGrade) pushIssue(gradeHeader, `ระดับชั้น ${grade} ใช้กับ ${competition.name || competition.short} ไม่ได้`);
       if (applies && matchedGrade) {
         const rawFormat = formatHeader ? text(values[formatHeader]) : (get("format") || "Paper-Based");
         const format = /online/i.test(rawFormat) ? "Online" : /paper|onsite|on-site/i.test(rawFormat) ? "Paper-Based" : "";
-        if (!format) issues.push({ sheet: "Registration", row: rowNumber, field: formatHeader || fields.format, message: "เลือก Paper-Based หรือ Online Exam สำหรับรายการนี้" });
+        if (!format) pushIssue(formatHeader || fields.format, "เลือก Paper-Based หรือ Online Exam สำหรับรายการนี้");
         const centerRaw = centerHeader ? text(values[centerHeader]) : get("centerCode");
         const centerCode = format === "Online" ? ONLINE_CENTER_CODE : parseCenterCode(centerRaw, catalogs.centerCatalog || []);
         const center = (catalogs.centerCatalog || []).find((item) => item.code === centerCode && item.active !== false);
         const examEmail = format === "Online" ? (examEmailHeader ? text(values[examEmailHeader]) : "") || get("examEmail") : "";
         if (format === "Paper-Based") {
-          if (!center) issues.push({ sheet: "Registration", row: rowNumber, field: centerHeader || fields.centerCode, message: `ไม่พบศูนย์สอบรหัส ${centerCode || "ว่าง"} สำหรับ ${competition.short || competition.name}` });
+          if (!center) pushIssue(centerHeader || fields.centerCode, `ไม่พบศูนย์สอบรหัส ${centerCode || "ว่าง"} สำหรับ ${competition.short || competition.name}`);
           else {
             const commonCenters = getCommonCenters([competition.id], catalogs.examCatalog, catalogs.centerCatalog, { year: catalogs.year, roundType: "HEAT" });
-            if (!commonCenters.some((item) => item.id === center.id)) issues.push({ sheet: "Registration", row: rowNumber, field: centerHeader || fields.centerCode, message: `ศูนย์สอบนี้ไม่ได้เปิดสำหรับ ${competition.short || competition.name}` });
+            if (!commonCenters.some((item) => item.id === center.id)) pushIssue(centerHeader || fields.centerCode, `ศูนย์สอบนี้ไม่ได้เปิดสำหรับ ${competition.short || competition.name}`);
           }
         }
         selected.push({ competition, grade: matchedGrade, format: format || "Paper-Based", examEmail, examEmailHeader, center: center?.name || "", centerId: center?.id || "" });
@@ -329,15 +363,37 @@ function parseSingleSheetWorkbook(rows, catalogs) {
     });
 
     const pastPapers = [];
-    sheet.headers.filter((header) => header.startsWith("ข้อสอบเก่า ")).forEach((header) => {
-      const paperId = idFromHeader(header);
-      const value = text(values[header]);
+    const seenPaperIds = new Set();
+    entries.filter(({ header }) => header.startsWith("ข้อสอบเก่า ")).forEach(({ header, colLetter, value: rawValue }) => {
+      const value = text(rawValue);
       const shouldBuy = normalizeChoice(value);
       if (!value || shouldBuy === false) return;
-      const paper = papersById.get(paperId);
-      if (shouldBuy == null) issues.push({ sheet: "Registration", row: rowNumber, field: header, message: "เลือก ซื้อ หรือ ไม่ซื้อ จากรายการ" });
-      else if (!paper) issues.push({ sheet: "Registration", row: rowNumber, field: header, message: `ไม่พบข้อสอบเก่า ${paperId}` });
-      else pastPapers.push(paper);
+      if (shouldBuy == null) {
+        pushIssue(header, "เลือก ซื้อ หรือ ไม่ซื้อ จากรายการ", colLetter);
+        return;
+      }
+      const paperId = idFromHeader(header);
+      let paper = paperId ? papersById.get(paperId) : null;
+      if (!paperId) {
+        const titleCandidate = text(header.replace(/^ข้อสอบเก่า\s+/, "")).toLowerCase();
+        const matches = papersByTitle.get(titleCandidate) || [];
+        if (matches.length === 1) {
+          paper = matches[0];
+        } else if (matches.length > 1) {
+          pushIssue(header, "ชื่อข้อสอบเก่าซ้ำกันหลายชุด ไม่สามารถระบุตัวข้อสอบได้ กรุณาดาวน์โหลด Template เวอร์ชันล่าสุด", colLetter);
+          return;
+        }
+      }
+      if (!paper) {
+        pushIssue(header, `ข้อสอบเก่า ${paperId || header} ไม่ได้เปิดขายในรอบและปีการศึกษานี้ (อาจถูกปิดขายหรือจัดเก็บหลังดาวน์โหลด Template)`, colLetter);
+        return;
+      }
+      if (seenPaperIds.has(paper.id)) {
+        pushIssue(header, `พบการเลือกข้อสอบเก่า "${paper.title || paper.id}" ซ้ำในผู้สมัครคนเดียวกัน`, colLetter);
+        return;
+      }
+      seenPaperIds.add(paper.id);
+      pastPapers.push(paper);
     });
 
     const requiredKeys = FIXED_COLUMNS.filter(([, , required]) => required).map(([, key]) => key);
@@ -432,13 +488,23 @@ function parseLegacyWorkbook(workbook, catalogs) {
     selectionsByApplicant.set(applicantId, [...(selectionsByApplicant.get(applicantId) || []), { competition, grade: matchedGrade, format, center }]);
   });
   const papersByApplicant = new Map();
+  const seenByApplicant = new Map();
   paperResult.records.forEach((row, index) => {
     const applicantId = text(row["APPLICANT ROW ID"]);
     const paperId = text(row["PAST PAPER ID"]);
     if (!paperId) return;
     const paper = papersById.get(paperId);
-    if (!paper) issues.push({ sheet: "Past Papers", row: index + 2, field: "PAST PAPER ID", message: `ไม่พบข้อสอบเก่า ${paperId}` });
-    else papersByApplicant.set(applicantId, [...(papersByApplicant.get(applicantId) || []), paper]);
+    if (!paper) {
+      issues.push({ sheet: "Past Papers", row: index + 2, cell: `B${index + 2}`, field: "PAST PAPER ID", message: `ข้อสอบเก่า ${paperId} ไม่ได้เปิดขายในรอบและปีการศึกษานี้` });
+      return;
+    }
+    if (!seenByApplicant.has(applicantId)) seenByApplicant.set(applicantId, new Set());
+    if (seenByApplicant.get(applicantId).has(paper.id)) {
+      issues.push({ sheet: "Past Papers", row: index + 2, cell: `B${index + 2}`, field: "PAST PAPER ID", message: `เลือกข้อสอบเก่า ${paper.title || paperId} ซ้ำในผู้สมัครคนเดียวกัน` });
+      return;
+    }
+    seenByApplicant.get(applicantId).add(paper.id);
+    papersByApplicant.set(applicantId, [...(papersByApplicant.get(applicantId) || []), paper]);
   });
   const applicants = applicantsResult.records.filter((row) => text(row["APPLICANT ROW ID"])).map((row, index) => {
     const applicantId = text(row["APPLICANT ROW ID"]);

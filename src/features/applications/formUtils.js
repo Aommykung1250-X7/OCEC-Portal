@@ -1,4 +1,4 @@
-import { filterSelectablePastPapers } from "../../../shared/pastPapers.js";
+import { filterSelectablePastPapers, groupSellablePastPapers } from "../../../shared/pastPapers.js";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 
@@ -68,17 +68,11 @@ export function formatExamSession(exam) {
 }
 
 export function groupPastPaperCatalog(catalog, options = {}) {
-  const hasSelectionContext = Boolean(options?.examCatalog || options?.competitionCatalog);
-  const visiblePapers = hasSelectionContext
+  const hasSaleContext = Boolean(options && (options.saleSettings !== undefined || options.pastPaperSaleSettings !== undefined));
+  const visiblePapers = hasSaleContext
     ? filterSelectablePastPapers(catalog, options)
-    : (catalog || []).filter((paper) => paper.active);
-  return Object.values(visiblePapers.reduce((groups, paper) => {
-    const groupName = paper.group || "ข้อสอบเก่า";
-    const id = groupName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "past-papers";
-    groups[id] ||= { id, title: groupName, items: [] };
-    groups[id].items.push({ id: paper.id, title: paper.title || paper.name, detail: paper.detail || "", price: Number(paper.price || 0) });
-    return groups;
-  }, {}));
+    : (catalog || []).filter((paper) => paper && paper.active !== false && paper.archived !== true);
+  return groupSellablePastPapers(visiblePapers, options?.competitionCatalog || []);
 }
 
 export function createSchoolApplicant(id, prefill) {

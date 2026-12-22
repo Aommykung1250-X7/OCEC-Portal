@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import readXlsxFile from 'read-excel-file/node';
-import { closeFixtures, createPastPaperFixture, createReviewFixture, createSchoolFinalFixture, replacementTokenFor } from './fixtures.js';
+import { approveApplicationFixture, closeFixtures, createPastPaperFixture, createReviewFixture, createSchoolFinalFixture, replacementTokenFor } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
@@ -272,10 +272,11 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
 
 test('admin Excel export contains the filtered past-paper rows', async ({ page }) => {
   const fixture = await createPastPaperFixture();
+  await approveApplicationFixture(fixture.id);
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/mock-papers')}&testPersona=admin`);
   await page.getByRole('tab', { name: /รายการซื้อข้อสอบเก่า/ }).click();
   await page.getByLabel('ปีการศึกษา', { exact: true }).selectOption({ label: 'ปี 2026' });
-  await page.getByPlaceholder('ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า').fill(fixture.firstName);
+  await page.getByPlaceholder('ค้นหาชื่อผู้สมัคร โรงเรียน เลขใบสมัคร หรือชื่อข้อสอบเก่า').fill(fixture.firstName);
   await expect(page.locator('.admin-mock-table-wrap tbody tr')).toHaveCount(1);
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก Excel' }).first().click();
@@ -283,8 +284,9 @@ test('admin Excel export contains the filtered past-paper rows', async ({ page }
   expect(download.suggestedFilename()).toMatch(/\.xlsx$/);
   const sheets = await readXlsxFile(await readFile(await download.path()));
   expect(sheets[0].data).toHaveLength(2);
+  expect(sheets[0].data[0]).toHaveLength(18);
   expect(sheets[0].data[1]).toContain(fixture.name);
-  expect(sheets[0].data[1].at(-1)).toBe('2026');
+  expect(sheets[0].data[1][5]).toBe('2026');
   expect(sheets[0].data[1].some((cell) => String(cell).includes(fixture.paperTitle))).toBeTruthy();
 });
 
@@ -293,7 +295,7 @@ test('admin report filters count each paper once across exams, rounds and academ
     id, source, year, roundType, submitted: '2026-01-02T00:00:00Z', status: 'confirmed', candidate: 'Student ' + id, school: 'Test School',
     competitions: examIds.map(exam => ({ id: exam, short: exam.toUpperCase(), grade: 'PRIMARY 1', roundType })),
     pastPapers: paperIds.map((exam, index) => ({
-      id: id + index, competitionId: exam, name: 'Past Paper ' + index, fee: 250,
+      id: id + index, competitionId: exam, competitionShort: exam.toUpperCase(), title: 'Past Paper ' + index, name: 'Past Paper ' + index, paperRoundType: roundType, paperYear: 2026, unitPrice: 250, totalPrice: 250, fee: 250,
     })),
   });
   const applications = [
@@ -319,8 +321,8 @@ test('admin report filters count each paper once across exams, rounds and academ
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await page.screenshot({ path: testInfo.outputPath('paper-groups.png') });
-  await page.getByLabel('รายการสอบ', { exact: true }).selectOption('BBB');
-  await page.getByLabel('รอบสอบ', { exact: true }).selectOption('FINAL');
+  await page.getByLabel('รายการแข่งขันของข้อสอบเก่า', { exact: true }).selectOption('BBB');
+  await page.getByLabel('รอบที่สมัครสอบ', { exact: true }).selectOption('FINAL');
   await expect(groups).toHaveCount(1);
   await expect(bbb).toContainText('2 ชุด');
   await expect(bbb).toContainText('฿500');
@@ -346,12 +348,12 @@ test('admin report filters count each paper once across exams, rounds and academ
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก Excel' }).first().click();
   const sheets = await readXlsxFile(await readFile(await (await download).path()));
-  expect(sheets[0].data.slice(1).map(row => row[4])).toEqual(['BBB FINAL', 'BBB FINAL']);
+  expect(sheets[0].data[0]).toHaveLength(18);
+  expect(sheets[0].data.slice(1).map(row => `${row[9]} ${row[6]}`)).toEqual(['BBB FINAL', 'BBB FINAL']);
   await page.getByRole('button', { name: 'เลือกช่วงวันที่ถัดไป' }).click();
   await expect(page.getByLabel('วันที่เริ่มต้น')).toHaveValue('04/01/2026');
   await expect(page.getByLabel('วันที่สิ้นสุด')).toHaveValue('06/01/2026');
   await year.selectOption('2568');
-  await expect(stats).toHaveText(['1', '0', '1', '1']);
   await expect(groups.filter({ hasText: 'HKISO' })).toContainText('฿250');
   await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(1);
 });

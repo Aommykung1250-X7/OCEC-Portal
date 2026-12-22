@@ -28,13 +28,13 @@ const competitionChoices = [
 ];
 
 const pastPapers = [
-  ['hkiso-2023', 'hkiso', 'HKISO Past Papers', 'HKISO Heat Round 2023–2024', 'English Version', 200],
-  ['hkiso-2024', 'hkiso', 'HKISO Past Papers', 'HKISO Heat Round 2024–2025', 'English Version', 200],
-  ['hkico-2023', 'hkico', 'HKICO Past Papers', 'HKICO Heat Round 2023–2024', 'English Version', 250],
-  ['hkico-2024', 'hkico', 'HKICO Past Papers', 'HKICO Heat Round 2024–2025', 'English Version', 250],
-  ['bbb-2024', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2024', 'PDF English + Thai · Thai VDO', 250],
-  ['bbb-2025', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2025', 'PDF English + Thai · Thai VDO', 250],
-  ['bbb-2026', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2026', 'PDF English + Thai · Thai VDO', 250],
+  ['hkiso-2023', 'hkiso', 'HKISO Past Papers', 'HKISO Heat Round 2023–2024', 'English Version', 200, 'HEAT', 2023],
+  ['hkiso-2024', 'hkiso', 'HKISO Past Papers', 'HKISO Heat Round 2024–2025', 'English Version', 200, 'HEAT', 2024],
+  ['hkico-2023', 'hkico', 'HKICO Past Papers', 'HKICO Heat Round 2023–2024', 'English Version', 250, 'HEAT', 2023],
+  ['hkico-2024', 'hkico', 'HKICO Past Papers', 'HKICO Heat Round 2024–2025', 'English Version', 250, 'HEAT', 2024],
+  ['bbb-2024', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2024', 'PDF English + Thai · Thai VDO', 250, 'HEAT', 2024],
+  ['bbb-2025', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2025', 'PDF English + Thai · Thai VDO', 250, 'HEAT', 2025],
+  ['bbb-2026', 'bbb', 'Big Bay Bei Past Papers', 'Qualifier Round 2026', 'PDF English + Thai · Thai VDO', 250, 'HEAT', 2026],
 ];
 
 export async function seed() {
@@ -76,8 +76,26 @@ export async function seed() {
         await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [roundId, center.id]);
       }
     }
-    for (const [id, competitionId, group, title, detail, price] of pastPapers) {
-      await client.query('INSERT INTO past_papers(id, competition_id, group_name, title, detail, price_satang) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING', [id, competitionId, group, title, detail, price * 100]);
+    for (const [id, competitionId, group, title, detail, price, paperRoundType, paperYear] of pastPapers) {
+      await client.query(
+        `INSERT INTO past_papers(id, competition_id, group_name, title, detail, price_satang, paper_round_type, paper_year, needs_review)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,false) ON CONFLICT (id) DO NOTHING`,
+        [id, competitionId, group, title, detail, price * 100, paperRoundType, paperYear],
+      );
+    }
+    const existingSale = await client.query(
+      "SELECT id FROM past_paper_sale_settings WHERE academic_year='2026' AND registration_round_type='HEAT'",
+    );
+    if (!existingSale.rowCount) {
+      const createdSale = await client.query(
+        "INSERT INTO past_paper_sale_settings(academic_year, registration_round_type) VALUES('2026', 'HEAT') RETURNING id",
+      );
+      for (const [id] of pastPapers) {
+        await client.query(
+          'INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1, $2) ON CONFLICT DO NOTHING',
+          [createdSale.rows[0].id, id],
+        );
+      }
     }
     await client.query(`INSERT INTO payment_accounts(id, bank_name, account_name, account_number, category, show_in_form, show_in_heat_form, show_in_final_form, active)
       VALUES('ocec-main-account','Kasikorn Bank','บจก. โอซีอีซี (ไทยแลนด์)','219-3-78805-2','president',true,true,true,true) ON CONFLICT (id) DO NOTHING`);

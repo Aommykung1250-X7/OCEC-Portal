@@ -1,10 +1,11 @@
-import { useContext, useMemo, useRef, useState } from 'react';
+import { ReportDialog } from './ReportDialog.jsx';
+import { useContext, useMemo, useRef } from 'react';
 import { CalendarDays, Download } from 'lucide-react';
 import { formatGregorianCompetitionYear } from '../../competitionDisplay.js';
 import { Metrics, Trend, Breakdown } from './AdminCharts.jsx';
-import { Applications, Choose, Dialog } from './AdminRecords.jsx';
+import { Applications, Choose } from './AdminRecords.jsx';
 import { AdminReviewDrawer } from './AdminReviewDrawer.jsx';
-import { clearFilters, exportApplications, fmt, matches, reportRow } from './adminReport.js';
+import { clearFilters, matches, reportRow } from './adminReport.js';
 import { ReportContext } from './AdminNavigation.jsx';
 
 const colors = ['#2463f3', '#12b99c', '#ffb43d', '#fb7b8c', '#7fc5ff', '#9151cc', '#12839e'];
@@ -37,7 +38,6 @@ export function AdminHomePage(props) {
     setExporting,
   } = useContext(ReportContext);
   const { filters, year, page } = report;
-  const [scope, setScope] = useState('all');
   const stage = useRef(null);
   const expanded = activeApplicationId ? drawerOrigin !== 'admin-home' : routeExpanded;
   const records = useMemo(() => applications.map(reportRow), [applications]);
@@ -52,7 +52,6 @@ export function AdminHomePage(props) {
   const exams = [...names].map((name, i) => ({ name, color: colors[i % colors.length] }));
   const list = rows.filter((row) => matches(row, filters));
   const close = () => setExporting(false);
-  const selected = scope === 'all' ? rows : list;
   const actualPage = Math.min(page, Math.max(0, Math.ceil(list.length / 10) - 1));
   const fallbackApplication = activeApplicationId
     ? applications.find((item) => item.id === activeApplicationId) || null
@@ -112,40 +111,7 @@ export function AdminHomePage(props) {
             toggle={expanded ? () => { update({ ...report, filters: clearFilters, page: 0 }); navigate('admin-home', ''); } : () => openList(filters)}
           />
         </div>
-        {exporting && (
-          <Dialog title="ส่งออกรายงาน" close={close}>
-            <div className="export">
-              <p>ดาวน์โหลดข้อมูล{year ? 'ปีการศึกษา ' + year : 'ทุกปีการศึกษา'} เป็นไฟล์ CSV สำหรับเปิดใน Excel</p>
-              {[['all', 'ใบสมัครทั้งหมด', rows], ['list', 'ตามตัวกรองที่เลือก', list]].map(([key, text, data]) => (
-                <label key={key}>
-                  <input
-                    type="radio"
-                    name="scope"
-                    value={key}
-                    checked={scope === key}
-                    onChange={() => setScope(key)}
-                  />
-                  {text}
-                  <b>{fmt(data.length)} ใบ</b>
-                </label>
-              ))}
-              <div className="actions">
-                <button className="btn" onClick={close}>ยกเลิก</button>
-                <button
-                  className="btn primary"
-                  disabled={!selected.length}
-                  onClick={() => {
-                    exportApplications(selected);
-                    close();
-                  }}
-                >
-                  <Download />
-                  ดาวน์โหลด CSV
-                </button>
-              </div>
-            </div>
-          </Dialog>
-        )}
+        {exporting && <ReportDialog {...{report, years, applications, close}} />}
         {activeApplicationId ? (
           <AdminReviewDrawer
             key={activeApplicationId}

@@ -6,7 +6,6 @@ import { useConfirm } from "../../ConfirmDialog.jsx";
 import { isOnlineCenter, ONLINE_CENTER_CODE, parseCenterRows } from "../../centers.js";
 import { readWorkbook, worksheetRows } from "../../excel.js";
 import { getExamRoundType, isCivilDate } from "../../examUtils.js";
-import { FORM_PAST_PAPER_GROUPS } from "../applications/formCatalog.js";
 import { Button, CivilDateInput, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { CenterSelectionList } from "./CenterSelectionList.jsx";
 import { CatalogOptions } from "./CatalogOptions.jsx";
@@ -15,8 +14,6 @@ import { RoundShirtImageUploader } from "./RoundShirtImageUploader.jsx";
 import { HeatExamNumberDialog, ReopenRoundDialog, TempLinkManagerDialog } from "./RoundPostCloseDialogs.jsx";
 import { ACADEMIC_YEAR_PATTERN, computeRoundLifecycle, getExpectedYearlyRoundTypes } from "../../../shared/roundLifecycle.js";
 import { formatFinalPrice, getAvailableFinalPackageOptions, isConfiguredFinalPrice, normalizeFinalPackagePricing } from "../../../shared/finalPackages.js";
-import { COMPETITION_PAST_PAPER_GROUP_TITLES, getInitialSelectedPastPaperIds, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from "../../../shared/pastPapers.js";
-import { CompetitionPastPaperSection } from "./CompetitionPastPaperSection.jsx";
 
 const ROUND_ORDER = { HEAT: 0, FINAL: 1, FINAL_X: 2 };
 const YEARLY_YEAR_ERROR = "กรอกปีการศึกษา ค.ศ. 4 หลัก เช่น 2027";
@@ -92,10 +89,12 @@ export function AdminRoundPage({
   onCreateYearlyRounds,
   onSaveExam,
   onSaveCatalog,
-  onSaveCompetitionPastPapers,
+  onCatalogSynced,
   onReloadCatalog,
   onRoundShirtImagesChange,
   catalogSaveState,
+  catalogRevision = 1,
+  backendEnabled = false,
   centerCatalog = [],
   setCenterCatalog,
   onDeleteCenter,
@@ -104,7 +103,6 @@ export function AdminRoundPage({
   competitionCatalog = [],
   setCompetitionCatalog,
   pastPaperCatalog = [],
-  setPastPaperCatalog,
   paymentAccounts = [],
   setPaymentAccounts,
   notify,
@@ -117,9 +115,6 @@ export function AdminRoundPage({
   const [newCenterCode, setNewCenterCode] = useState("");
   const [newCenterName, setNewCenterName] = useState("");
   const [newCompetition, setNewCompetition] = useState({ short: "", name: "" });
-  const [newPaperGroup, setNewPaperGroup] = useState("Big Bay Bei Past Papers");
-  const [newPaperName, setNewPaperName] = useState("");
-  const [newPaperPrice, setNewPaperPrice] = useState("250");
   const [newPaymentAccount, setNewPaymentAccount] = useState({ bankName: "", accountName: "", accountNumber: "", category: "other", showInHeatForm: false, showInFinalForm: false });
 
   // Yearly creation modal state
@@ -142,11 +137,6 @@ export function AdminRoundPage({
   const [reopenDialogExam, setReopenDialogExam] = useState(null);
   const [tempLinkDialogExam, setTempLinkDialogExam] = useState(null);
   const [heatNumberDialogExam, setHeatNumberDialogExam] = useState(null);
-
-  // Per-competition past paper settings state
-  const [selectedPastPaperIdsDraft, setSelectedPastPaperIdsDraft] = useState([]);
-  const [pastPaperSaving, setPastPaperSaving] = useState(false);
-  const [pastPaperSaveError, setPastPaperSaveError] = useState("");
 
   const activeCompetitions = useMemo(
     () => (competitionCatalog || []).filter((item) => item.active !== false),
@@ -233,98 +223,8 @@ export function AdminRoundPage({
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [editingExam, roundDraft, roundActionBusy]);
-  const pastPaperTargetCompId = editingExam?.competitionId || "";
-  const matchingPastPapers = useMemo(
-    () => getMatchingPastPapersForCompetition(pastPaperCatalog, pastPaperTargetCompId, competitionCatalog),
-    [pastPaperCatalog, pastPaperTargetCompId, competitionCatalog],
-  );
-  const savedPastPaperConfig = useMemo(
-    () => ({
-      pastPapersConfigured: Boolean(editingExam?.pastPapersConfigured),
-      selectedPastPaperIds: Array.isArray(editingExam?.selectedPastPaperIds) ? editingExam.selectedPastPaperIds : null,
-      excludedPastPaperIds: Array.isArray(editingExam?.excludedPastPaperIds) ? editingExam.excludedPastPaperIds : [],
-    }),
-    [editingExam],
-  );
-  const pastPaperSyncKey = useMemo(() => JSON.stringify({
-    roundId: editingExam?.id || "",
-    comp: pastPaperTargetCompId,
-    matchingIds: matchingPastPapers.map((paper) => paper.id),
-    configured: savedPastPaperConfig.pastPapersConfigured,
-    selected: savedPastPaperConfig.selectedPastPaperIds,
-    excluded: savedPastPaperConfig.excludedPastPaperIds,
-  }), [editingExam?.id, pastPaperTargetCompId, matchingPastPapers, savedPastPaperConfig]);
-  const initialSelectedPastPaperIds = useMemo(
-    () => getInitialSelectedPastPaperIds(matchingPastPapers, savedPastPaperConfig),
-    [pastPaperSyncKey],
-  );
-  const savedKnownPastPaperIdSet = useMemo(() => new Set([
-    ...(savedPastPaperConfig.selectedPastPaperIds || []),
-    ...(savedPastPaperConfig.excludedPastPaperIds || []),
-  ]), [savedPastPaperConfig]);
-  const hasPriorPastPaperSave = Boolean(
-    savedPastPaperConfig.pastPapersConfigured
-    && ((savedPastPaperConfig.selectedPastPaperIds || []).length > 0
-      || (savedPastPaperConfig.excludedPastPaperIds || []).length > 0),
-  );
-  const computeExcludedPastPaperIds = (selectedIds) => {
-    const selectedSet = new Set(selectedIds);
-    return [...new Set([
-      ...(savedPastPaperConfig.excludedPastPaperIds || []),
-      ...matchingPastPapers.map((paper) => paper.id).filter((paperId) => !selectedSet.has(paperId)),
-    ].filter((paperId) => !selectedSet.has(paperId)))];
-  };
-  const pastPaperSelectionDirty = useMemo(() => {
-    const a = [...initialSelectedPastPaperIds].sort().join("|");
-    const b = [...selectedPastPaperIdsDraft].sort().join("|");
-    return a !== b;
-  }, [initialSelectedPastPaperIds, selectedPastPaperIdsDraft]);
-
-  useEffect(() => {
-    setSelectedPastPaperIdsDraft(initialSelectedPastPaperIds);
-    setPastPaperSaveError("");
-  }, [pastPaperSyncKey]);
-
-  function toggleCompetitionPastPaper(paperId) {
-    setSelectedPastPaperIdsDraft((current) => (
-      current.includes(paperId)
-        ? current.filter((id) => id !== paperId)
-        : [...current, paperId]
-    ));
-    setPastPaperSaveError("");
-  }
-
-  function selectAllCompetitionPastPapers() {
-    setSelectedPastPaperIdsDraft(matchingPastPapers.map((paper) => paper.id));
-    setPastPaperSaveError("");
-  }
-
-  async function savePastPaperSettings() {
-    if (!editingExam?.id || !onSaveExam) return;
-    setPastPaperSaveError("");
-    setPastPaperSaving(true);
-    try {
-      const excludedPastPaperIds = computeExcludedPastPaperIds(selectedPastPaperIdsDraft);
-      const outcome = await onSaveExam(editingExam.id, {
-        action: "save_past_papers",
-        selectedPastPaperIds: selectedPastPaperIdsDraft,
-        excludedPastPaperIds,
-      });
-      if (!outcome?.ok) {
-        setPastPaperSaveError(outcome?.error || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ");
-      }
-    } finally {
-      setPastPaperSaving(false);
-    }
-  }
 
   // --- Form Options handlers (pageMode === "form-options") ---
-  const paperGroupOptions = [...new Set([
-    ...FORM_PAST_PAPER_GROUPS.map((group) => group.title),
-    ...pastPaperCatalog.map((paper) => paper.group),
-    newPaperGroup,
-  ].filter(Boolean))];
-
   function stageCenterFile(file) {
     if (!file) return;
     setCenterFile(file.name);
@@ -423,28 +323,6 @@ export function AdminRoundPage({
   function removeCompetitionChoice(id) {
     if (examCatalog.some((exam) => exam.competitionId === id)) { notify("ไม่สามารถลบรายการสอบที่ถูกใช้ในรอบสอบได้"); return; }
     setCompetitionCatalog((current) => current.filter((item) => item.id !== id));
-  }
-
-  function addPastPaper() {
-    const trimmed = newPaperName.trim();
-    if (!trimmed) return;
-    const dropdownCompId = FORM_PAST_PAPER_GROUPS.find((group) => group.title === newPaperGroup)?.id || null;
-    const detectedCompId = getPastPaperCompetitionId({ title: trimmed, group: newPaperGroup }, competitionCatalog);
-    const competitionId = detectedCompId && newPaperGroup === "Big Bay Bei Past Papers"
-      ? detectedCompId
-      : dropdownCompId || detectedCompId || null;
-    const resolvedGroup = competitionId && competitionId !== "bbb" && newPaperGroup === "Big Bay Bei Past Papers"
-      ? (COMPETITION_PAST_PAPER_GROUP_TITLES[competitionId] || newPaperGroup)
-      : newPaperGroup;
-    setPastPaperCatalog((current) => [...current, { id: `paper-${Date.now()}`, competitionId, group: resolvedGroup, title: trimmed, detail: "", name: trimmed, price: Math.max(0, Number(newPaperPrice) || 0), active: true }]);
-    setNewPaperName("");
-    notify("เพิ่มรายการแล้ว · กำลังบันทึกอัตโนมัติ");
-  }
-
-  async function removePastPaper(paper) {
-    if (!await confirmAction({ title: "ลบข้อสอบเก่า?", message: paper.title || paper.name, confirmLabel: "ลบข้อสอบเก่า", tone: "danger" })) return;
-    setPastPaperCatalog((current) => current.filter((item) => item.id !== paper.id));
-    notify(`นำ ${paper.title || paper.name} ออกจากรายการแล้ว · กำลังบันทึกอัตโนมัติ`);
   }
   function updatePaymentAccount(id, key, value) {
     setPaymentAccounts((current) => current.map((account) => {
@@ -638,12 +516,6 @@ export function AdminRoundPage({
         examStartTime: roundDraft.examStartTime || null,
         examEndTime: roundDraft.examEndTime || null,
         description: roundDraft.description || "",
-        ...(roundDraft.id === editingExam?.id
-          ? {
-            selectedPastPaperIds: selectedPastPaperIdsDraft,
-            excludedPastPaperIds: computeExcludedPastPaperIds(selectedPastPaperIdsDraft),
-          }
-          : {}),
         ...(roundType === "HEAT"
           ? {
             centerIds: roundDraft.centerIds || [],
@@ -725,16 +597,10 @@ export function AdminRoundPage({
           centerPosterVersion={centerPosterVersion}
           onCenterPosterVersionChange={onCenterPosterVersionChange}
           pastPaperCatalog={pastPaperCatalog}
-          setPastPaperCatalog={setPastPaperCatalog}
-          paperGroupOptions={paperGroupOptions}
-          newPaperGroup={newPaperGroup}
-          setNewPaperGroup={setNewPaperGroup}
-          newPaperName={newPaperName}
-          setNewPaperName={setNewPaperName}
-          newPaperPrice={newPaperPrice}
-          setNewPaperPrice={setNewPaperPrice}
-          onAddPastPaper={addPastPaper}
-          onRemovePastPaper={removePastPaper}
+          catalogRevision={catalogRevision}
+          backendEnabled={backendEnabled}
+          onCatalogSynced={onCatalogSynced}
+          notify={notify}
           competitionCatalog={competitionCatalog}
           newCompetition={newCompetition}
           setNewCompetition={setNewCompetition}
@@ -1195,24 +1061,6 @@ export function AdminRoundPage({
                       </div>
                     </>
                   )}
-
-                  <div className="border-t border-[#e8eef8] pt-4">
-                    <CompetitionPastPaperSection
-                      competitionId={pastPaperTargetCompId}
-                      competitionShort={activeGroup.short}
-                      roundLabel={roundDisplayTitle(editingRoundType)}
-                      matchingPapers={matchingPastPapers}
-                      selectedIds={selectedPastPaperIdsDraft}
-                      savedKnownIdSet={savedKnownPastPaperIdSet}
-                      hasPriorSave={hasPriorPastPaperSave}
-                      dirty={pastPaperSelectionDirty}
-                      saving={pastPaperSaving}
-                      error={pastPaperSaveError}
-                      onTogglePaper={toggleCompetitionPastPaper}
-                      onSelectAll={selectAllCompetitionPastPapers}
-                      onSave={savePastPaperSettings}
-                    />
-                  </div>
 
                   {/* DB-managed grades read-only summary */}
                   <div className="grid gap-2 rounded-xl border border-[#dce4f5] bg-[#f5f8ff] p-3.5">

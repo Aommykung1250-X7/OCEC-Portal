@@ -1,10 +1,22 @@
+import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { ACADEMIC_YEAR_PATTERN, computeRoundLifecycle, getExpectedYearlyRoundTypes, getRoundConfigBlockers, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
-import { COMPETITION_PAST_PAPER_GROUP_TITLES, getMatchingPastPapersForCompetition, getPastPaperCompetitionId } from '../shared/pastPapers.js';
+import {
+  COMPETITION_PAST_PAPER_GROUP_TITLES,
+  derivePastPaperGroupName,
+  getPastPaperCompetitionId,
+  normalizePaperRoundType,
+  normalizePaperYear,
+  normalizeRegistrationRoundType,
+  normalizeSaleAcademicYear,
+  parsePriceToSatang,
+  resolvePastPaperSaleSetting,
+  validatePastPaperFormInput,
+} from '../shared/pastPapers.js';
 
 const date = (value) => value ? (typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10)) : '';
 const time = (value) => value ? String(value).slice(0, 5) : '';
@@ -103,7 +115,21 @@ async function loadCatalogWithClient(client) {
     UNION ALL
     SELECT rc.exam_round_id, NULL::text, rc.center_id FROM exam_round_centers rc
     JOIN exam_centers ec ON ec.id=rc.center_id WHERE ec.code <> '500'`);
-  const pastPapers = await client.query('SELECT * FROM past_papers WHERE archived=false ORDER BY group_name, id');
+  const pastPapers = await client.query(
+    `SELECT * FROM past_papers
+     WHERE archived=false
+     ORDER BY paper_year DESC NULLS LAST, competition_id NULLS LAST, title, id`,
+  );
+  const saleSettingsRes = await client.query(
+    `SELECT s.id, s.academic_year, s.registration_round_type, s.updated_at, s.updated_by,
+            COALESCE(array_agg(i.past_paper_id ORDER BY i.past_paper_id) FILTER (WHERE i.past_paper_id IS NOT NULL), ARRAY[]::text[]) AS paper_ids
+     FROM past_paper_sale_settings s
+     LEFT JOIN past_paper_sale_items i ON i.sale_setting_id = s.id
+     LEFT JOIN past_papers pp ON pp.id = i.past_paper_id AND pp.active = true AND pp.archived = false
+     GROUP BY s.id
+     ORDER BY s.academic_year DESC, s.registration_round_type`,
+  );
+  const activePaperIdSet = new Set(pastPapers.rows.filter((r) => r.active !== false && !r.archived).map((r) => r.id));
   const accounts = await client.query('SELECT * FROM payment_accounts WHERE active=true ORDER BY id');
   const competitions = await client.query('SELECT * FROM competitions ORDER BY id');
   const centerPoster = await client.query("SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version FROM application_center_poster WHERE id=1");
@@ -227,24 +253,31 @@ async function loadCatalogWithClient(client) {
     }),
     grades: grades.rows.map((row) => ({ id: row.id, label: row.label, sortOrder: row.sort_order, active: row.active })),
     centers: catalogCenters,
-    pastPapers: pastPapers.rows.map((row) => {
-      const competitionId = getPastPaperCompetitionId({
-        competitionId: row.competition_id,
-        group: row.group_name,
-        title: row.title,
-        detail: row.detail,
-      }, competitions.rows);
-      return {
-        id: row.id,
-        competitionId,
-        group: row.group_name,
-        title: row.title,
-        detail: row.detail,
-        name: row.detail ? `${row.title} — ${row.detail}` : row.title,
-        price: row.price_satang / 100,
-        active: row.active,
-      };
-    }),
+    pastPapers: pastPapers.rows.map((row) => ({
+      id: row.id,
+      competitionId: row.competition_id || null,
+      paperRoundType: row.paper_round_type || null,
+      paperYear: row.paper_year != null ? Number(row.paper_year) : null,
+      group: row.group_name,
+      title: row.title,
+      detail: row.detail || '',
+      name: row.detail ? `${row.title} — ${row.detail}` : row.title,
+      price: row.price_satang / 100,
+      priceSatang: Number(row.price_satang || 0),
+      active: row.active,
+      archived: Boolean(row.archived),
+      needsReview: Boolean(row.needs_review),
+      createdAt: row.created_at?.toISOString?.() || row.created_at || null,
+      updatedAt: row.updated_at?.toISOString?.() || row.updated_at || null,
+    })),
+    pastPaperSaleSettings: saleSettingsRes.rows.map((row) => ({
+      id: row.id,
+      academicYear: normalizeSaleAcademicYear(row.academic_year) || row.academic_year,
+      registrationRoundType: row.registration_round_type,
+      paperIds: (row.paper_ids || []).filter((paperId) => activePaperIdSet.has(paperId)),
+      updatedAt: row.updated_at?.toISOString?.() || row.updated_at || null,
+      updatedBy: row.updated_by || null,
+    })),
     paymentAccounts: accounts.rows.map((row) => {
       const showInHeatForm = Boolean(row.show_in_heat_form);
       const showInFinalForm = Boolean(row.show_in_final_form);
@@ -383,8 +416,12 @@ export async function savePaymentAccountsSnapshot(paymentAccounts, actorId, revi
   return persistPaymentAccounts(accounts, actorId, 'payment_accounts_replace', revisionOptions);
 }
 
-function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false } = {}) {
-  const requiredKeys = gradesOptional ? ['centers', 'pastPapers'] : ['grades', 'centers', 'pastPapers'];
+function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false, papersOptional = false } = {}) {
+  const requiredKeys = [
+    ...(gradesOptional ? [] : ['grades']),
+    'centers',
+    ...(papersOptional ? [] : ['pastPapers']),
+  ];
   for (const key of requiredKeys) {
     if (!Array.isArray(snapshot?.[key])) throw fail(`Catalog field ${key} must be an array`);
   }
@@ -430,37 +467,43 @@ function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false } = 
     competitionIds.add(id); competitionShorts.add(shortKey);
     return { id, short, name, subject, active: competition.active !== false };
   });
-  const papers = snapshot.pastPapers.map((paper) => {
+  const hasPastPapers = Array.isArray(snapshot?.pastPapers);
+  const papers = hasPastPapers ? snapshot.pastPapers.map((paper) => {
     const id = safeId(paper.id, 'Past paper ID');
     const name = String(paper.name || '').trim();
     const title = cleanText(paper.title || name.split(' — ')[0], 'Past paper title', 255);
     const detail = String(paper.detail ?? (name.includes(' — ') ? name.slice(name.indexOf(' — ') + 3) : '')).trim().slice(0, 255);
-    const rawGroup = cleanText(paper.group, 'Past paper group', 255);
-    const competitionId = getPastPaperCompetitionId({
-      competitionId: paper.competitionId,
-      group: rawGroup,
+    const competitionId = getPastPaperCompetitionId(paper);
+    const paperRoundType = normalizePaperRoundType(paper.paperRoundType ?? paper.paper_round_type) || null;
+    const paperYear = normalizePaperYear(paper.paperYear ?? paper.paper_year);
+    const group = String(paper.group || '').trim() || derivePastPaperGroupName(competitionId, competitions);
+    const priceSatang = parsePriceToSatang(paper.price);
+    if (priceSatang === null) throw fail(`Invalid price for past paper ${title}`);
+    return {
+      id,
       title,
       detail,
-    }, competitions);
-    const group = competitionId && competitionId !== 'bbb' && rawGroup === 'Big Bay Bei Past Papers'
-      ? (COMPETITION_PAST_PAPER_GROUP_TITLES[competitionId]
-        || `${competitions.find((c) => c.id === competitionId)?.short || competitionId.toUpperCase()} Past Papers`)
-      : rawGroup;
-    const priceSatang = Math.round(Number(paper.price) * 100);
-    if (!Number.isSafeInteger(priceSatang) || priceSatang < 0) throw fail(`Invalid price for past paper ${title}`);
-    return { id, title, detail, group, competitionId, priceSatang, active: paper.active !== false };
-  });
-  const paperIds = new Set();
-  if (papers.some((paper) => paperIds.has(paper.id) || !paperIds.add(paper.id))) throw fail('Past paper IDs must be unique');
+      group,
+      competitionId,
+      paperRoundType,
+      paperYear,
+      priceSatang,
+      active: paper.active !== false,
+    };
+  }) : null;
+  if (papers) {
+    const paperIds = new Set();
+    if (papers.some((paper) => paperIds.has(paper.id) || !paperIds.add(paper.id))) throw fail('Past paper IDs must be unique');
+  }
   return { labelIds, duplicateGradeIds, grades, centers, competitions, papers };
 }
 
 /**
- * Persist general form-option catalog entries (centers, past papers, competitions)
+ * Persist general form-option catalog entries (centers, competitions, and optionally legacy pastPapers)
  * WITHOUT overwriting DB-managed competition grade sets, exam rounds, or payment accounts.
  */
 export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptions = {}) {
-  const { centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { gradesOptional: true });
+  const { centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { gradesOptional: true, papersOptional: true });
   const expectedRevision = revisionOptions.expectedRevision ?? parseCatalogRevision(snapshot?.expectedRevision ?? snapshot?.revision);
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, {
@@ -491,13 +534,32 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
       }
     }
 
-    await client.query('UPDATE past_papers SET active=false, archived=true WHERE archived=false');
-    for (const paper of papers) {
-      if (paper.competitionId && !compById.has(paper.competitionId)) throw fail(`Unknown competition for past paper ${paper.title}`);
-      await client.query(`INSERT INTO past_papers(id,competition_id,group_name,title,detail,price_satang,active,archived)
-        VALUES($1,$2,$3,$4,$5,$6,$7,false) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,
-        group_name=excluded.group_name,title=excluded.title,detail=excluded.detail,price_satang=excluded.price_satang,active=excluded.active,archived=false`,
-      [paper.id, paper.competitionId, paper.group, paper.title, paper.detail, paper.priceSatang, paper.active]);
+    if (papers) {
+      await client.query('UPDATE past_papers SET active=false, archived=true, updated_at=now() WHERE archived=false');
+      for (const paper of papers) {
+        if (paper.competitionId && !compById.has(paper.competitionId)) throw fail(`Unknown competition for past paper ${paper.title}`);
+        const needsReview = Boolean(!paper.competitionId || !paper.paperRoundType || !paper.paperYear);
+        await client.query(
+          `INSERT INTO past_papers(id,competition_id,paper_round_type,paper_year,group_name,title,detail,price_satang,active,archived,needs_review,updated_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,now())
+           ON CONFLICT(id) DO UPDATE SET
+             competition_id=COALESCE(excluded.competition_id, past_papers.competition_id),
+             paper_round_type=COALESCE(excluded.paper_round_type, past_papers.paper_round_type),
+             paper_year=COALESCE(excluded.paper_year, past_papers.paper_year),
+             group_name=excluded.group_name,
+             title=excluded.title,
+             detail=excluded.detail,
+             price_satang=excluded.price_satang,
+             active=excluded.active,
+             archived=false,
+             needs_review=(COALESCE(excluded.competition_id, past_papers.competition_id) IS NULL
+               OR COALESCE(excluded.paper_round_type, past_papers.paper_round_type) IS NULL
+               OR COALESCE(excluded.paper_year, past_papers.paper_year) IS NULL),
+             updated_at=now()`,
+          [paper.id, paper.competitionId, paper.paperRoundType, paper.paperYear, paper.group, paper.title, paper.detail, paper.priceSatang, paper.active, needsReview],
+        );
+      }
+      await client.query('DELETE FROM past_paper_sale_items WHERE past_paper_id IN (SELECT id FROM past_papers WHERE archived=true OR active=false)');
     }
 
     const after = await catalogAuditSnapshot(client);
@@ -741,7 +803,7 @@ async function catalogAuditSnapshot(client) {
     'rounds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'title',title,'year',year,'roundType',round_type,'openDate',open_date,'closeDate',close_date,'editCloseDate',edit_close_date,'examDate',exam_date,'scheduleConfirmed',schedule_confirmed,'manualOpenOverride',manual_open_override,'finalManuallyClosed',final_manually_closed,'venueName',venue_name,'isOpen',is_open,'active',active,'paperPriceSatang',paper_price_satang,'onlinePriceSatang',online_price_satang,'packagePrices',final_package_prices,'guestPriceSatang',final_guest_price_satang,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM exam_rounds),
     'grades',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'label',label,'sortOrder',sort_order,'active',active) ORDER BY sort_order,id),'[]'::jsonb) FROM grade_catalog),
     'centers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'code',code,'name',name,'active',active) ORDER BY code),'[]'::jsonb) FROM exam_centers),
-    'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived) ORDER BY id),'[]'::jsonb) FROM past_papers),
+    'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'paperRoundType',paper_round_type,'paperYear',paper_year,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived,'needsReview',needs_review) ORDER BY id),'[]'::jsonb) FROM past_papers),
     'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'showInHeatForm',show_in_heat_form,'showInFinalForm',show_in_final_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
     'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM competitions)
   ) AS snapshot`);
@@ -880,13 +942,32 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
       }
     }
     await client.query('UPDATE exam_rounds SET active=false,is_open=false,updated_at=now() WHERE active');
-    await client.query('UPDATE past_papers SET active=false, archived=true WHERE archived=false');
-    for (const paper of papers) {
-      if (paper.competitionId && !compById.has(paper.competitionId) && !exams.some((exam) => exam.competitionId === paper.competitionId)) throw fail(`Unknown competition for past paper ${paper.title}`);
-      await client.query(`INSERT INTO past_papers(id,competition_id,group_name,title,detail,price_satang,active,archived)
-        VALUES($1,$2,$3,$4,$5,$6,$7,false) ON CONFLICT(id) DO UPDATE SET competition_id=excluded.competition_id,
-        group_name=excluded.group_name,title=excluded.title,detail=excluded.detail,price_satang=excluded.price_satang,active=excluded.active,archived=false`,
-      [paper.id, paper.competitionId, paper.group, paper.title, paper.detail, paper.priceSatang, paper.active]);
+    if (papers) {
+      await client.query('UPDATE past_papers SET active=false, archived=true, updated_at=now() WHERE archived=false');
+      for (const paper of papers) {
+        if (paper.competitionId && !compById.has(paper.competitionId) && !exams.some((exam) => exam.competitionId === paper.competitionId)) throw fail(`Unknown competition for past paper ${paper.title}`);
+        const needsReview = Boolean(!paper.competitionId || !paper.paperRoundType || !paper.paperYear);
+        await client.query(
+          `INSERT INTO past_papers(id,competition_id,paper_round_type,paper_year,group_name,title,detail,price_satang,active,archived,needs_review,updated_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,now())
+           ON CONFLICT(id) DO UPDATE SET
+             competition_id=COALESCE(excluded.competition_id, past_papers.competition_id),
+             paper_round_type=COALESCE(excluded.paper_round_type, past_papers.paper_round_type),
+             paper_year=COALESCE(excluded.paper_year, past_papers.paper_year),
+             group_name=excluded.group_name,
+             title=excluded.title,
+             detail=excluded.detail,
+             price_satang=excluded.price_satang,
+             active=excluded.active,
+             archived=false,
+             needs_review=(COALESCE(excluded.competition_id, past_papers.competition_id) IS NULL
+               OR COALESCE(excluded.paper_round_type, past_papers.paper_round_type) IS NULL
+               OR COALESCE(excluded.paper_year, past_papers.paper_year) IS NULL),
+             updated_at=now()`,
+          [paper.id, paper.competitionId, paper.paperRoundType, paper.paperYear, paper.group, paper.title, paper.detail, paper.priceSatang, paper.active, needsReview],
+        );
+      }
+      await client.query('DELETE FROM past_paper_sale_items WHERE past_paper_id IN (SELECT id FROM past_papers WHERE archived=true OR active=false)');
     }
     for (const exam of exams) {
       await client.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,exam_start_time,exam_end_time,final_confirm_close_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open,venue_name,accent,logo_data_url,paper_price_satang,online_price_satang,description,final_package_prices,final_guest_price_satang,active)
@@ -1113,8 +1194,6 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
       nextScheduleConfirmed = true;
       nextManualClosed = false;
       nextManualOpenOverride = Boolean(nextOpenDate && today < nextOpenDate);
-    } else if (action === 'save_past_papers') {
-      // Keep round schedule/lifecycle flags unchanged when only saving past paper settings
     } else if (Object.hasOwn(patch, 'manualClosed') || Object.hasOwn(patch, 'finalManuallyClosed') || Object.hasOwn(patch, 'isOpen')) {
       if (nextManualClosed === false) {
         if (!nextOpenDate || !nextCloseDate || today < nextOpenDate || today > nextCloseDate) {
@@ -1221,15 +1300,6 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
       }
     }
 
-    if (Array.isArray(patch.selectedPastPaperIds)) {
-      await persistRoundPastPaperSettingsInTx(client, {
-        roundId: id,
-        competitionId: roundBefore.competition_id,
-        selectedPastPaperIds: patch.selectedPastPaperIds,
-        excludedPastPaperIds: patch.excludedPastPaperIds,
-      });
-    }
-
     const after = await client.query('SELECT * FROM exam_rounds WHERE id=$1', [id]);
     await client.query(
       'INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data) VALUES($1,$2,$3,$4,$5,$6)',
@@ -1246,95 +1316,422 @@ export async function updateExamRound(id, patch, actorId, revisionOptions = {}) 
   });
 }
 
-async function normalizeRoundPastPaperListsInTx(client, competitionId, selectedPastPaperIds = [], excludedPastPaperIds = []) {
-  const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
-  if (!Array.isArray(selectedPastPaperIds)) throw fail('selectedPastPaperIds must be an array');
-  const [papersRes, compsRes] = await Promise.all([
-    client.query('SELECT * FROM past_papers WHERE archived=false ORDER BY group_name, id'),
-    client.query('SELECT id, short_name, name, subject, active FROM competitions'),
-  ]);
-  const mappedPapers = papersRes.rows.map((row) => ({
+function mapAdminPastPaperRow(row, saleUsageByPaperId = new Map()) {
+  const usage = saleUsageByPaperId.get(row.id) || [];
+  return {
     id: row.id,
-    competitionId: row.competition_id,
+    competitionId: row.competition_id || null,
+    paperRoundType: row.paper_round_type || null,
+    paperYear: row.paper_year != null ? Number(row.paper_year) : null,
     group: row.group_name,
     title: row.title,
-    detail: row.detail,
-    active: row.active,
-  }));
-  const matchingPapers = getMatchingPastPapersForCompetition(mappedPapers, cleanCompetitionId, compsRes.rows);
-  const matchingIds = new Set(matchingPapers.map((paper) => paper.id));
-  const cleanSelected = [...new Set(selectedPastPaperIds.map((paperId) => safeId(paperId, 'Past paper ID')).filter((paperId) => matchingIds.has(paperId)))];
-  const cleanExcluded = [...new Set([
-    ...(Array.isArray(excludedPastPaperIds) ? excludedPastPaperIds.map((paperId) => safeId(paperId, 'Past paper ID')) : []),
-    ...matchingPapers.map((paper) => paper.id).filter((paperId) => !cleanSelected.includes(paperId)),
-  ].filter((paperId) => !cleanSelected.includes(paperId)))];
-  return { cleanCompetitionId, cleanSelected, cleanExcluded };
+    detail: row.detail || '',
+    name: row.detail ? `${row.title} — ${row.detail}` : row.title,
+    price: Number(row.price_satang || 0) / 100,
+    priceSatang: Number(row.price_satang || 0),
+    active: row.active !== false,
+    archived: Boolean(row.archived),
+    needsReview: Boolean(row.needs_review),
+    activeSaleScopes: usage,
+    createdAt: row.created_at?.toISOString?.() || row.created_at || null,
+    updatedAt: row.updated_at?.toISOString?.() || row.updated_at || null,
+  };
 }
 
-async function persistRoundPastPaperSettingsInTx(client, { roundId, competitionId, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
-  const cleanRoundId = safeId(roundId, 'Exam round ID');
-  const { cleanSelected, cleanExcluded } = await normalizeRoundPastPaperListsInTx(
-    client,
-    competitionId,
-    selectedPastPaperIds,
-    excludedPastPaperIds,
-  );
-  await client.query(
-    `UPDATE exam_rounds
-     SET past_papers_configured=true,
-         selected_past_paper_ids=$2::jsonb,
-         excluded_past_paper_ids=$3::jsonb,
-         updated_at=now()
-     WHERE id=$1`,
-    [cleanRoundId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded)],
-  );
-  return { selectedPastPaperIds: cleanSelected, excludedPastPaperIds: cleanExcluded };
+async function loadAdminPastPapersWithClient(client) {
+  const [papersRes, usageRes, compsRes, revRes] = await Promise.all([
+    client.query(
+      `SELECT * FROM past_papers
+       ORDER BY archived ASC, paper_year DESC NULLS LAST, competition_id NULLS LAST, title, id`,
+    ),
+    client.query(
+      `SELECT i.past_paper_id, s.academic_year, s.registration_round_type
+       FROM past_paper_sale_items i
+       JOIN past_paper_sale_settings s ON s.id = i.sale_setting_id
+       ORDER BY s.academic_year DESC, s.registration_round_type`,
+    ),
+    client.query('SELECT id, short_name AS short, name, subject, active FROM competitions ORDER BY id'),
+    client.query('SELECT revision FROM catalog_revisions WHERE singleton=true'),
+  ]);
+  const usageMap = new Map();
+  for (const row of usageRes.rows) {
+    if (!usageMap.has(row.past_paper_id)) usageMap.set(row.past_paper_id, []);
+    usageMap.get(row.past_paper_id).push({
+      academicYear: normalizeSaleAcademicYear(row.academic_year) || row.academic_year,
+      registrationRoundType: row.registration_round_type,
+    });
+  }
+  return {
+    pastPapers: papersRes.rows.map((row) => mapAdminPastPaperRow(row, usageMap)),
+    competitions: compsRes.rows,
+    revision: Number(revRes.rows[0]?.revision || 1),
+  };
 }
 
-async function persistCompetitionPastPaperSettingsInTx(client, { competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
-  const { cleanCompetitionId, cleanSelected, cleanExcluded } = await normalizeRoundPastPaperListsInTx(
-    client,
-    competitionId,
-    selectedPastPaperIds,
-    excludedPastPaperIds,
-  );
-  await client.query(
-    `UPDATE competitions
-     SET past_papers_configured=true,
-         selected_past_paper_ids=$2::jsonb,
-         excluded_past_paper_ids=$3::jsonb
-     WHERE id=$1`,
-    [cleanCompetitionId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded)],
-  );
-  await client.query(
-    `UPDATE exam_rounds
-     SET past_papers_configured=true,
-         selected_past_paper_ids=$2::jsonb,
-         excluded_past_paper_ids=$3::jsonb,
-         updated_at=now()
-     WHERE competition_id=$1 AND ($4::text IS NULL OR year=$4)`,
-    [cleanCompetitionId, JSON.stringify(cleanSelected), JSON.stringify(cleanExcluded), year || null],
-  );
-  return { selectedPastPaperIds: cleanSelected, excludedPastPaperIds: cleanExcluded };
+export async function listAdminPastPapers() {
+  const client = await getPool().connect();
+  try {
+    return await loadAdminPastPapersWithClient(client);
+  } finally {
+    client.release();
+  }
 }
 
-export async function saveCompetitionPastPaperSettings({ competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }, actorId, revisionOptions = {}) {
-  const cleanCompetitionId = safeId(competitionId, 'Competition ID').toLowerCase();
-  const cleanYear = year ? cleanText(year, 'Academic year', 16) : null;
+async function assertNoDuplicatePastPaper(client, { competitionId, paperRoundType, paperYear, title, excludeId = null }) {
+  const dup = await client.query(
+    `SELECT id, title FROM past_papers
+     WHERE archived = false
+       AND competition_id = $1
+       AND paper_round_type = $2
+       AND paper_year = $3
+       AND lower(btrim(title)) = lower(btrim($4))
+       AND ($5::text IS NULL OR id <> $5)
+     LIMIT 1`,
+    [competitionId, paperRoundType, paperYear, title, excludeId],
+  );
+  if (dup.rowCount) {
+    throw fail('มีข้อสอบเก่าที่มีรายการสอบ รอบสอบ ปีการศึกษา และชื่อเดียวกันอยู่ในคลังแล้ว', 409);
+  }
+}
+
+export async function createPastPaper(input, actorId, revisionOptions = {}) {
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
-    const compRes = await client.query('SELECT id, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids FROM competitions WHERE id=$1 FOR UPDATE', [cleanCompetitionId]);
-    if (!compRes.rowCount) throw fail(`ไม่พบรายการสอบ: ${cleanCompetitionId}`, 404);
-    const saved = await persistCompetitionPastPaperSettingsInTx(client, {
-      competitionId: cleanCompetitionId,
-      year: cleanYear,
-      selectedPastPaperIds,
-      excludedPastPaperIds,
-    });
-    await client.query(
-      'INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6)',
-      [actorId, 'competition_past_papers', `${cleanCompetitionId}:${cleanYear || 'all'}`, 'past_papers_update', compRes.rows[0], saved],
+    const compsRes = await client.query('SELECT id, short_name AS short, name, active FROM competitions');
+    const validation = validatePastPaperFormInput(input, compsRes.rows);
+    if (!validation.valid) {
+      const firstError = Object.values(validation.errors)[0] || 'ข้อมูลข้อสอบเก่าไม่ถูกต้อง';
+      throw Object.assign(fail(firstError, 400), { fieldErrors: validation.errors });
+    }
+    const { competitionId, paperRoundType, paperYear, title, priceSatang } = validation.normalized;
+    await assertNoDuplicatePastPaper(client, { competitionId, paperRoundType, paperYear, title });
+
+    const id = `pp-${randomUUID()}`;
+    const groupName = derivePastPaperGroupName(competitionId, compsRes.rows);
+    const inserted = await client.query(
+      `INSERT INTO past_papers(id, competition_id, paper_round_type, paper_year, group_name, title, detail, price_satang, active, archived, needs_review, created_at, updated_at)
+       VALUES($1,$2,$3,$4,$5,$6,'',$7,true,false,false,now(),now())
+       RETURNING *`,
+      [id, competitionId, paperRoundType, paperYear, groupName, title, priceSatang],
     );
-    return loadCatalogWithClient(client);
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, after_data)
+       VALUES($1,'past_paper',$2,'create',$3)`,
+      [actorId, id, inserted.rows[0]],
+    );
+    const catalog = await loadCatalogWithClient(client);
+    const adminList = await loadAdminPastPapersWithClient(client);
+    return {
+      paper: adminList.pastPapers.find((p) => p.id === id) || mapAdminPastPaperRow(inserted.rows[0]),
+      pastPapers: adminList.pastPapers,
+      catalog,
+      revision: catalog.revision,
+    };
   });
+}
+
+export async function updatePastPaper(id, input, actorId, revisionOptions = {}) {
+  const cleanId = safeId(id, 'Past paper ID');
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const existingRes = await client.query('SELECT * FROM past_papers WHERE id=$1 FOR UPDATE', [cleanId]);
+    if (!existingRes.rowCount) throw fail('ไม่พบข้อสอบเก่าที่ต้องการแก้ไข', 404);
+    const prior = existingRes.rows[0];
+
+    const compsRes = await client.query('SELECT id, short_name AS short, name, active FROM competitions');
+    const validation = validatePastPaperFormInput(input, compsRes.rows);
+    if (!validation.valid) {
+      const firstError = Object.values(validation.errors)[0] || 'ข้อมูลข้อสอบเก่าไม่ถูกต้อง';
+      throw Object.assign(fail(firstError, 400), { fieldErrors: validation.errors });
+    }
+    const { competitionId, paperRoundType, paperYear, title, priceSatang } = validation.normalized;
+    if (!prior.archived) {
+      await assertNoDuplicatePastPaper(client, { competitionId, paperRoundType, paperYear, title, excludeId: cleanId });
+    }
+
+    const groupName = derivePastPaperGroupName(competitionId, compsRes.rows);
+    const updated = await client.query(
+      `UPDATE past_papers
+       SET competition_id=$2,
+           paper_round_type=$3,
+           paper_year=$4,
+           group_name=$5,
+           title=$6,
+           price_satang=$7,
+           needs_review=false,
+           updated_at=now()
+       WHERE id=$1
+       RETURNING *`,
+      [cleanId, competitionId, paperRoundType, paperYear, groupName, title, priceSatang],
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
+       VALUES($1,'past_paper',$2,'update',$3,$4)`,
+      [actorId, cleanId, prior, updated.rows[0]],
+    );
+    const catalog = await loadCatalogWithClient(client);
+    const adminList = await loadAdminPastPapersWithClient(client);
+    return {
+      paper: adminList.pastPapers.find((p) => p.id === cleanId) || mapAdminPastPaperRow(updated.rows[0]),
+      pastPapers: adminList.pastPapers,
+      catalog,
+      revision: catalog.revision,
+    };
+  });
+}
+
+export async function archivePastPaper(id, actorId, revisionOptions = {}) {
+  const cleanId = safeId(id, 'Past paper ID');
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const existingRes = await client.query('SELECT * FROM past_papers WHERE id=$1 FOR UPDATE', [cleanId]);
+    if (!existingRes.rowCount) throw fail('ไม่พบข้อสอบเก่า', 404);
+    const prior = existingRes.rows[0];
+
+    const impactedSales = await client.query(
+      `SELECT s.id, s.academic_year, s.registration_round_type
+       FROM past_paper_sale_items i
+       JOIN past_paper_sale_settings s ON s.id = i.sale_setting_id
+       WHERE i.past_paper_id = $1
+       ORDER BY s.academic_year DESC, s.registration_round_type`,
+      [cleanId],
+    );
+    if (impactedSales.rowCount) {
+      await client.query('DELETE FROM past_paper_sale_items WHERE past_paper_id=$1', [cleanId]);
+      await client.query(
+        'UPDATE past_paper_sale_settings SET updated_at=now(), updated_by=$2 WHERE id=ANY($1::uuid[])',
+        [impactedSales.rows.map((r) => r.id), actorId || null],
+      );
+    }
+    const updated = await client.query(
+      'UPDATE past_papers SET active=false, archived=true, updated_at=now() WHERE id=$1 RETURNING *',
+      [cleanId],
+    );
+    const removedFromSales = impactedSales.rows.map((r) => ({
+      academicYear: normalizeSaleAcademicYear(r.academic_year) || r.academic_year,
+      registrationRoundType: r.registration_round_type,
+    }));
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
+       VALUES($1,'past_paper',$2,'archive',$3,$4)`,
+      [actorId, cleanId, prior, { ...updated.rows[0], removedFromSales }],
+    );
+    const catalog = await loadCatalogWithClient(client);
+    const adminList = await loadAdminPastPapersWithClient(client);
+    return {
+      paper: adminList.pastPapers.find((p) => p.id === cleanId) || mapAdminPastPaperRow(updated.rows[0]),
+      removedFromSales,
+      pastPapers: adminList.pastPapers,
+      catalog,
+      revision: catalog.revision,
+    };
+  });
+}
+
+export async function restorePastPaper(id, actorId, revisionOptions = {}) {
+  const cleanId = safeId(id, 'Past paper ID');
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+    const existingRes = await client.query('SELECT * FROM past_papers WHERE id=$1 FOR UPDATE', [cleanId]);
+    if (!existingRes.rowCount) throw fail('ไม่พบข้อสอบเก่า', 404);
+    const prior = existingRes.rows[0];
+    if (prior.competition_id && prior.paper_round_type && prior.paper_year) {
+      await assertNoDuplicatePastPaper(client, {
+        competitionId: prior.competition_id,
+        paperRoundType: prior.paper_round_type,
+        paperYear: prior.paper_year,
+        title: prior.title,
+        excludeId: cleanId,
+      });
+    }
+    // Restoring returns the paper to the active catalog ONLY; NEVER auto-enables it in any sale setting.
+    const updated = await client.query(
+      'UPDATE past_papers SET active=true, archived=false, updated_at=now() WHERE id=$1 RETURNING *',
+      [cleanId],
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
+       VALUES($1,'past_paper',$2,'restore',$3,$4)`,
+      [actorId, cleanId, prior, updated.rows[0]],
+    );
+    const catalog = await loadCatalogWithClient(client);
+    const adminList = await loadAdminPastPapersWithClient(client);
+    return {
+      paper: adminList.pastPapers.find((p) => p.id === cleanId) || mapAdminPastPaperRow(updated.rows[0]),
+      pastPapers: adminList.pastPapers,
+      catalog,
+      revision: catalog.revision,
+    };
+  });
+}
+
+export async function listPastPaperSaleSettings() {
+  const catalog = await loadCatalog();
+  return {
+    saleSettings: catalog.pastPaperSaleSettings,
+    pastPapers: catalog.pastPapers,
+    competitions: catalog.competitions,
+    exams: catalog.exams,
+    revision: catalog.revision,
+  };
+}
+
+export async function savePastPaperSaleSettings({ academicYear, registrationRoundType, paperIds = [] }, actorId, revisionOptions = {}) {
+  const cleanYear = normalizeSaleAcademicYear(academicYear);
+  if (!cleanYear) throw fail('กรุณาระบุปีการศึกษาที่เปิดรับสมัคร (ค.ศ. 4 หลัก เช่น 2027)');
+  const cleanRound = normalizeRegistrationRoundType(registrationRoundType);
+  if (!cleanRound) throw fail('กรุณาระบุรอบสมัครสอบที่ถูกต้อง (HEAT หรือ FINAL)');
+  if (!Array.isArray(paperIds)) throw fail('paperIds must be an array');
+  const uniqueIds = [...new Set(paperIds.map((paperId) => safeId(paperId, 'Past paper ID')))];
+
+  return transaction(async (client) => {
+    await assertAndBumpCatalogRevision(client, { ...revisionOptions, actorId });
+
+    if (uniqueIds.length) {
+      const found = await client.query(
+        'SELECT id, active, archived FROM past_papers WHERE id=ANY($1::text[])',
+        [uniqueIds],
+      );
+      const validIds = new Set(found.rows.filter((r) => r.active !== false && !r.archived).map((r) => r.id));
+      const invalidIds = uniqueIds.filter((paperId) => !validIds.has(paperId));
+      if (invalidIds.length) {
+        throw fail('พบข้อสอบเก่าที่ไม่มีอยู่ในคลัง ถูกปิดใช้งาน หรือถูกจัดเก็บ (Archive) แล้ว จึงไม่สามารถเปิดขายได้', 400);
+      }
+    }
+
+    const priorRes = await client.query(
+      `SELECT s.id, COALESCE(array_agg(i.past_paper_id ORDER BY i.past_paper_id) FILTER (WHERE i.past_paper_id IS NOT NULL), ARRAY[]::text[]) AS paper_ids
+       FROM past_paper_sale_settings s
+       LEFT JOIN past_paper_sale_items i ON i.sale_setting_id = s.id
+       WHERE s.academic_year=$1 AND s.registration_round_type=$2
+       GROUP BY s.id`,
+      [cleanYear, cleanRound],
+    );
+    const beforeData = priorRes.rowCount ? { academicYear: cleanYear, registrationRoundType: cleanRound, paperIds: priorRes.rows[0].paper_ids } : null;
+
+    const upserted = await client.query(
+      `INSERT INTO past_paper_sale_settings(academic_year, registration_round_type, updated_at, updated_by)
+       VALUES($1, $2, now(), $3)
+       ON CONFLICT (academic_year, registration_round_type)
+       DO UPDATE SET updated_at=now(), updated_by=excluded.updated_by
+       RETURNING id, academic_year, registration_round_type, updated_at, updated_by`,
+      [cleanYear, cleanRound, actorId || null],
+    );
+    const settingId = upserted.rows[0].id;
+
+    await client.query('DELETE FROM past_paper_sale_items WHERE sale_setting_id=$1', [settingId]);
+    for (const paperId of uniqueIds) {
+      await client.query(
+        'INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1, $2) ON CONFLICT DO NOTHING',
+        [settingId, paperId],
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
+       VALUES($1,'past_paper_sale_setting',$2,'save',$3,$4)`,
+      [actorId, `${cleanYear}:${cleanRound}`, beforeData, { academicYear: cleanYear, registrationRoundType: cleanRound, paperIds: uniqueIds }],
+    );
+
+    const catalog = await loadCatalogWithClient(client);
+    const savedSetting = catalog.pastPaperSaleSettings.find(
+      (entry) => entry.academicYear === cleanYear && entry.registrationRoundType === cleanRound,
+    ) || {
+      id: settingId,
+      academicYear: cleanYear,
+      registrationRoundType: cleanRound,
+      paperIds: uniqueIds,
+      updatedAt: upserted.rows[0].updated_at?.toISOString?.() || upserted.rows[0].updated_at,
+      updatedBy: actorId || null,
+    };
+
+    return {
+      setting: savedSetting,
+      saleSettings: catalog.pastPaperSaleSettings,
+      catalog,
+      revision: catalog.revision,
+    };
+  });
+}
+
+export async function previewCopyPastPaperSaleSettings({ sourceAcademicYear, targetAcademicYear, registrationRoundType }) {
+  const cleanSourceYear = normalizeSaleAcademicYear(sourceAcademicYear);
+  const cleanTargetYear = normalizeSaleAcademicYear(targetAcademicYear);
+  const cleanRound = normalizeRegistrationRoundType(registrationRoundType);
+  if (!cleanSourceYear || !cleanTargetYear || !cleanRound) {
+    throw fail('กรุณาระบุปีต้นทาง ปีปลายทาง และรอบสมัครสอบให้ถูกต้อง');
+  }
+  const db = getPool();
+  const settingRes = await db.query(
+    'SELECT id FROM past_paper_sale_settings WHERE academic_year=$1 AND registration_round_type=$2',
+    [cleanSourceYear, cleanRound],
+  );
+  if (!settingRes.rowCount) {
+    return {
+      sourceAcademicYear: cleanSourceYear,
+      targetAcademicYear: cleanTargetYear,
+      registrationRoundType: cleanRound,
+      sourceConfigured: false,
+      copyablePaperIds: [],
+      copyablePapers: [],
+      skippedArchivedPapers: [],
+    };
+  }
+  const itemsRes = await db.query(
+    `SELECT pp.id, pp.title, pp.competition_id, pp.paper_round_type, pp.paper_year, pp.price_satang, pp.active, pp.archived
+     FROM past_paper_sale_items i
+     JOIN past_papers pp ON pp.id = i.past_paper_id
+     WHERE i.sale_setting_id = $1
+     ORDER BY pp.paper_year DESC NULLS LAST, pp.title`,
+    [settingRes.rows[0].id],
+  );
+  const copyablePapers = [];
+  const skippedArchivedPapers = [];
+  for (const row of itemsRes.rows) {
+    const mapped = {
+      id: row.id,
+      title: row.title,
+      competitionId: row.competition_id,
+      paperRoundType: row.paper_round_type,
+      paperYear: row.paper_year != null ? Number(row.paper_year) : null,
+      price: Number(row.price_satang || 0) / 100,
+      active: row.active !== false,
+      archived: Boolean(row.archived),
+    };
+    if (mapped.active && !mapped.archived) copyablePapers.push(mapped);
+    else skippedArchivedPapers.push(mapped);
+  }
+  return {
+    sourceAcademicYear: cleanSourceYear,
+    targetAcademicYear: cleanTargetYear,
+    registrationRoundType: cleanRound,
+    sourceConfigured: true,
+    copyablePaperIds: copyablePapers.map((p) => p.id),
+    copyablePapers,
+    skippedArchivedPapers,
+  };
+}
+
+export async function getPublicSellablePastPapers({ year, roundType = 'HEAT' }) {
+  const academicYear = normalizeSaleAcademicYear(year);
+  const registrationRoundType = normalizeRegistrationRoundType(roundType);
+  if (!academicYear || !registrationRoundType) {
+    throw fail('กรุณาระบุปีการศึกษาและรอบสมัครสอบให้ถูกต้อง');
+  }
+  const catalog = await loadCatalog();
+  const setting = resolvePastPaperSaleSetting(catalog.pastPaperSaleSettings, {
+    year: academicYear,
+    roundType: registrationRoundType,
+  });
+  const allowed = new Set(setting.paperIds);
+  const papers = setting.configured
+    ? catalog.pastPapers.filter((p) => p.active !== false && !p.archived && allowed.has(p.id))
+    : [];
+  return {
+    academicYear,
+    registrationRoundType,
+    configured: setting.configured,
+    papers,
+    revision: catalog.revision,
+  };
 }

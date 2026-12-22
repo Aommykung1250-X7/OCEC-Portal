@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bell, BookMarked, BookOpen, CalendarDays, ChevronDown, ChevronRight, ClipboardList,
   Clock3, Command, FileDown, FileUp, LayoutDashboard, LogOut, Menu, PanelLeft,
@@ -14,6 +14,7 @@ import { clearFilters, examLogo, reviewStatus } from './adminReport.js';
 export const ReportContext = createContext(null);
 const menu = [
   ['admin-round', 'จัดการรายการสอบ', CalendarDays],
+  ['admin-past-paper-sales', 'ตั้งค่าการขายข้อสอบเก่า', BookOpen],
   ['admin-form-options', 'ข้อมูลตัวเลือกในแบบฟอร์ม', Settings],
   ['admin-results', 'นำเข้าข้อมูลสอบ', FileUp],
   ['admin-mock-papers', 'รายชื่อ Mock และข้อสอบเก่า', BookMarked],
@@ -283,7 +284,8 @@ export function AdminShell(props) {
   const reportView = page === 'admin-review' && activeApplicationId ? drawerOrigin : page;
   const [queueCount, setQueueCount] = useState(null);
 
-  useEffect(() => {
+  // Reset the previous list query before the dashboard search box can accept input.
+  useLayoutEffect(() => {
     if (!overview) setExporting(false);
     if (page === 'admin-home') {
       setDrawerOrigin('admin-home');
@@ -385,7 +387,7 @@ export function AdminShell(props) {
             {...props}
             {...{ pending, expanded, openList, help }}
             toggle={() => setExpanded(!expanded)}
-            query={overview ? report.filters.query : ''}
+            query={overview && page !== 'admin-home' ? report.filters.query : ''}
           />
           {guide && (
             <Dialog title="คู่มือการใช้งาน" close={() => showGuide(false)}>
@@ -395,7 +397,7 @@ export function AdminShell(props) {
                 <h3>ตรวจใบสมัคร</h3>
                 <p>เลือกผู้สมัครในรายการ ตรวจยอดและหลักฐานก่อนยืนยัน หากพบปัญหาให้ระบุเหตุผลเพื่อแจ้งผู้สมัคร</p>
                 <h3>ส่งออกรายงาน</h3>
-                <p>เลือกปี วันที่บนกราฟ หรือรายการสอบ แล้วเลือกส่งออกทั้งหมดหรือตามตัวกรองเป็นไฟล์ CSV</p>
+                <p>เลือกข้อมูลและลากเรียงคอลัมน์ ดูตัวอย่างก่อนดาวน์โหลด Excel หรือ CSV จากฐานข้อมูลโดยตรง</p>
                 <button className="btn primary" onClick={() => showGuide(false)}>เข้าใจแล้ว</button>
               </div>
             </Dialog>

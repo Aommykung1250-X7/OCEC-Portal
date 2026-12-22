@@ -139,6 +139,11 @@ if (!testUrl) {
     assert.deepEqual(mock.uploads, [failed.payload.driveCandidateFileId]);
     assert.deepEqual(await readBucketObject(staged.objectKey, sample.length), sample);
 
+    await processIntegrationJob();
+    assert.equal((await cleanup(staged.uploadId)).status, 'pending');
+    const { loadAdminPaymentSlip } = await import('../server/applications.js');
+    assert.deepEqual((await loadAdminPaymentSlip(staged.targetId)).content, sample);
+    await getPool().query("UPDATE applications SET status='rejected' WHERE id=$1", [applicationId]);
     const file = join(tmp, staged.objectKey);
     await rename(file, `${file}.backup`);
     await mkdir(file);

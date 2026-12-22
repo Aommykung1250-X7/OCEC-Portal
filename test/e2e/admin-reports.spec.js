@@ -4,7 +4,9 @@ import { closeFixtures, createReviewFixture } from './fixtures.js';
 
 test.afterAll(closeFixtures);
 
-test('dashboard opens real filtered records, exports only the selection and opens the correct review', async ({ page }) => {
+test('dashboard opens real filtered records, exports only the selection and opens the correct review', async ({
+  page,
+}) => {
   const self = await createReviewFixture({ source: 'self', roundId: 'bbb-heat-2569' });
   const school = await createReviewFixture({ source: 'school', roundId: 'hkiso-heat-2569' });
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
@@ -32,4 +34,65 @@ test('dashboard opens real filtered records, exports only the selection and open
   await expect(page.locator('.review-detail .person h3')).toHaveText(self.name);
   await page.goBack();
   await expect(page.locator('.records tbody tr')).toHaveCount(1);
+});
+
+test('report selection, drag order, preview and Excel work with Google offline', async ({ page }) => {
+  const record = await createReviewFixture();
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/registrations&testPersona=admin');
+  await page.route('**/api/admin/google-workspace/**', (route) => route.abort());
+  await page.locator('main').getByRole('button', { name: 'ส่งออกรายงาน' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('รูปแบบรายงาน').selectOption('รายชื่อออกเลข FINAL');
+  await dialog.getByRole('combobox', { name: 'รอบสอบ', exact: true }).selectOption('Heat');
+  await dialog.getByRole('combobox', { name: 'สถานะใบสมัคร', exact: true }).selectOption('all');
+  const table = dialog.getByRole('table', { name: 'ลำดับคอลัมน์' });
+  await expect(table.locator('tr')).toHaveCount(4);
+  await table.locator('tr').nth(3).dragTo(table.locator('tr').first());
+  await expect(table.locator('tr').first()).toContainText('ระดับชั้น');
+  await expect(dialog.locator('.oc-preview th')).toHaveText([
+    'ระดับชั้น',
+    'ชื่อ (ภาษาอังกฤษ)',
+    'นามสกุล (ภาษาอังกฤษ)',
+    'โรงเรียน',
+  ]);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect(dialog.locator('.oc-preview th').last()).toBeVisible();
+  await table.getByRole('button', { name: 'เลื่อนระดับชั้นลง' }).click();
+  await expect(table.locator('tr').nth(1)).toContainText('ระดับชั้น');
+  await table.getByRole('button', { name: 'เลื่อนระดับชั้นขึ้น' }).click();
+  expect(await dialog.evaluate((d) => d.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await dialog.getByPlaceholder('ตั้งชื่อรูปแบบส่วนตัว').fill('QA-' + record.firstName);
+  await dialog.getByRole('button', { name: 'บันทึกรูปแบบ' }).click();
+  await expect(dialog.getByLabel('รูปแบบรายงาน')).toHaveValue('QA-' + record.firstName);
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'ดาวน์โหลด Excel' }).click();
+  const { default: read } = await import('read-excel-file/node');
+  const [sheet] = await read(await (await download).path());
+  expect(sheet.data[0]).toEqual(['ระดับชั้น', 'ชื่อ (ภาษาอังกฤษ)', 'นามสกุล (ภาษาอังกฤษ)', 'โรงเรียน']);
+  expect(sheet.data).toContainEqual(['PRIMARY 1', record.firstName, 'Student', record.schoolName]);
+  expect(sheet.data.every((row) => row.length === 4)).toBeTruthy();
+  await page.locator('main').getByRole('button', { name: 'ส่งออกรายงาน' }).click();
+  await dialog.getByText('ประวัติการส่งออก').click();
+  await expect(dialog.locator('summary').first()).toContainText('QA-' + record.firstName);
+});
+
+test('both local portal fonts preload and load after refresh', async ({ page }) => {
+  await page.goto('/');
+  await page.reload();
+  await expect(page.locator('link[rel=preload][as=font]')).toHaveCount(2);
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        Promise.all(
+          [
+            ['Manrope', 'OCEC'],
+            ['Noto Sans Thai', 'หน้าแรก'],
+          ].map(async ([font, sample]) =>
+            (await document.fonts.load('16px "' + font + '"', sample)).some((f) => f.status === 'loaded'),
+          ),
+        ),
+      ),
+    )
+    .toEqual([true, true]);
 });

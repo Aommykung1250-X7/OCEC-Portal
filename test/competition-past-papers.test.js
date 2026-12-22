@@ -2,156 +2,282 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   filterSelectablePastPapers,
-  getInitialSelectedPastPaperIds,
-  getMatchingPastPapersForCompetition,
   getPastPaperCompetitionId,
-  hasWholeWordToken,
+  groupSellablePastPapers,
   isPastPaperSelectable,
-  resolveCompetitionPastPaperConfig,
+  normalizePaperRoundType,
+  normalizePaperYear,
+  normalizeRegistrationRoundType,
+  normalizeSaleAcademicYear,
+  parsePriceToSatang,
+  resolvePastPaperSaleSetting,
+  validatePastPaperFormInput,
 } from "../shared/pastPapers.js";
 import { groupPastPaperCatalog } from "../src/features/applications/formUtils.js";
+import {
+  PAST_PAPER_EXPORT_HEADERS,
+  buildPastPaperExportRows,
+  buildPastPaperPurchaseRecords,
+  filterPastPaperRecords,
+  summarizePastPaperReport,
+} from "../src/features/admin/pastPaperReport.js";
 
-test("hasWholeWordToken matches competition short names on word boundaries without false substrings", () => {
-  assert.equal(hasWholeWordToken("TIMO Past Papers - 2026", "TIMO"), true);
-  assert.equal(hasWholeWordToken("HKIMO Past Papers - 2026", "TIMO"), false);
-  assert.equal(hasWholeWordToken("HKIMO Past Papers - 2026", "HKIMO"), true);
-  assert.equal(hasWholeWordToken("ข้อสอบเก่า TIMO รอบคัดเลือก", "TIMO"), true);
+const COMPETITIONS = [
+  { id: "bbb", short: "BBB", name: "Big Bay Bei" },
+  { id: "hkiso", short: "HKISO", name: "HKISO" },
+  { id: "hkico", short: "HKICO", name: "HKICO" },
+  { id: "timo", short: "TIMO", name: "TIMO" },
+];
+
+test("validatePastPaperFormInput enforces the 5-field catalog rules strictly", () => {
+  const valid = validatePastPaperFormInput(
+    { competitionId: "bbb", paperRoundType: "HEAT", paperYear: "2026", title: "  BBB Past Paper 2026  ", price: "250.50" },
+    COMPETITIONS,
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.normalized.competitionId, "bbb");
+  assert.equal(valid.normalized.paperRoundType, "HEAT");
+  assert.equal(valid.normalized.paperYear, 2026);
+  assert.equal(valid.normalized.title, "BBB Past Paper 2026");
+  assert.equal(valid.normalized.priceSatang, 25050);
+
+  // Rejects FINAL_X as paper round type
+  const finalX = validatePastPaperFormInput(
+    { competitionId: "bbb", paperRoundType: "FINAL_X", paperYear: "2026", title: "BBB Final X", price: "350" },
+    COMPETITIONS,
+  );
+  assert.equal(finalX.valid, false);
+  assert.ok(finalX.errors.paperRoundType);
+
+  // Rejects whitespace-only title, non-4-digit year, negative price, >2 decimals, unknown competition
+  const bad = validatePastPaperFormInput(
+    { competitionId: "unknown", paperRoundType: "HEAT", paperYear: "26", title: "   ", price: "-10.555" },
+    COMPETITIONS,
+  );
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.competitionId);
+  assert.ok(bad.errors.paperYear);
+  assert.ok(bad.errors.title);
+  assert.ok(bad.errors.price);
+
+  const tooManyDecimals = validatePastPaperFormInput(
+    { competitionId: "bbb", paperRoundType: "FINAL", paperYear: 2025, title: "BBB Final 2025", price: "100.123" },
+    COMPETITIONS,
+  );
+  assert.equal(tooManyDecimals.valid, false);
+  assert.ok(tooManyDecimals.errors.price);
+
+  // Allows zero price (free paper) and 2 decimals
+  assert.equal(parsePriceToSatang("0"), 0);
+  assert.equal(parsePriceToSatang("250.75"), 25075);
+  assert.equal(parsePriceToSatang("-1"), null);
+  assert.equal(parsePriceToSatang("abc"), null);
+  assert.equal(normalizePaperRoundType("heat"), "HEAT");
+  assert.equal(normalizePaperRoundType("FINAL_X"), "");
+  assert.equal(normalizeRegistrationRoundType("Final X"), "FINAL_X");
+  assert.equal(normalizeSaleAcademicYear("2569"), "2026");
+  assert.equal(normalizePaperYear("2026"), 2026);
+  assert.equal(normalizePaperYear("2569"), null);
 });
 
-test("getPastPaperCompetitionId prefers competitionId and falls back to whole-word short name matching", () => {
-  const competitions = [
-    { id: "timo", short: "TIMO", name: "TIMO" },
-    { id: "hkimo", short: "HKIMO", name: "HKIMO" },
-    { id: "bbb", short: "BBB", name: "Big Bay Bei (BBB)" },
-  ];
-
-  assert.equal(
-    getPastPaperCompetitionId({ id: "p1", competitionId: "timo", group: "Custom", title: "Random Pack" }, competitions),
-    "timo",
-  );
-  assert.equal(
-    getPastPaperCompetitionId({ id: "p2", competitionId: null, group: "อื่นๆ", title: "TIMO Past Papers - 2026" }, competitions),
-    "timo",
-  );
-  assert.equal(
-    getPastPaperCompetitionId({ id: "p3", competitionId: null, group: "HKIMO Past Papers", title: "Qualifier 2026" }, competitions),
-    "hkimo",
-  );
-  assert.equal(
-    getPastPaperCompetitionId({ id: "p4", competitionId: "bbb", group: "Big Bay Bei Past Papers", title: "TIMO Past Papers - 2026" }, competitions),
-    "timo",
-  );
-  assert.equal(
-    getPastPaperCompetitionId({ id: "p5", competitionId: null, group: "Other Papers", title: "TIMOTHY Special Pack" }, competitions),
-    null,
-  );
+test("getPastPaperCompetitionId reads structured competitionId only without runtime name guessing", () => {
+  assert.equal(getPastPaperCompetitionId({ id: "p1", competitionId: "bbb", title: "TIMO Past Papers - 2026" }), "bbb");
+  assert.equal(getPastPaperCompetitionId({ id: "p2", competitionId: null, title: "TIMO Past Papers - 2026" }), null);
 });
 
-test("first setup checks all matching past papers; after save it remembers checked, unchecked, and surfaces newly added items", () => {
-  const competitions = [{ id: "timo", short: "TIMO", name: "TIMO" }];
+test("strict explicit allowlist: no fallback to all papers, no cross-year or HEAT/FINAL fallback, FINAL_X falls back to same-year FINAL", () => {
   const catalog = [
-    { id: "timo-2025", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2025", price: 250, active: true },
-    { id: "timo-2026", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2026", price: 300, active: true },
-    { id: "bbb-2026", competitionId: "bbb", group: "Big Bay Bei Past Papers", title: "Qualifier Round 2026", price: 250, active: true },
+    { id: "bbb-h-2025", competitionId: "bbb", paperRoundType: "HEAT", paperYear: 2025, title: "BBB 2025", price: 250, active: true, archived: false },
+    { id: "bbb-h-2026", competitionId: "bbb", paperRoundType: "HEAT", paperYear: 2026, title: "BBB 2026", price: 250, active: true, archived: false },
+    { id: "hkico-h-2025", competitionId: "hkico", paperRoundType: "HEAT", paperYear: 2025, title: "HKICO 2025", price: 250, active: true, archived: false },
+    { id: "bbb-f-2026", competitionId: "bbb", paperRoundType: "FINAL", paperYear: 2026, title: "BBB Final 2026", price: 350, active: true, archived: false },
+    { id: "archived-p", competitionId: "bbb", paperRoundType: "HEAT", paperYear: 2024, title: "Archived", price: 200, active: false, archived: true },
+  ];
+  const saleSettings = [
+    { academicYear: "2027", registrationRoundType: "HEAT", paperIds: ["bbb-h-2026", "hkico-h-2025", "archived-p"] },
+    { academicYear: "2027", registrationRoundType: "FINAL", paperIds: ["bbb-f-2026"] },
+    { academicYear: "2028", registrationRoundType: "HEAT", paperIds: [] },
   ];
 
-  const timoOnly = getMatchingPastPapersForCompetition(catalog, "timo", competitions);
-  assert.deepEqual(timoOnly.map((p) => p.id), ["timo-2025", "timo-2026"]);
+  // 2027 HEAT -> only enabled & active non-archived papers (cross-competition HKICO included)
+  const heat2027 = filterSelectablePastPapers(catalog, { saleSettings, year: "2027", roundType: "HEAT" });
+  assert.deepEqual(heat2027.map((p) => p.id), ["bbb-h-2026", "hkico-h-2025"]);
 
-  // First setup: unconfigured -> all matching selected
-  const initialConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog: [], competitionCatalog: competitions });
-  assert.deepEqual(getInitialSelectedPastPaperIds(timoOnly, initialConfig), ["timo-2025", "timo-2026"]);
+  // 2027 FINAL -> only FINAL papers, never inherits HEAT
+  const final2027 = filterSelectablePastPapers(catalog, { saleSettings, year: "2027", roundType: "FINAL" });
+  assert.deepEqual(final2027.map((p) => p.id), ["bbb-f-2026"]);
 
-  // After admin unchecks timo-2025 and saves, then adds timo-2027 to Form Options
-  const updatedCompetitions = [
-    {
-      id: "timo",
-      short: "TIMO",
-      name: "TIMO",
-      pastPapersConfigured: true,
-      selectedPastPaperIds: ["timo-2026"],
-      excludedPastPaperIds: ["timo-2025"],
-    },
+  // 2027 FINAL_X -> falls back to same-year FINAL if FINAL_X not explicitly configured
+  const finalX2027 = filterSelectablePastPapers(catalog, { saleSettings, year: "2027", roundType: "FINAL_X" });
+  assert.deepEqual(finalX2027.map((p) => p.id), ["bbb-f-2026"]);
+
+  // 2028 HEAT explicitly saved empty -> 0 papers (no fallback to 2027)
+  assert.deepEqual(filterSelectablePastPapers(catalog, { saleSettings, year: "2028", roundType: "HEAT" }), []);
+  assert.equal(resolvePastPaperSaleSetting(saleSettings, { year: "2028", roundType: "HEAT" }).configured, true);
+
+  // Unconfigured year 2029 -> 0 papers (no fallback to all papers)
+  assert.deepEqual(filterSelectablePastPapers(catalog, { saleSettings, year: "2029", roundType: "HEAT" }), []);
+  assert.equal(resolvePastPaperSaleSetting(saleSettings, { year: "2029", roundType: "HEAT" }).configured, false);
+
+  // Newly added paper in catalog is NEVER auto-selectable until added to saleSettings
+  const newPaper = { id: "timo-h-2026", competitionId: "timo", paperRoundType: "HEAT", paperYear: 2026, title: "TIMO 2026", price: 250, active: true, archived: false };
+  assert.equal(isPastPaperSelectable(newPaper, { saleSettings, year: "2027", roundType: "HEAT" }), false);
+
+  // Cross-round paper enabled in 2027 HEAT is allowed when explicitly selected
+  const crossRoundSettings = [
+    { academicYear: "2027", registrationRoundType: "HEAT", paperIds: ["bbb-h-2025", "bbb-h-2026", "bbb-f-2026"] },
   ];
-  const updatedCatalog = [
-    ...catalog,
-    { id: "timo-2027", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2027", price: 350, active: true },
-  ];
-  const timoWithNew = getMatchingPastPapersForCompetition(updatedCatalog, "timo", updatedCompetitions);
-  const savedConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog: [], competitionCatalog: updatedCompetitions });
-
-  assert.deepEqual(timoWithNew.map((p) => p.id), ["timo-2025", "timo-2026", "timo-2027"]);
-  assert.deepEqual(getInitialSelectedPastPaperIds(timoWithNew, savedConfig), ["timo-2026"]);
+  const grouped = groupPastPaperCatalog(catalog, {
+    saleSettings: crossRoundSettings,
+    competitionCatalog: COMPETITIONS,
+    year: "2027",
+    roundType: "HEAT",
+  });
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].id, "bbb");
+  // Newest paperYear first (2026 before 2025)
+  assert.deepEqual(grouped[0].items.map((i) => i.paperYear), [2026, 2026, 2025]);
+  assert.equal(groupSellablePastPapers([], COMPETITIONS).length, 0);
 });
 
-test("filterSelectablePastPapers and groupPastPaperCatalog show only saved selected papers for configured competitions", () => {
-  const competitionCatalog = [
+test("pastPaperReport counts strictly per applicant without Cartesian multiplication, preserves historical prices, separates statuses, and groups by Paper ID", () => {
+  const applications = [
+    // Applicant A: registered BBB + HKISO (2 exams!), bought BBB-2026 (250) + HKISO-2025 (250), APPROVED
     {
-      id: "timo",
-      short: "TIMO",
-      name: "TIMO",
-      pastPapersConfigured: true,
-      selectedPastPaperIds: ["timo-2026"],
-      excludedPastPaperIds: ["timo-2025"],
+      id: "app-a",
+      status: "confirmed",
+      source: "school",
+      batchId: "batch-1",
+      year: "2027",
+      round: "Heat Round",
+      submitted: "2027-01-10T03:00:00Z",
+      candidate: "Student A",
+      school: "School AA",
+      contactEmail: "a@test.com",
+      competitions: [
+        { id: "bbb", short: "BBB", grade: "PRIMARY 1", roundType: "HEAT", fee: 500 },
+        { id: "hkiso", short: "HKISO", grade: "PRIMARY 2", roundType: "HEAT", fee: 500 },
+      ],
+      pastPapers: [
+        { id: "bbb-h-2026", title: "BBB 2026", competitionId: "bbb", competitionShort: "BBB", paperYear: 2026, paperRoundType: "HEAT", quantity: 1, unitPrice: 250, totalPrice: 250, fee: 250 },
+        { id: "hkiso-h-2025", title: "HKISO 2025", competitionId: "hkiso", competitionShort: "HKISO", paperYear: 2025, paperRoundType: "HEAT", quantity: 1, unitPrice: 250, totalPrice: 250, fee: 250 },
+      ],
+    },
+    // Applicant B: registered BBB only, bought BBB-2026 (300 - after price change!) + HKICO-2025 (250, cross-competition!), APPROVED
+    {
+      id: "app-b",
+      status: "confirmed",
+      source: "school",
+      batchId: "batch-1",
+      year: "2027",
+      round: "Heat Round",
+      submitted: "2027-01-11T03:00:00Z",
+      candidate: "Student B",
+      school: "School BB",
+      contactEmail: "b@test.com",
+      competitions: [{ id: "bbb", short: "BBB", grade: "PRIMARY 2", roundType: "HEAT", fee: 500 }],
+      pastPapers: [
+        { id: "bbb-h-2026", title: "BBB 2026", competitionId: "bbb", competitionShort: "BBB", paperYear: 2026, paperRoundType: "HEAT", quantity: 1, unitPrice: 300, totalPrice: 300, fee: 300 },
+        { id: "hkico-h-2025", title: "HKICO 2025", competitionId: "hkico", competitionShort: "HKICO", paperYear: 2025, paperRoundType: "HEAT", quantity: 1, unitPrice: 250, totalPrice: 250, fee: 250 },
+      ],
+    },
+    // Applicant C: PENDING, bought a DIFFERENT paper ID that happens to have the same title "BBB 2026"
+    {
+      id: "app-c",
+      status: "pending",
+      source: "self",
+      year: "2027",
+      round: "Heat Round",
+      submitted: "2027-01-12T03:00:00Z",
+      candidate: "Student C",
+      school: "School CC",
+      contactEmail: "c@test.com",
+      competitions: [{ id: "bbb", short: "BBB", grade: "PRIMARY 3", roundType: "HEAT", fee: 500 }],
+      pastPapers: [
+        { id: "bbb-h-2026-v2", title: "BBB 2026", competitionId: "bbb", competitionShort: "BBB", paperYear: 2026, paperRoundType: "HEAT", quantity: 1, unitPrice: 250, totalPrice: 250, fee: 250 },
+      ],
+    },
+    // Applicant D: REJECTED — must NEVER be counted in approved/pending/active
+    {
+      id: "app-d",
+      status: "rejected",
+      source: "self",
+      year: "2027",
+      round: "Heat Round",
+      submitted: "2027-01-13T03:00:00Z",
+      candidate: "Student D",
+      school: "School DD",
+      contactEmail: "d@test.com",
+      competitions: [{ id: "bbb", short: "BBB", grade: "PRIMARY 1", roundType: "HEAT", fee: 500 }],
+      pastPapers: [
+        { id: "bbb-h-2026", title: "BBB 2026", competitionId: "bbb", competitionShort: "BBB", paperYear: 2026, paperRoundType: "HEAT", quantity: 1, unitPrice: 250, totalPrice: 250, fee: 250 },
+      ],
     },
   ];
-  const examCatalog = [
-    { id: "timo-heat-2026", competitionId: "timo", year: "2026", pastPapersConfigured: true, selectedPastPaperIds: ["timo-2026"], excludedPastPaperIds: ["timo-2025"] },
-    { id: "bbb-heat-2569", competitionId: "bbb", year: "2569", pastPapersConfigured: false },
-  ];
-  const pastPapers = [
-    { id: "timo-2025", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2025", price: 250, active: true },
-    { id: "timo-2026", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2026", price: 300, active: true },
-    { id: "timo-2027", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2027", price: 350, active: true },
-    { id: "bbb-2026", competitionId: "bbb", group: "Big Bay Bei Past Papers", title: "Qualifier Round 2026", price: 250, active: true },
+
+  const sellableCatalogPapers = [
+    { id: "timo-h-2026", competitionId: "timo", paperRoundType: "HEAT", paperYear: 2026, title: "TIMO 2026 (0 Sales)", price: 250, active: true, archived: false },
   ];
 
-  assert.equal(isPastPaperSelectable(pastPapers[0], { examCatalog, competitionCatalog, year: "2026" }), false);
-  assert.equal(isPastPaperSelectable(pastPapers[1], { examCatalog, competitionCatalog, year: "2026" }), true);
-  assert.equal(isPastPaperSelectable(pastPapers[2], { examCatalog, competitionCatalog, year: "2026" }), false);
-  assert.equal(isPastPaperSelectable(pastPapers[3], { examCatalog, competitionCatalog, year: "2026" }), true);
+  const allRecords = buildPastPaperPurchaseRecords(applications, COMPETITIONS);
+  // 2 (A) + 2 (B) + 1 (C) = 5 records (D is rejected and excluded immediately!); A's 2 competitions do NOT multiply A's 2 papers into 4!
+  assert.equal(allRecords.length, 5);
 
-  const filtered = filterSelectablePastPapers(pastPapers, { examCatalog, competitionCatalog, year: "2026" });
-  assert.deepEqual(filtered.map((p) => p.id), ["timo-2026", "bbb-2026"]);
+  // Default status filter = approved -> A + B = 4 sets, 2 buyers, revenue = 250 + 250 + 300 + 250 = 1050 (uses snapshot prices!)
+  const approvedSummary = summarizePastPaperReport(allRecords, {
+    statusFilter: "approved",
+    sellableCatalogPapers,
+    competitionCatalog: COMPETITIONS,
+    showZeroSales: false,
+  });
+  assert.equal(approvedSummary.display.buyers, 2);
+  assert.equal(approvedSummary.display.sets, 4);
+  assert.equal(approvedSummary.display.revenue, 1050);
+  // Status breakdown on same scope
+  assert.equal(approvedSummary.approved.sets, 4);
+  assert.equal(approvedSummary.approved.revenue, 1050);
+  assert.equal(approvedSummary.pending.sets, 1);
+  assert.equal(approvedSummary.pending.revenue, 250);
+  assert.equal(approvedSummary.active.sets, 5);
+  assert.equal(approvedSummary.active.revenue, 1300);
 
-  const grouped = groupPastPaperCatalog(pastPapers, { examCatalog, competitionCatalog, year: "2026" });
-  assert.deepEqual(grouped.flatMap((g) => g.items.map((i) => i.id)), ["timo-2026", "bbb-2026"]);
-});
+  // Historical price change check: BBB-2026 sold at 250 + 300 = 550, hasMultiplePrices=true, snapshot title preserved!
+  const bbb2026Row = approvedSummary.byPaper.find((r) => r.paperId === "bbb-h-2026");
+  assert.equal(bbb2026Row.sets, 2);
+  assert.equal(bbb2026Row.total, 550);
+  assert.equal(bbb2026Row.title, "BBB 2026");
+  assert.equal(bbb2026Row.hasMultiplePrices, true);
 
-test("HEAT and FINAL rounds of the same competition and year maintain independent past paper selections", () => {
-  const competitionCatalog = [{ id: "timo", short: "TIMO", name: "TIMO" }];
-  const examCatalog = [
-    {
-      id: "timo-heat-2026",
-      competitionId: "timo",
-      year: "2026",
-      roundType: "HEAT",
-      pastPapersConfigured: true,
-      selectedPastPaperIds: ["timo-2026"],
-      excludedPastPaperIds: ["timo-2025"],
-    },
-    {
-      id: "timo-final-2026",
-      competitionId: "timo",
-      year: "2026",
-      roundType: "FINAL",
-      pastPapersConfigured: true,
-      selectedPastPaperIds: ["timo-2025"],
-      excludedPastPaperIds: ["timo-2026"],
-    },
-  ];
-  const pastPapers = [
-    { id: "timo-2025", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2025", price: 250, active: true },
-    { id: "timo-2026", competitionId: "timo", group: "TIMO Past Papers", title: "TIMO Past Papers - 2026", price: 300, active: true },
-  ];
+  // Active status separates bbb-h-2026 and bbb-h-2026-v2 even though both have title "BBB 2026"
+  const activeSummary = summarizePastPaperReport(allRecords, {
+    statusFilter: "active",
+    sellableCatalogPapers,
+    competitionCatalog: COMPETITIONS,
+    showZeroSales: true,
+  });
+  assert.equal(activeSummary.byPaper.filter((r) => r.title === "BBB 2026").length, 2);
+  // showZeroSales includes TIMO 2026 (0 sales) AND keeps archived HKISO 2025 with 1 sale
+  assert.equal(activeSummary.byPaper.find((r) => r.paperId === "timo-h-2026")?.sets, 0);
+  assert.equal(activeSummary.byPaper.find((r) => r.paperId === "hkiso-h-2025")?.sets, 1);
 
-  const heatConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog, competitionCatalog, year: "2026", roundType: "HEAT" });
-  const finalConfig = resolveCompetitionPastPaperConfig("timo", { examCatalog, competitionCatalog, year: "2026", roundType: "FINAL" });
-  assert.deepEqual(heatConfig.selectedPastPaperIds, ["timo-2026"]);
-  assert.deepEqual(finalConfig.selectedPastPaperIds, ["timo-2025"]);
+  // Separate filter: registeredCompetition='bbb' + paperCompetition='hkico' -> returns only B's HKICO-2025!
+  const crossFiltered = filterPastPaperRecords(allRecords, {
+    status: "approved",
+    registeredCompetition: "bbb",
+    paperCompetition: "hkico",
+    registrationYear: "2027",
+    registrationRound: "HEAT",
+    paperYear: "2025",
+    paperRound: "HEAT",
+  });
+  assert.equal(crossFiltered.length, 1);
+  assert.equal(crossFiltered[0].applicationId, "app-b");
+  assert.equal(crossFiltered[0].paperId, "hkico-h-2025");
 
-  const heatSelectable = filterSelectablePastPapers(pastPapers, { examCatalog, competitionCatalog, year: "2026", roundType: "HEAT" });
-  const finalSelectable = filterSelectablePastPapers(pastPapers, { examCatalog, competitionCatalog, year: "2026", roundType: "FINAL" });
-  assert.deepEqual(heatSelectable.map((p) => p.id), ["timo-2026"]);
-  assert.deepEqual(finalSelectable.map((p) => p.id), ["timo-2025"]);
+  // Export produces header row + 4 data rows, each with 18 columns
+  const exportRows = buildPastPaperExportRows(approvedSummary.displayRecords);
+  assert.equal(exportRows.length, 5);
+  assert.equal(exportRows[0].length, 18);
+  assert.deepEqual(exportRows[0], PAST_PAPER_EXPORT_HEADERS);
+  assert.equal(exportRows[1][10], "BBB 2026");
 });

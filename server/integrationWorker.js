@@ -1,3 +1,4 @@
+import { waitingForReview } from './storageStatus.js';
 import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
 import {
@@ -38,6 +39,10 @@ async function claimJob() {
           WHERE c.singleton=true AND c.granted_scopes @> ARRAY[$4::jsonb->>j.kind]::text[]
         ))
       )
+      AND (j.kind <> 'bucket.delete_upload' OR NOT EXISTS (
+        SELECT 1 FROM staged_uploads u WHERE u.id::text=j.payload->>'uploadId'
+          AND u.kind='slip' AND ${waitingForReview}
+      ))
       ORDER BY j.next_attempt_at,j.id
       FOR UPDATE OF j SKIP LOCKED LIMIT 1
     )
@@ -103,7 +108,7 @@ async function execute(job, lease) {
     }
     return sendGoogleWorkspaceEmail(payload, lease);
   }
-  if (job.kind === 'sheets.sync_item') return syncGoogleWorkspaceSheetItem(job.payload.applicationItemId, lease);
+  if (job.kind === 'sheets.sync_item') return syncGoogleWorkspaceSheetItem(job.payload.applicationItemId, lease, job.payload.repair === true);
   if (job.kind === 'sheets.clear_row') return clearGoogleWorkspaceSheetRow(job.payload, null, lease);
   if (job.kind === 'drive.rename_photo') return renameGoogleDriveCertificatePhoto(job.payload.applicationItemId, lease);
   if (job.kind === 'drive.transfer_upload') return transferStagedUpload(job, lease);

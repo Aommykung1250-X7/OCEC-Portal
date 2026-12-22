@@ -86,12 +86,20 @@ if (!testUrl) {
     const removedId = `removed-paper-${runId}`;
     const closedId = `closed-paper-${runId}`;
     const catalog = await loadCatalog();
-    const makePaper = (id, active) => ({ id, competitionId: 'bbb', group: 'Big Bay Bei Past Papers', title: id, detail: '', price: 250, active });
+    const makePaper = (id, active) => ({ id, competitionId: 'bbb', paperRoundType: 'HEAT', paperYear: 2026, group: 'Big Bay Bei Past Papers', title: id, detail: '', price: 250, active });
     const saved = await saveCatalogSnapshot({ ...catalog, pastPapers: [
       ...catalog.pastPapers, makePaper(removedId, true), makePaper(closedId, false),
     ] }, adminId);
     assert.ok(saved.pastPapers.some((paper) => paper.id === removedId));
     assert.ok(saved.pastPapers.some((paper) => paper.id === closedId && !paper.active));
+
+    // Explicitly enable removedId in the central 2026 HEAT sale allowlist before purchasing.
+    await getPool().query(
+      `INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id)
+       SELECT id, $1 FROM past_paper_sale_settings WHERE academic_year='2026' AND registration_round_type='HEAT'
+       ON CONFLICT DO NOTHING`,
+      [removedId],
+    );
 
     const input = candidate('ArchivedPaper');
     input.pastPaperIds = [removedId];
@@ -487,6 +495,17 @@ if (!testUrl) {
       (now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,true,75500,65500)`, [roundId, year]);
     await getPool().query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [roundId, gradeId]);
     await getPool().query("INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,'center-554')", [roundId]);
+    await getPool().query(
+      `WITH setting AS (
+         INSERT INTO past_paper_sale_settings(academic_year, registration_round_type)
+         VALUES($1, 'HEAT')
+         ON CONFLICT (academic_year, registration_round_type) DO UPDATE SET updated_at=now()
+         RETURNING id
+       )
+       INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id)
+       SELECT id, 'bbb-2026' FROM setting ON CONFLICT DO NOTHING`,
+      [year],
+    );
     const draft = await createIndividualDraft(candidate('Sheets', roundId), ownerId);
     await getPool().query("UPDATE applications SET status='approved',submitted_at=now(),approved_at=now() WHERE id=$1", [draft.id]);
     const item = await getPool().query('SELECT id FROM application_items WHERE application_id=$1', [draft.id]);
@@ -1136,14 +1155,24 @@ if (!testUrl) {
   test('eligible Heat result can receive a matched Final number without altering published Heat result', async () => {
     assert.ok(publishedHeat, 'the result publication fixture must run first');
     const input = candidate('Result', publishedHeat.finalRoundId);
+    input.pastPaperIds = [];
     input.sourceHeatApplicationId = publishedHeat.applicationId;
     const finalApplication = await createIndividualDraft(input, ownerId);
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [finalApplication.id]);
     await getPool().query('UPDATE final_invitations SET claimed_application_id=$1 WHERE heat_application_item_id=$2 AND final_exam_round_id=$3', [finalApplication.id, publishedHeat.itemId, publishedHeat.finalRoundId]);
-    const imported = await importFinalIds(publishedHeat.finalRoundId, 'final-matched.xlsx', [{
-      candidateNo: 'F-5540001', grade: 'PRIMARY 1', schoolName: 'Test School',
-      candidateName: `${input.applicant.firstNameEn} Candidate`,
-    }], adminId);
+    const { buildRows } = await import('../server/reports.js');
+    const { listAllApplications } = await import('../server/applications.js');
+    const { presets } = await import('../shared/reportFields.js');
+    const report = presets['นำเลข FINAL กลับเข้าระบบ'];
+    const final = (await listAllApplications()).find(a => a.id === finalApplication.id);
+    const [{ cells: [applicationItemId, candidateName, schoolName, grade, number] }] = buildRows([final], report);
+    assert.equal(number, '');
+    const row = { candidateNo: 'F-5540001', grade, schoolName, candidateName, applicationItemId };
+    const wrong = await importFinalIds(publishedHeat.finalRoundId, 'wrong-id.xlsx', [
+      { ...row, applicationItemId: publishedHeat.itemId },
+    ], adminId);
+    assert.equal(wrong.rows[0].matchStatus, 'unmatched');
+    const imported = await importFinalIds(publishedHeat.finalRoundId, 'final-matched.xlsx', [row], adminId);
     assert.equal(imported.rows[0].matchStatus, 'matched');
     const applied = await applyFinalIds(publishedHeat.finalRoundId, adminId);
     assert.equal(applied.applied, true);

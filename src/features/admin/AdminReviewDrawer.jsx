@@ -400,10 +400,15 @@ export function AdminReviewDrawer({
             <Pair label={`ข้อสอบเก่า · ${selected.pastPapers?.length || 0} ชุด`} value={fmtMoney(selected.pastPapersTotal)} />
             {selected.pastPapers?.length ? selected.pastPapers.map((paper) => {
               const title = paper.title || (paper.name || '').replace(/[\s–—-]+$/u, '');
+              const metaParts = [
+                paper.competitionShort || '',
+                paper.paperRoundType || '',
+                paper.paperYear ? String(paper.paperYear) : '',
+              ].filter(Boolean).join(' · ');
               const detailText = paper.title && /[^\s–—-]/u.test(paper.detail || '') ? paper.detail : '';
               return (
                 <small key={paper.id} className="review-paper-item">
-                  {[title, detailText, fmtMoney(paper.fee)].filter(Boolean).join(' · ')}
+                  {[title, metaParts || detailText, fmtMoney(paper.totalPrice ?? paper.fee)].filter(Boolean).join(' · ')}
                 </small>
               );
             }) : <p className="review-empty-note">ไม่มีรายการข้อสอบเก่า</p>}

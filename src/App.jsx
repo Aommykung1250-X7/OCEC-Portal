@@ -1,6 +1,6 @@
-import { DeliveryHistory, DeliveryResult } from './features/admin/DeliveryHistory.jsx';
-import { AdminYearSelect } from './features/admin/AdminYearSelect.jsx';
-import { paperRoundLabels, pastPaperReport, summarizePapers } from './features/admin/pastPaperReport.js';
+import { SheetDashboard } from './features/admin/SheetDashboard.jsx';
+import { AdminMockPapersPage } from './features/admin/AdminMockPapersPage.jsx';
+import { AdminPastPaperSalesPage } from './features/admin/AdminPastPaperSalesPage.jsx';
 import { AdminExamImport } from './features/admin/AdminExamImport.jsx';
 import { RegistrationReceiptPage } from './features/applications/RegistrationReceiptPage.jsx';
 import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "./competitionDisplay.js";
@@ -39,7 +39,7 @@ import { getApplicationsForResultTarget } from "./features/admin/adminUtils.js";
 import { ApplicationFormPage } from "./features/applications/ApplicationFormPage.jsx";
 import { ApplicantProfileFields } from "./features/applications/FormFields.jsx";
 import { CompetitionFormatPicker, PaymentAccountCards } from "./features/applications/FormOptions.jsx";
-import { DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
+import { DEMO_PAST_PAPER_SALE_SETTINGS, DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
 import { getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, readFileAsDataUrl } from "./features/applications/formUtils.js";
 import { EditMethodPage, EditVerifyPage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
 import { PublicResultsPage } from "./features/results/ResultsPages.jsx";
@@ -114,7 +114,8 @@ async function parseAdminWorkbook(file, includeAward = false) {
   const sheet = worksheetRows(workbook, workbook.SheetNames[0]);
   const normalizeHeader = (value) => String(value || "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9\u0E00-\u0E7F]+/gu, "");
   const aliases = {
-    candidateNo: ["candidateno", "candidatenumber", "examnumber", "examno", "เลขประจำตัว", "เลขสอบ"],
+    applicationItemId: ["รหัสรายการสมัคร", "applicationitemid"],
+    candidateNo: ["เลขประจำตัวสอบ FINAL", "candidateno", "candidatenumber", "examnumber", "examno", "เลขประจำตัว", "เลขสอบ"],
     grade: ["grade", "ระดับชั้น", "ชั้น"],
     schoolName: ["schoolname", "school", "โรงเรียน"],
     candidateName: ["candidatename", "name", "studentname", "ชื่อผู้สมัคร", "ชื่อ"],
@@ -128,6 +129,7 @@ async function parseAdminWorkbook(file, includeAward = false) {
   });
   if (headerIndex < 0) throw new Error(`ไม่พบหัวคอลัมน์ ${includeAward ? "CANDIDATE NO, GRADE, SCHOOL NAME, CANDIDATE NAME และ AWARD" : "CANDIDATE NO, GRADE, SCHOOL NAME และ CANDIDATE NAME"}`);
   const headers = sheet[headerIndex].map(normalizeHeader);
+  if (!includeAward && aliases.applicationItemId.some(alias => headers.includes(normalizeHeader(alias)))) fields.push("applicationItemId");
   const indexes = Object.fromEntries(fields.map((key) => [key, headers.findIndex((header) => aliases[key].some((alias) => header === normalizeHeader(alias)))]));
   const rows = sheet.slice(headerIndex + 1).map((row) => Object.fromEntries(fields.map((key) => [key, String(row[indexes[key]] ?? "").trim()]))).filter((row) => Object.values(row).some(Boolean));
   if (!rows.length) throw new Error("ไฟล์ไม่มีแถวข้อมูลผู้สมัคร");
@@ -260,248 +262,6 @@ function SlipReplacementPage() {
     </section>
     <div className="privacy-note"><Icon name="lock" size={14} />ลิงก์หมดอายุภายใน 3 วันและใช้งานได้ครั้งเดียว</div>
   </div>;
-}
-
-function AdminMockPapersPage({ applications, competitionCatalog, examCatalog, notify }) {
-  const [tab, setTab] = useState("mock");
-  const [search, setSearch] = useState("");
-  const [examFilter, setExamFilter] = useState("all");
-  const [selectedYear, setSelectedYear] = useState("");
-  const [roundFilter, setRoundFilter] = useState("all");
-  const applicationYears = applications.map(item => item.year).filter(Boolean).sort(compareCompetitionYearsDescending);
-  const years = [...new Set([...applicationYears, ...examCatalog.map(round => round.year).filter(Boolean)])]
-    .sort(compareCompetitionYearsDescending);
-  const yearFilter = selectedYear || applicationYears[0] || years[0] || "all";
-  const yearApplications = useMemo(() => applications.filter(item => yearFilter === "all" || item.year === yearFilter),
-    [applications, yearFilter]);
-  const schoolCount = yearApplications.filter(item => item.source === "school").length;
-  const eligible = useMemo(() => yearApplications.filter(item => ["confirmed", "pending"].includes(item.status)),
-    [yearApplications]);
-  const papers = useMemo(() => pastPaperReport(eligible, competitionCatalog, examCatalog, yearFilter),
-    [eligible, competitionCatalog, examCatalog, yearFilter]);
-  const [gradeFilter, setGradeFilter] = useState("all");
-  const [paperFilter, setPaperFilter] = useState("all");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [mockBusy, setMockBusy] = useState(false);
-  const [mockMessage, setMockMessage] = useState("");
-  const fmtMoney = (value) => `฿${Number(value || 0).toLocaleString()}`;
-  const submissionDay = (value) => {
-    if (!value) return "";
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime())) return "";
-    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
-    const part = (name) => parts.find((item) => item.type === name)?.value || "";
-    return `${part("year")}-${part("month")}-${part("day")}`;
-  };
-  const entries = eligible.flatMap(application =>
-    (application.competitions || []).map(competition => ({ application, competition }))
-  );
-  const mockExams = [...new Set(entries.map(({ competition }) => competition.short || competition.name))].filter(Boolean).sort();
-  const examOptions = tab === "mock" ? mockExams : papers.exams;
-  const selectedEntries = entries.filter(({ competition }) =>
-    examFilter === "all" || (competition.short || competition.name) === examFilter
-  );
-  const grades = [...new Set(tab === "mock" ? selectedEntries.map(({ competition }) => competition.grade)
-    : papers.rows.filter(row => examFilter === "all" || row.exam === examFilter).map(row => row.grade))].filter(Boolean).sort();
-  const query = search.trim().toLowerCase();
-  const matchesSearch = (...fields) => !query || fields.some(value => value?.toLowerCase().includes(query));
-  const applicantRows = selectedEntries.filter(({ application, competition }) => {
-    const day = startDate || endDate ? submissionDay(application.submitted) : "";
-    return matchesSearch(application.candidate, application.school)
-      && (roundFilter === "all" || competition.roundType === roundFilter)
-      && (gradeFilter === "all" || competition.grade === gradeFilter)
-      && (!isCivilDate(startDate) || day >= startDate)
-      && (!isCivilDate(endDate) || day <= endDate);
-  });
-  const scopedPapers = papers.rows.filter(({ exam, round }) =>
-    (examFilter === "all" || exam === examFilter) && (roundFilter === "all" || round === roundFilter)
-  );
-  const paperNames = [...new Set(scopedPapers.map(({ paper }) => paper.name))].filter(Boolean).sort();
-  const paperRows = scopedPapers.filter(({ application, exam, paper, grade }) =>
-    (gradeFilter === "all" || grade === gradeFilter)
-      && (!isCivilDate(startDate) || submissionDay(application.submitted) >= startDate)
-      && (!isCivilDate(endDate) || submissionDay(application.submitted) <= endDate)
-      && matchesSearch(application.candidate, application.school, exam, paper.name)
-      && (paperFilter === "all" || paper.name === paperFilter)
-  );
-  const totalPaperSets = paperRows.reduce((sum, row) => sum + row.quantity, 0);
-  const breakdown = tab === "mock"
-    ? Object.entries(applicantRows.reduce((counts, { competition }) => { const name = competition.short || competition.name; counts[name] = (counts[name] || 0) + 1; return counts; }, {}))
-    : Object.entries(paperRows.reduce((counts, row) => { counts[row.paper.name] = (counts[row.paper.name] || 0) + row.quantity; return counts; }, {}));
-  const paperGroups = tab === "papers" ? summarizePapers(paperRows, examFilter === "all" ? papers.exams : [examFilter]) : [];
-  function filterReset() {
-    setSearch("");
-    setExamFilter("all");
-    setRoundFilter("all");
-    setGradeFilter("all");
-    setPaperFilter("all");
-    setStartDate("");
-    setEndDate("");
-    setMockMessage("");
-    setSyncResult(null);
-  }
-  const [approvedOnly, setApprovedOnly] = useState(true);
-  const [syncResult, setSyncResult] = useState(null);
-  const [historyVersion, setHistoryVersion] = useState(0);
-  const syncCount = (tab === "mock" ? applicantRows : paperRows)
-    .filter(({ application }) => !approvedOnly || application.status === "confirmed").length;
-  const validPeriod = yearFilter !== "all" && isCivilDate(startDate) && isCivilDate(endDate) && startDate <= endDate;
-  useEffect(() => {
-    setSyncResult(null);
-    setMockMessage("");
-  }, [tab, examFilter, roundFilter, gradeFilter, paperFilter, yearFilter, startDate, endDate, search, approvedOnly]);
-
-  async function syncDelivery() {
-    if (mockBusy || !validPeriod || !syncCount) return;
-    setMockBusy(true);
-    setSyncResult(null);
-    setMockMessage("");
-    try {
-      const response = await fetch("/api/admin/mock-sheets/add", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          year: yearFilter, kind: tab, startDate, endDate, approvedOnly,
-          competition: examFilter === "all" ? undefined : examFilter,
-          round: roundFilter === "all" ? undefined : roundFilter,
-          grade: gradeFilter === "all" ? undefined : gradeFilter,
-          paper: paperFilter === "all" ? undefined : paperFilter,
-          search: search.trim() || undefined,
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "ซิงค์ไม่สำเร็จ");
-      setSyncResult(result);
-      setHistoryVersion(value => value + 1);
-    } catch (error) {
-      setMockMessage(error.message || "ซิงค์ไม่สำเร็จ ลองเลือกช่วงเดิมอีกครั้ง");
-    } finally { setMockBusy(false); }
-  }
-
-  async function exportReport() {
-    if (!BACKEND_ENABLED) {
-      notify("โปรดเปิดใช้งาน VITE_BACKEND_ENABLED และเชื่อมต่อฐานข้อมูลก่อนส่งออกรายงาน");
-      return;
-    }
-    const rows = tab === "mock"
-      ? [["วันที่สมัคร", "ชื่อ", "อีเมล", "โทรศัพท์", "โรงเรียน", "รายการสอบ", "ระดับชั้น"],
-        ...applicantRows.map(({ application, competition }) => [submissionDay(application.submitted), application.candidate,
-          application.contactEmail, getApplicationPhone(application), application.school, competition.short || competition.name, competition.grade])]
-      : [["APPLICATION ID", "CANDIDATE NAME", "EMAIL", "SCHOOL", "COMPETITION", "PAST PAPER", "DETAIL", "QUANTITY", "UNIT PRICE (THB)", "ACADEMIC YEAR"], ...paperRows.map(({ application, paper, quantity, exam, round }) => [application.id, application.candidate, application.contactEmail, application.school, exam + " " + paperRoundLabels[round], paper.name, paper.detail || "", quantity, Number(paper.fee || 0), formatGregorianCompetitionYear(application.year)])];
-    const yearPart = yearFilter === "all" ? "all-years" : formatGregorianCompetitionYear(yearFilter);
-    const fileName = `ocec-${tab === "mock" ? "mock" : "past-papers"}-${yearPart}.xlsx`;
-    try {
-      await downloadWorkbook([{ name: tab === "mock" ? "Mock" : "Past Papers", rows }], fileName);
-      notify(`ส่งออกไฟล์เรียบร้อยแล้ว จำนวน ${rows.length - 1} รายการ`);
-    } catch (error) {
-      notify(error.message || "ไม่สามารถส่งออกรายงานได้");
-    }
-  }
-
-  return (
-    <div className="page-stack admin-mock-page">
-      <PageHeading
-        title="รายชื่อ Mock และข้อสอบเก่า"
-        description="สรุปผู้สมัครตามปีการศึกษาและยอดซื้อข้อสอบเก่า"
-        action={<AdminYearSelect years={years} value={yearFilter} allValue="all" disabled={mockBusy}
-          onChange={year => { setSelectedYear(year); filterReset(); }} />}
-      />
-      <div className="admin-mock-stat-grid">
-        {[
-          ["ผู้สมัครทั้งหมด", yearApplications.length, "users", "mock-icon-violet"],
-          ["สมัครรายบุคคล", yearApplications.length - schoolCount, "user", "mock-icon-individual"],
-          ["สมัครแบบกลุ่ม", schoolCount, "users", "mock-icon-pink"],
-          ["ชุดข้อสอบเก่าทั้งหมด", papers.rows.length, "book", "mock-icon-accent"],
-        ].map(([label, count, icon, tone]) => (
-          <article key={label} className="admin-mock-stat">
-            <span className={"admin-mock-stat-icon " + tone}><Icon name={icon} /></span>
-            <div><small>{label}</small><strong>{count.toLocaleString("th-TH")}</strong></div>
-          </article>
-        ))}
-      </div>
-      <section className="surface admin-mock-workspace">
-        <div inert={mockBusy}>
-        <div className="admin-mock-tabs" role="tablist" aria-label="ประเภทข้อมูล">
-          <button type="button" role="tab" aria-selected={tab === "mock"} className={tab === "mock" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("mock"); filterReset(); }}><Icon name="users" size={17} />รายชื่อผู้เข้าสอบ Mock <span>{entries.length}</span></button>
-          <button type="button" role="tab" aria-selected={tab === "papers"} className={tab === "papers" ? "admin-mock-tab active" : "admin-mock-tab"} onClick={() => { setTab("papers"); filterReset(); }}><Icon name="book" size={17} />รายการซื้อข้อสอบเก่า <span>{papers.rows.length}</span></button>
-        </div>
-        <div className="admin-mock-toolbar">
-          <label className="admin-mock-search">
-            <Icon name="search" size={17} />
-            <input value={search} onChange={event => setSearch(event.target.value)} maxLength={160}
-              placeholder={tab === "papers" ? "ค้นหาชื่อผู้สมัคร โรงเรียน หรือรายการข้อสอบเก่า" : "ค้นหาชื่อผู้สมัครหรือโรงเรียน"} />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" icon="download" disabled={!BACKEND_ENABLED || !(tab === "mock" ? applicantRows.length : paperRows.length)}
-              onClick={exportReport}>ส่งออก Excel</Button>
-          </div>
-        </div>
-        <div className={'admin-mock-filters ' + tab}>
-          <label><span>รายการสอบ</span>
-            <select aria-label="รายการสอบ" value={examFilter} onChange={event => {
-              setExamFilter(event.target.value);
-              setGradeFilter("all");
-              setPaperFilter("all");
-            }}>
-              <option value="all">ทุกรายการสอบ</option>
-              {examOptions.map(exam => <option key={exam}>{exam}</option>)}
-            </select>
-          </label>
-          <label><span>รอบสอบ</span>
-            <select aria-label="รอบสอบ" value={roundFilter} onChange={event => { setRoundFilter(event.target.value); setPaperFilter("all"); }}>
-              <option value="all">ทุกรอบสอบ</option>
-              {Object.entries(paperRoundLabels).map(([round, label]) => <option key={round} value={round}>{label}</option>)}
-            </select>
-          </label>
-          <label><span>ระดับชั้น</span><select aria-label="ระดับชั้น" value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}><option value="all">ทุกระดับชั้น</option>{grades.map((grade) => <option key={grade}>{grade}</option>)}</select></label>
-          {tab === "papers" && <label><span>ชื่อข้อสอบเก่า</span><select aria-label="ชื่อข้อสอบเก่า" value={paperFilter} onChange={(event) => setPaperFilter(event.target.value)}><option value="all">ทุกรายการ</option>{paperNames.map((paper) => <option key={paper}>{paper}</option>)}</select></label>}
-          <Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field><Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
-          <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
-        </div>
-        </div>
-        <div className="delivery-bar">
-          <div>
-            <label><input type="checkbox" checked={approvedOnly} disabled={mockBusy} onChange={e => setApprovedOnly(e.target.checked)} /> ซิงค์เฉพาะใบสมัครที่อนุมัติแล้ว</label>
-            <small>{!validPeriod ? "เลือกปีการศึกษาและช่วงวันที่สมัครเพื่อซิงค์" : (approvedOnly ? "" : "รวมใบสมัครรอตรวจและสลิปมีปัญหา · ") + syncCount + " รายการก่อนตรวจซ้ำ · เพิ่มเฉพาะแถวใหม่"}</small>
-          </div>
-          <Button icon="sync" disabled={!BACKEND_ENABLED || !validPeriod || mockBusy || !syncCount} onClick={syncDelivery}>
-            {mockBusy ? "กำลังซิงค์…" : "ซิงค์เข้า Google Sheets"}
-          </Button>
-        </div>
-        {mockMessage && <div className="admin-mock-sheet-result" role="alert">{mockMessage}</div>}
-        {syncResult && <div className="admin-mock-sheet-result" role="status"><DeliveryResult result={syncResult} /></div>}
-        {tab === "papers" && <section className="paper-totals" aria-label="ยอดซื้อข้อสอบเก่าแยกตามรายการสอบ">
-          <h2>ยอดซื้อข้อสอบเก่าแยกตามรายการสอบ</h2>
-          <p>รวมใบสมัครที่รอตรวจและยืนยันแล้ว</p>
-          <div className="paper-totals-grid">
-            {paperGroups.map(group => (
-              <article key={group.exam}>
-                <strong>{group.exam}</strong>
-                <span>{group.sets.toLocaleString("th-TH")} ชุด</span>
-                <b>{fmtMoney(group.total)}</b>
-              </article>
-            ))}
-          </div>
-        </section>}
-        {breakdown.length > 0 && <div className="admin-mock-breakdown">
-          <span>{tab === "mock" ? "จำนวนผู้สมัครตามรายการสอบ" : "จำนวนชุดตามชื่อข้อสอบ"}</span>
-          <div>{breakdown.map(([name, count]) => <span className="admin-mock-breakdown-chip" key={name}><strong>{count}</strong>{name}</span>)}</div>
-        </div>}
-        {tab === "mock" ? (
-          <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>วันที่ส่งใบสมัคร</th><th>ชื่อ</th><th>อีเมล</th><th>หมายเลขโทรศัพท์</th><th>โรงเรียน</th><th>รายการสอบ</th><th>ระดับชั้น</th></tr></thead><tbody>{applicantRows.map(({ application, competition }) => <tr key={competition.applicationItemId || `${application.id}-${competition.id}`}><td>{submissionDay(application.submitted) || "—"}</td><td><strong>{application.candidate}</strong></td><td>{application.contactEmail || "—"}</td><td>{application.studentInformation?.phone || "—"}</td><td>{application.school}</td><td>{competition.short || competition.name}{competition.roundType ? ` ${competition.roundType}` : ""}</td><td>{competition.grade || "—"}</td></tr>)}{applicantRows.length === 0 ? <tr><td colSpan="7"><div className="admin-mock-empty"><Icon name="search" /><strong>ไม่พบรายชื่อที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
-        ) : (
-          <div className="admin-mock-table-wrap"><table className="admin-mock-table"><thead><tr><th>ผู้สมัคร</th><th>โรงเรียน</th><th>รายการสอบ</th><th>ข้อสอบเก่าที่เลือก</th><th>จำนวน</th><th>ราคา</th><th>ปี</th></tr></thead><tbody>{paperRows.map(({ application, paper, exam, round }, index) => <tr key={`${application.id}-${paper.id}-${index}`}><td><strong>{application.candidate}</strong><small>{application.contactEmail}</small></td><td>{application.school}</td><td>{exam} {paperRoundLabels[round]}</td><td><strong>{paper.name}</strong>{paper.detail ? <small>{paper.detail}</small> : null}</td><td><span className="admin-mock-quantity">1 ชุด</span></td><td>{fmtMoney(paper.fee)}</td><td>{formatGregorianCompetitionYear(application.year)}</td></tr>)}{paperRows.length === 0 ? <tr><td colSpan="7"><div className="admin-mock-empty"><Icon name="book" /><strong>ไม่มีรายการข้อสอบเก่าที่ตรงกับตัวกรอง</strong></div></td></tr> : null}</tbody></table></div>
-        )}
-        <div className="admin-mock-footer"><span><Icon name="info" size={15} />{tab === "mock" ? `${applicantRows.length} รายการสอบตามตัวกรอง · ใบสมัครที่ส่งแล้วและไม่ถูกปฏิเสธ` : `${totalPaperSets} ชุดข้อสอบเก่าตามตัวกรอง`}</span></div>
-      </section>
-      {BACKEND_ENABLED && yearFilter !== "all" && <DeliveryHistory key={tab + yearFilter} year={yearFilter} kind={tab} refresh={historyVersion} disabled={mockBusy}
-        onNext={(start, end) => {
-          setStartDate(start);
-          setEndDate(end);
-          document.querySelector(".admin-mock-filters")?.scrollIntoView({ block: "center" });
-        }} />}
-    </div>
-  );
 }
 
 function AdminApplicationEditPage({ application, onSave, navigate, competitionFees, examCatalog, competitionCatalog, centerCatalog, gradeCatalogEntries = [] }) {
@@ -1097,19 +857,7 @@ function AdminSheetsPage() {
     const timer = window.setInterval(refresh, 5000);
     return () => window.clearInterval(timer);
   }, []);
-  const counts = data?.queue?.counts || [];
   const jobs = data?.queue?.jobs || [];
-  const totalJobs = statuses => counts.reduce((total, job) => statuses.includes(job.status) ? total + Number(job.count) : total, 0);
-  async function syncApprovedItems() {
-    setBusy(true); setMessage("");
-    try {
-      const response = await fetch("/api/admin/integrations/sheets/sync", { method: "POST", credentials: "same-origin" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "ไม่สามารถเพิ่มงานซิงก์ได้");
-      setMessage(`เพิ่ม ${result.queued} รายการเข้าคิวซิงก์แล้ว`); await refresh();
-    } catch (error) { setMessage(error.message || "ไม่สามารถเพิ่มงานซิงก์ได้"); }
-    finally { setBusy(false); }
-  }
   async function retryJob(id) {
     setBusy(true);
     try {
@@ -1123,26 +871,16 @@ function AdminSheetsPage() {
   const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
   return (
     <div className="page-stack">
-      <PageHeading title="Google Sheets" description="ซิงก์เฉพาะใบสมัครที่อนุมัติแล้ว และติดตามสถานะงาน Google Drive, Gmail และ Sheets" action={
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" icon="sync" disabled={busy || !BACKEND_ENABLED} onClick={refresh}>ปรับปรุงสถานะ</Button>
-          <Button icon="sync" disabled={busy || !data?.workspace?.connected} onClick={syncApprovedItems}>{busy ? "กำลังเพิ่มคิว…" : "ซิงก์ใบสมัครที่อนุมัติแล้ว"}</Button>
-        </div>} />
-      {BACKEND_ENABLED ? <GoogleDriveConnectionCard /> : <div className="notice notice-amber"><Icon name="info" /><div><strong>ยังไม่ได้เปิดใช้งานระบบหลังบ้าน</strong></div></div>}
-      {message ? <div className="notice notice-blue" role="status"><Icon name="info" /><div><p>{message}</p></div></div> : null}
-      <div className="admin-mock-stat-grid">
-        {[
-          ["check", "ซิงก์แล้ว / อนุมัติแล้ว", data ? (data.queue?.sheets?.synced_items ?? 0) + " / " + (data.queue?.sheets?.approved_items ?? 0) : "—", ""],
-          ["clock", "งานที่รอดำเนินการ", data ? totalJobs(["pending", "running"]) : "—", "mock-icon-pink"],
-          ["info", "งานที่ต้องตรวจสอบ", data ? totalJobs(["failed"]) : "—", "mock-icon-accent"],
-        ].map(([icon, label, value, tone]) => <article key={label} className="admin-mock-stat">
-          <span className={"admin-mock-stat-icon " + tone}><Icon name={icon} /></span>
-          <div><small>{label}</small><strong>{value}</strong></div>
-        </article>)}
-      </div>
+      <SheetDashboard data={data} refresh={refresh} enabled={BACKEND_ENABLED}/>
+      {BACKEND_ENABLED && <GoogleDriveConnectionCard />}
+      {message && <div className="notice notice-amber" role="alert">{message}</div>}
         <section className="surface sheets-activity"><div className="section-heading"><div><h2>ไฟล์ Google Sheets ที่สร้างแล้ว</h2></div></div>
           {(data?.queue?.workbooks || []).length ? <div className="activity-list">{data.queue.workbooks.map((book) => <div className="activity-row" key={book.academic_year}><span className="activity-mark activity-ok"><Icon name="file" size={13} /></span><div><strong>{book.title === `OCEC Applications ${book.academic_year}` ? `OCEC Applications ${formatGregorianCompetitionYear(book.academic_year)}` : book.title}</strong><small>ปีการศึกษา {formatGregorianCompetitionYear(book.academic_year)} · ปรับปรุงล่าสุด {formatTime(book.updated_at)}</small></div><a href={book.spreadsheet_url} target="_blank" rel="noreferrer">เปิด Google Sheets</a></div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีไฟล์ Google Sheets</span></div>}
         </section>
+      <div className="flex gap-4 flex-wrap">
+        {[['งานที่รอดำเนินการ',['pending','running']],['งานที่ต้องตรวจสอบ',['failed']]].map(([label,statuses])=>
+          <article key={label}>{label} <strong>{(data?.queue?.counts||[]).reduce((n,j)=>n+(statuses.includes(j.status)?Number(j.count):0),0)}</strong></article>)}
+      </div>
       <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
         {jobs.length ? <div className="activity-list recent-jobs" role="region" aria-label="รายการดำเนินการล่าสุด" tabIndex={0}>{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => { if (!job.manualReviewRequired || window.confirm("ตรวจสอบประวัติที่ปลายทางแล้วว่างานนี้ยังไม่สำเร็จและต้องการลองอีกครั้งหรือไม่")) retryJob(job.id); }}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
       </section>
@@ -1204,6 +942,7 @@ function App() {
   const [gradeCatalogEntries, setGradeCatalogEntries] = useState([]);
   const [competitionFees, setCompetitionFees] = useState({ heatOnline: 655, heatOnsite: 755, finalOnline: 1350, finalOnsite: 1550 });
   const [pastPaperCatalog, setPastPaperCatalog] = useState(BACKEND_ENABLED ? [] : DEMO_PAST_PAPERS);
+  const [pastPaperSaleSettings, setPastPaperSaleSettings] = useState(BACKEND_ENABLED ? [] : DEMO_PAST_PAPER_SALE_SETTINGS);
   const [paymentAccounts, setPaymentAccounts] = useState(BACKEND_ENABLED ? [] : DEFAULT_PAYMENT_ACCOUNTS);
   const [catalogRevision, setCatalogRevision] = useState(1);
   const [savedCatalogSnapshot, setSavedCatalogSnapshot] = useState(null);
@@ -1437,8 +1176,8 @@ function App() {
   const resultPublished = BACKEND_ENABLED ? progressionResultsPublished : publishedHeatResults.length > 0;
   const effectiveExamCatalog = getFinalRegistrationCatalog(examCatalog, applications, publishedHeatResults, calendarDay);
   const registrationOpen = effectiveExamCatalog.some((exam) => exam.isOpen);
-  const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, pastPapers: pastPaperCatalog, paymentAccounts };
-  const generalOptionsSnapshot = { competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, pastPapers: pastPaperCatalog };
+  const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, paymentAccounts };
+  const generalOptionsSnapshot = { competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog };
   const catalogSignature = JSON.stringify(catalogSnapshot);
   const generalOptionsSignature = JSON.stringify(generalOptionsSnapshot);
   const paymentAccountsSignature = JSON.stringify(paymentAccounts);
@@ -1446,7 +1185,7 @@ function App() {
   latestGeneralSignatureRef.current = generalOptionsSignature;
   latestPaymentAccountsSignatureRef.current = paymentAccountsSignature;
   const catalogDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && catalogSignature !== JSON.stringify(savedCatalogSnapshot);
-  const generalOptionsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && generalOptionsSignature !== JSON.stringify({ competitions: savedCatalogSnapshot.competitions, grades: savedCatalogSnapshot.grades, centers: savedCatalogSnapshot.centers, pastPapers: savedCatalogSnapshot.pastPapers });
+  const generalOptionsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && generalOptionsSignature !== JSON.stringify({ competitions: savedCatalogSnapshot.competitions, grades: savedCatalogSnapshot.grades, centers: savedCatalogSnapshot.centers });
   const paymentAccountsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && paymentAccountsSignature !== JSON.stringify(savedCatalogSnapshot.paymentAccounts);
   const dirtyExamIds = savedCatalogSnapshot ? examCatalog.filter((exam) => JSON.stringify(exam) !== JSON.stringify(savedCatalogSnapshot.exams.find((saved) => saved.id === exam.id))).map((exam) => exam.id) : [];
   const catalogPage = page === "admin-round" || page === "admin-form-options";
@@ -1715,7 +1454,8 @@ function App() {
     setCenterCatalog(catalog.centers);
     setCenterPosterVersion(catalog.centerPosterVersion || null);
     setFinalShirtImages(catalog.finalShirtImages || {});
-    setPastPaperCatalog(catalog.pastPapers);
+    setPastPaperCatalog(catalog.pastPapers || []);
+    setPastPaperSaleSettings(catalog.pastPaperSaleSettings || []);
     setPaymentAccounts(catalog.paymentAccounts);
     setCatalogRevision(Number(catalog.revision || 1));
     setSavedCatalogSnapshot({
@@ -1723,7 +1463,6 @@ function App() {
       competitions: catalog.competitions || DEFAULT_COMPETITION_CATALOG,
       grades: catalog.grades.map((grade) => grade.label),
       centers: catalog.centers,
-      pastPapers: catalog.pastPapers,
       paymentAccounts: catalog.paymentAccounts,
     });
     lastFailedCatalogSignatureRef.current = "";
@@ -1845,7 +1584,7 @@ function App() {
     try {
       const response = await fetch('/api/admin/catalog/options', {
         method: 'PUT', credentials: 'same-origin', headers: catalogIfMatchHeader(),
-        body: JSON.stringify({ competitions: competitionCatalog, centers: centerCatalog, pastPapers: pastPaperCatalog, expectedRevision: catalogRevision }),
+        body: JSON.stringify({ competitions: competitionCatalog, centers: centerCatalog, expectedRevision: catalogRevision }),
       });
       const result = await response.json().catch(() => ({}));
       if (response.status === 409 || response.status === 412 || response.status === 428) {
@@ -1863,7 +1602,8 @@ function App() {
         setCompetitionCatalog(catalog.competitions || []);
         setGradeCatalog(catalog.grades.map((grade) => grade.label));
         setCenterCatalog(catalog.centers);
-        setPastPaperCatalog(catalog.pastPapers);
+        setPastPaperCatalog(catalog.pastPapers || []);
+        setPastPaperSaleSettings(catalog.pastPaperSaleSettings || []);
         setAutoSaveRequested(false);
       }
       setSavedCatalogSnapshot((current) => ({
@@ -1871,7 +1611,6 @@ function App() {
         competitions: catalog.competitions || [],
         grades: catalog.grades.map((grade) => grade.label),
         centers: catalog.centers,
-        pastPapers: catalog.pastPapers,
         paymentAccounts: current?.paymentAccounts || catalog.paymentAccounts,
       }));
       setCatalogSaveState({ status: "saved", error: "" });
@@ -1977,50 +1716,6 @@ function App() {
     setSavedCatalogSnapshot((current) => current ? { ...current, exams: current.exams.map((item) => item.id === roundId ? { ...item, shirtImages: nextImages } : item) } : current);
   }
 
-  async function saveAdminCompetitionPastPapers({ competitionId, year = null, selectedPastPaperIds = [], excludedPastPaperIds = [] }) {
-    if (!BACKEND_ENABLED) return { ok: false, error: "โหมดตัวอย่างยังไม่ได้เชื่อมต่อฐานข้อมูล" };
-    if (catalogSaveInFlightRef.current) return { ok: false, error: "กำลังบันทึกข้อมูลอื่นอยู่ กรุณารอสักครู่" };
-    catalogSaveInFlightRef.current = true;
-    setCatalogSaveState({ status: "saving", error: "" });
-    try {
-      const response = await fetch(`/api/admin/competitions/${encodeURIComponent(competitionId)}/past-papers`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: catalogIfMatchHeader(),
-        body: JSON.stringify({ year: year || null, selectedPastPaperIds, excludedPastPaperIds, expectedRevision: catalogRevision }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (response.status === 409 || response.status === 412 || response.status === 428) {
-        const message = result.error || "ข้อมูลแค็ตตาล็อกมีการเปลี่ยนแปลงแล้ว โปรดโหลดข้อมูลล่าสุดใหม่";
-        setCatalogSaveState({ status: "conflict", error: message });
-        notify(message);
-        return { ok: false, error: message };
-      }
-      if (!response.ok) throw new Error(result.error || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ");
-      const catalog = result.catalog;
-      if (catalog) {
-        if (catalog.revision) setCatalogRevision(Number(catalog.revision));
-        setExamCatalog(catalog.exams || []);
-        setCompetitionCatalog(catalog.competitions || []);
-        setSavedCatalogSnapshot((current) => current
-          ? { ...current, exams: catalog.exams || current.exams, competitions: catalog.competitions || current.competitions }
-          : current);
-      } else if (result.revision) {
-        setCatalogRevision(Number(result.revision));
-      }
-      setCatalogSaveState({ status: "saved", error: "" });
-      notify("บันทึกการตั้งค่าข้อสอบเก่าแล้ว");
-      return { ok: true, catalog };
-    } catch (error) {
-      const message = error?.message || "บันทึกการตั้งค่าข้อสอบเก่าไม่สำเร็จ";
-      setCatalogSaveState({ status: "error", error: message });
-      notify(message);
-      return { ok: false, error: message };
-    } finally {
-      catalogSaveInFlightRef.current = false;
-    }
-  }
-
   async function saveAdminExam(id, customPatch = null) {
     if (!BACKEND_ENABLED || catalogSaveInFlightRef.current) return { ok: false, error: "ไม่สามารถบันทึกขณะนี้ได้" };
     const exam = examCatalog.find((item) => item.id === id);
@@ -2075,7 +1770,6 @@ function App() {
         open_now: "เปิดรับสมัครรอบสอบทันทีแล้ว",
         close_now: "ปิดรับสมัครรอบสอบแล้ว",
         reopen: "เปิดรับสมัครต่อแล้ว",
-        save_past_papers: "บันทึกการตั้งค่าข้อสอบเก่าของรอบนี้แล้ว",
       };
       notify(actionLabels[patch.action] || `บันทึก ${exam.title} ${exam.round || ""} แล้ว`);
       return { ok: true, exam: result.exam };
@@ -2231,6 +1925,9 @@ function App() {
             },
             items,
             pastPaperIds: (applicant.pastPaperSelections || []).map((paper) => paper.id),
+            ...(applicant.expectedPastPaperPrices && Object.keys(applicant.expectedPastPaperPrices).length
+              ? { expectedPastPaperPrices: applicant.expectedPastPaperPrices }
+              : {}),
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
             ...(applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
             ...(applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
@@ -2276,6 +1973,18 @@ function App() {
             notify("พบใบสมัครสำหรับรายการนี้แล้ว ระบบกำลังเปิดใบสมัครเดิม");
             navigate("application-detail", result.existingApplicationId);
             return { ok: true };
+          }
+          if (["PAST_PAPER_NOT_FOR_SALE", "PAST_PAPER_PRICE_CHANGED"].includes(result.code)) {
+            await refreshPublicCatalog(AbortSignal.timeout(10000)).catch(() => {});
+            const message = result.error || "รายการหรือราคาข้อสอบเก่ามีการเปลี่ยนแปลง กรุณาตรวจสอบรายการและยอดชำระใหม่";
+            notify(message);
+            return {
+              ok: false,
+              error: message,
+              code: result.code,
+              invalidPastPaperIds: result.invalidPastPaperIds || [],
+              changedPastPaperIds: result.changedPastPaperIds || [],
+            };
           }
           throw new Error(result.error || "ส่งใบสมัครไม่สำเร็จ");
         }
@@ -2720,12 +2429,12 @@ function App() {
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
             const isFinalInvite = ["FINAL", "FINAL_X"].includes(tempInviteState.data.roundType);
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         const source = new URLSearchParams(window.location.search).get("registration");
         const registrationSource = source === "self" || source === "school" ? source : "";
-        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
         if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
@@ -2742,7 +2451,7 @@ function App() {
             return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         if (finalCheckKey && finalCheck?.key !== finalCheckKey) {
@@ -2752,7 +2461,7 @@ function App() {
           return <PublicLoadError message="ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้" onRetry={() => setFinalRetry(value => value + 1)} />;
         }
         return authProfile && (BACKEND_ENABLED ? finalRouteVerified : finalAccess?.heatId === activeApplicationId)
-          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
+          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
@@ -2883,11 +2592,13 @@ function App() {
           ? <AdminApplicationEditPage key={activeApplicationId} application={loadedAdminEdit.application} onSave={saveAdminApplication} navigate={navigate} competitionFees={competitionFees} examCatalog={effectiveExamCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} gradeCatalogEntries={gradeCatalogEntries} />
           : <section className="surface empty-state"><strong role="status">{loadedAdminEdit?.error || 'กำลังโหลดรายละเอียดใบสมัคร…'}</strong><Button variant="outline" onClick={() => navigate("admin-review")}>กลับไปยังหน้าใบสมัคร</Button></section>;
       case "admin-mock-papers":
-        return <AdminMockPapersPage applications={applications} competitionCatalog={competitionCatalog} examCatalog={examCatalog} notify={notify} />;
+        return <AdminMockPapersPage applications={applications} competitionCatalog={competitionCatalog} examCatalog={examCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} backendEnabled={BACKEND_ENABLED} getApplicationPhone={getApplicationPhone} notify={notify} />;
+      case "admin-past-paper-sales":
+        return <AdminPastPaperSalesPage examCatalog={effectiveExamCatalog} competitionCatalog={competitionCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} onCatalogSynced={applyLoadedCatalog} onReloadCatalog={reloadAdminCatalog} notify={notify} />;
       case "admin-round":
-        return <AdminRoundPage selectedCompetitionId={selectedAdminCompetitionId} applications={applications} examCatalog={effectiveExamCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
+        return <AdminRoundPage selectedCompetitionId={selectedAdminCompetitionId} applications={applications} examCatalog={effectiveExamCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-form-options":
-        return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onSaveCompetitionPastPapers={saveAdminCompetitionPastPapers} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} setPastPaperCatalog={setPastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
+        return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
         return <AdminResultsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
       case "admin-final-ids":

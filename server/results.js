@@ -847,7 +847,7 @@ export async function listEligibleFinalIdApplicationItems(roundId) {
 
 export async function importFinalIds(examRoundId, fileName, inputRows, adminId) {
   if (!Array.isArray(inputRows) || !inputRows.length || inputRows.length > 20000) throw fail('จำนวนแถวเลขประจำตัวสอบ Final ต้องอยู่ระหว่าง 1 ถึง 20,000 แถว');
-  const rows = inputRows.map((row) => ({ candidateNo: clean(row.candidateNo ?? row.examNumber, 80), grade: clean(row.grade, 120), school: clean(row.schoolName ?? row.school, 255), candidate: clean(row.candidateName ?? row.candidate, 255) }));
+  const rows = inputRows.map((row) => ({ applicationItemId: row.applicationItemId, candidateNo: clean(row.candidateNo ?? row.examNumber, 80), grade: clean(row.grade, 120), school: clean(row.schoolName ?? row.school, 255), candidate: clean(row.candidateName ?? row.candidate, 255) }));
   if (rows.some((row) => !row.candidateNo || !row.school || !row.candidate)) throw fail('ทุกแถวต้องมี CANDIDATE NO, SCHOOL NAME และ CANDIDATE NAME');
   return transaction(async (client) => {
     const round = await client.query("SELECT id FROM exam_rounds WHERE id=$1 AND active=true AND (round_type='FINAL' OR (round_type='FINAL_X' AND competition_id='bbb')) FOR UPDATE", [examRoundId]);
@@ -862,7 +862,7 @@ export async function importFinalIds(examRoundId, fileName, inputRows, adminId) 
     const candidates = await getEligibleFinalIdCandidates(client, examRoundId);
     const claimed = new Set();
     for (const [index,row] of rows.entries()) {
-      const matches = candidates.filter((item) => normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalizeGradeKey(item.grade) === normalizeGradeKey(row.grade)));
+      const matches = candidates.filter((item) => (!row.applicationItemId || row.applicationItemId === item.application_item_id) && normalized(item.candidate_name) === normalized(row.candidate) && normalized(item.school_name) === normalized(row.school) && (!row.grade || normalizeGradeKey(item.grade) === normalizeGradeKey(row.grade)));
       let item = matches.length === 1 ? matches[0] : null;
       let status = matches.length === 1 ? 'matched' : matches.length > 1 ? 'duplicate' : 'unmatched';
       let note = matches.length > 1 ? 'พบผู้สมัครมากกว่าหนึ่งใบสมัคร' : matches.length ? '' : 'ไม่พบชื่อ โรงเรียน และระดับชั้นที่ตรงกัน';

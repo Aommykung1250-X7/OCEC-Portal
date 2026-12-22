@@ -1,0 +1,484 @@
+.admin-design dialog.dialog:has(.oc-report) {
+  width: min(1024px, 96vw);
+  max-height: 94dvh;
+  margin: auto;
+  background: white;
+  color: #132c53;
+}
+.admin-design .oc-report,
+.oc-copy {
+  --edge-line: #dfe7f4;
+  --ink: #132b50;
+  --action-blue: #1754d7;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--ink);
+  font:
+    500 14px/1.55 Manrope,
+    'Noto Sans Thai',
+    sans-serif;
+  & .oc-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  & .oc-row > strong:first-child,
+  & .oc-row > span:first-child,
+  & h1,
+  & h2 {
+    margin-right: auto;
+  }
+  & h1 {
+    font-size: clamp(24px, 3vw, 32px);
+    font-weight: 800;
+    letter-spacing: -0.6px;
+  }
+  & h2 {
+    font-weight: 750;
+    font-size: 18px;
+  }
+  & p,
+  & .oc-row > span {
+    color: #526889;
+    margin-block: 0;
+  }
+  & p[role='alert'] {
+    color: #b92a43;
+  }
+  & button {
+    cursor: pointer;
+    font: inherit;
+    font-weight: 650;
+    color: var(--action-blue);
+  }
+  & button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+  & :is(button, input, select):focus-visible {
+    outline: 3px solid #92b5ff;
+    outline-offset: 1px;
+  }
+  & select,
+  & input:not([type='checkbox'], [type='radio']),
+  & .oc-filter {
+    display: block;
+    border: 1px solid #d6e1f2;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    min-width: 0;
+    height: 40px;
+    padding: 0 11px;
+  }
+  & .oc-filter {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    color: #52678a;
+  }
+  & .oc-filter select {
+    appearance: none;
+    border: 0;
+    padding: 0 5px;
+    height: 35px;
+    cursor: pointer;
+  }
+  & .oc-filter:focus-within {
+    box-shadow: 0 0 0 3px #d5e3ff;
+    border-color: #5487ed;
+  }
+  & .oc-filter select:focus {
+    outline: 0;
+    box-shadow: none;
+  }
+  & .oc-filter svg {
+    pointer-events: none;
+  }
+  & .oc-preview {
+    max-width: 100%;
+    overflow: auto;
+    border: 1px solid var(--edge-line);
+    border-radius: 13px;
+  }
+  & table {
+    border-collapse: collapse;
+    width: 100%;
+    font: inherit;
+    white-space: nowrap;
+    table-layout: auto;
+  }
+  & td,
+  & th {
+    text-align: left;
+    padding: 11px 14px;
+    border-bottom: 1px solid #ebf0f7;
+    height: auto;
+    background: white;
+    color: inherit;
+    font: inherit;
+  }
+  & th {
+    background: #f1f6ff;
+    font-weight: 700;
+    color: #445b81;
+  }
+  & tr:last-child td {
+    border-bottom: none;
+  }
+  & .oc-note {
+    padding: 12px 16px;
+    color: #834512;
+    background: #fff6e3;
+    border-radius: 12px;
+  }
+  & .oc-note :is(a, button) {
+    margin-left: 10px;
+    text-decoration: underline;
+  }
+}
+.admin-design .oc-report {
+  & .oc-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px;
+    background: #f5f8fe;
+    border-radius: 16px;
+  }
+  & .oc-grid label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: #506685;
+    font-size: 13px;
+  }
+  & .oc-grid :is(input, select) {
+    width: 100%;
+    font-size: 14px;
+  }
+  & .oc-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  & .oc-box {
+    min-width: 0;
+    height: 300px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--edge-line);
+    border-radius: 14px;
+  }
+  & .oc-box h3 {
+    position: sticky;
+    top: 0;
+    margin: 0;
+    padding: 10px 14px;
+    background: #eef4ff;
+    color: #244b95;
+    font-size: 14px;
+    z-index: 1;
+  }
+  & .oc-box section {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  & .oc-box section h3 {
+    grid-column: 1/-1;
+  }
+  & .oc-box label,
+  & .oc-row label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  & .oc-box label {
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  & input:is([type='checkbox'], [type='radio']) {
+    width: 17px;
+    height: 17px;
+    accent-color: #155def;
+    flex: none;
+  }
+  & .oc-box table {
+    white-space: normal;
+  }
+  & .oc-box td {
+    padding: 5px;
+    font-size: 13px;
+  }
+  & .oc-box td:first-child {
+    width: 50px;
+    cursor: grab;
+    color: #677d99;
+    white-space: nowrap;
+  }
+  & .oc-box td:last-child {
+    text-align: right;
+    width: 98px;
+    white-space: nowrap;
+  }
+  & .oc-box :is(label, tr):hover,
+  & .oc-box tr:hover td {
+    background: #f4f8ff;
+  }
+  & .oc-box svg {
+    width: 16px;
+    height: 16px;
+    display: inline-block;
+    vertical-align: middle;
+  }
+  & .oc-box button {
+    width: 28px;
+    height: 30px;
+    border-radius: 7px;
+  }
+  & .oc-box button:hover {
+    background: #e6efff;
+  }
+  & .oc-history details {
+    padding: 12px;
+    border-bottom: 1px solid var(--edge-line);
+    overflow-wrap: anywhere;
+  }
+  & .oc-history summary {
+    cursor: pointer;
+    font-weight: 700;
+  }
+  & .oc-footer {
+    position: sticky;
+    bottom: 0;
+    background: white;
+    border-top: 1px solid var(--edge-line);
+    padding: 14px 0;
+    z-index: 2;
+  }
+  & .btn.primary {
+    color: white;
+    background: #1858dd;
+  }
+  & .oc-preview {
+    max-height: 245px;
+  }
+}
+.oc-copy {
+  & .oc-row button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: center;
+    background: #fff;
+    border: 1px solid #ccdaf4;
+    padding: 10px 16px;
+    border-radius: 12px;
+  }
+  & .oc-actions button:last-child {
+    color: white;
+    background: #1858dd;
+    border-color: #1858dd;
+  }
+  & .oc-badge {
+    padding: 5px 12px;
+    color: #007559;
+    background: #ddf9ee;
+    border-radius: 50px;
+  }
+  & .oc-badge.warn {
+    color: #934415;
+    background: #fff1d6;
+  }
+  & .oc-card,
+  & .oc-metrics article {
+    background: white;
+    border: 1px solid var(--edge-line);
+    border-radius: 18px;
+    box-shadow: 0 4px 18px #203a7005;
+  }
+  & .oc-card {
+    padding: clamp(14px, 2vw, 24px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  & .oc-row b {
+    font-size: 18px;
+    color: var(--action-blue);
+  }
+  & progress {
+    display: block;
+    width: 100%;
+    height: 10px;
+    border: none;
+    appearance: none;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #edf2fb;
+    accent-color: #175cff;
+  }
+  & progress::-webkit-progress-bar {
+    background: #edf2fb;
+  }
+  & progress::-webkit-progress-value {
+    background: linear-gradient(90deg, #215efa, #14b8a6);
+    border-radius: 12px;
+  }
+  & .oc-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  & .oc-total {
+    --tone: #195dee;
+    --pale: #ecf3ff;
+  }
+  & .oc-synced {
+    --tone: #008e70;
+    --pale: #ddfaf0;
+  }
+  & .oc-waiting {
+    --tone: #ae6300;
+    --pale: #fff3d9;
+  }
+  & .oc-failed {
+    --tone: #ce3956;
+    --pale: #ffebef;
+  }
+  & .oc-metrics article {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: clamp(12px, 1.6vw, 23px);
+    color: #516585;
+    font-weight: 650;
+  }
+  & .oc-metrics span {
+    display: grid;
+    place-items: center;
+    background: var(--pale);
+    color: var(--tone);
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+  }
+  & .oc-metrics strong {
+    display: block;
+    font-size: 28px;
+    color: var(--ink);
+  }
+  & :is(td, th):not(:first-child) {
+    text-align: right;
+    color: var(--tone, #647591);
+    font-weight: 700;
+  }
+  & td small {
+    display: block;
+    color: #68809f;
+    font-weight: 500;
+  }
+  & .oc-actions {
+    justify-content: flex-end;
+  }
+  & #oc-connect {
+    scroll-margin-top: 95px;
+  }
+}
+@media (max-width: 1000px) {
+  .oc-copy .oc-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .admin-design .oc-report .oc-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-design .oc-report .oc-grid {
+    grid-template-columns: 1fr 1fr;
+    padding: 10px;
+  }
+  .admin-design .oc-report .oc-box {
+    height: 230px;
+  }
+  .admin-design .oc-report .oc-footer .btn {
+    padding: 9px;
+    font-size: 13px;
+  }
+  .oc-copy .oc-metrics article {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .oc-copy .oc-actions button {
+    width: 100%;
+  }
+}
+
+/* The mobile application list uses cards. Keep all report fields and reorder controls visible. */
+.admin-design .oc-report :is(.oc-preview, .oc-box) {
+  & table {
+    display: table;
+  }
+  & thead {
+    display: table-header-group;
+  }
+  & tbody {
+    display: table-row-group;
+    white-space: inherit;
+  }
+  & tbody tr {
+    display: table-row;
+    padding: 0;
+    cursor: default;
+  }
+  & tr :is(th, td) {
+    display: table-cell;
+    width: auto;
+    text-align: left;
+  }
+  & tr td:last-child {
+    text-align: right;
+  }
+}
+.admin-design .oc-report .oc-preview tr :is(th, td) {
+  padding: 10px 12px;
+  text-align: left;
+}
+@media (max-width: 480px) {
+  .admin-design .oc-report .oc-box section {
+    grid-template-columns: 1fr;
+  }
+  .admin-design .oc-report .oc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-design .oc-report .oc-row > input {
+    max-width: 100%;
+  }
+}
+.portal-admin .oc-copy .oc-filter select {
+  background-image: none;
+  padding-right: 5px;
+}
+@media (max-width: 480px) {
+  .admin-design .oc-report .oc-footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px 0;
+  }
+  .admin-design .oc-report .oc-footer span {
+    grid-column: 1 / -1;
+  }
+  .admin-design .oc-report .oc-footer .btn {
+    padding-inline: 5px;
+  }
+  .admin-design .oc-report .oc-footer svg {
+    display: none;
+  }
+}

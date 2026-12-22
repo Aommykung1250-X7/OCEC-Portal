@@ -37,7 +37,7 @@
 }
 
 :root {
-  --portal-font-family: "Open Sans", "Sarabun", sans-serif;
+  --portal-font-family: Manrope, "Noto Sans Thai", sans-serif;
   --portal-title-size: 1.5rem;
   --portal-subtitle-size: .875rem;
   --portal-helper-size: .75rem;

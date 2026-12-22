@@ -1,5 +1,4 @@
 import { getPool } from './db.js';
-import { getPastPaperCompetitionId } from '../shared/pastPapers.js';
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 
 const rounds = { HEAT: 'HEAT', FINAL: 'FINAL', FINAL_X: 'FINAL X' };
@@ -85,20 +84,39 @@ export function deliveryRow(row) {
   return { values: cells };
 }
 
-export async function selectDeliveries({ year, competition, grade, round, startDate, endDate, kind, search = '', paper, approvedOnly }) {
+export async function selectDeliveries({
+  year,
+  competition,
+  registeredCompetition,
+  grade,
+  round,
+  paperRound,
+  paperYear,
+  paperId,
+  startDate,
+  endDate,
+  kind,
+  search = '',
+  paper,
+  approvedOnly,
+  statusFilter,
+  source,
+}) {
   const db = getPool();
-  const { rows } = await db.query(`SELECT a.id, ai.id AS item, c.id AS competition_id, c.short_name AS exam,
-    r.round_type, g.label AS grade, ap.contact_email, ap.contact_phone, ap.school_name,
+  const normalizedYear = formatGregorianCompetitionYear(year) || String(year || '');
+  const { rows } = await db.query(`SELECT a.id, a.source, a.status AS application_status, ai.id AS item, c.id AS competition_id, c.short_name AS exam,
+    r.round_type, r.year AS academic_year, g.label AS grade, ap.contact_email, ap.contact_phone, ap.school_name,
     concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,'')) AS given_name, ap.last_name_en,
     concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS name,
     to_char(a.submitted_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD') AS day
     FROM applications a JOIN application_items ai ON ai.application_id=a.id
     JOIN applicants ap ON ap.id=a.applicant_id JOIN grade_catalog g ON g.id=ai.grade_id
     JOIN exam_rounds r ON r.id=ai.exam_round_id JOIN competitions c ON c.id=r.competition_id
-    WHERE a.deleted_at IS NULL AND r.year=$1
+    WHERE a.deleted_at IS NULL
+      AND (r.year=$1 OR (CASE WHEN r.year ~ '^[0-9]{4}$' AND r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END)=$5)
       AND (a.status='approved' OR (NOT $4::boolean AND a.status IN ('pending','slip_issue')))
       AND (a.submitted_at AT TIME ZONE 'Asia/Bangkok')::date BETWEEN $2 AND $3
-    ORDER BY a.submitted_at, ai.id`, [year, startDate, endDate, approvedOnly === true]);
+    ORDER BY a.submitted_at, ai.id`, [year, startDate, endDate, approvedOnly === true, normalizedYear]);
   let candidates = rows.map(row => ({ ...row, key: row.item }));
   if (kind === 'papers' && rows.length) {
     const byApplication = new Map();
@@ -106,24 +124,76 @@ export async function selectDeliveries({ year, competition, grade, round, startD
       if (!byApplication.has(row.id)) byApplication.set(row.id, []);
       byApplication.get(row.id).push(row);
     }
-    const catalog = (await db.query('SELECT id,short_name AS short FROM competitions')).rows;
-    const purchases = await db.query(`SELECT p.application_id, pp.id, pp.title, pp.detail, pp.group_name, pp.competition_id,
-      p.price_satang / 100.0 AS price FROM application_past_papers p JOIN past_papers pp ON pp.id=p.past_paper_id
-      WHERE p.application_id=ANY($1::uuid[]) ORDER BY p.application_id, pp.id`, [[...byApplication.keys()]]);
+    const catalog = (await db.query('SELECT id, short_name AS short FROM competitions')).rows;
+    const compShortById = new Map(catalog.map((c) => [c.id, c.short]));
+    const purchases = await db.query(
+      `SELECT p.application_id, p.past_paper_id AS id,
+              COALESCE(NULLIF(btrim(p.title_snapshot), ''), NULLIF(btrim(p.snapshot->>'title'), ''), pp.title) AS title,
+              COALESCE(NULLIF(btrim(p.snapshot->>'detail'), ''), pp.detail, '') AS detail,
+              COALESCE(NULLIF(btrim(p.competition_id_snapshot), ''), NULLIF(btrim(p.snapshot->>'competitionId'), ''), pp.competition_id) AS competition_id,
+              COALESCE(NULLIF(btrim(p.competition_short_snapshot), ''), NULLIF(btrim(p.snapshot->>'competitionShort'), ''), c.short_name) AS competition_short,
+              COALESCE(p.paper_year_snapshot, pp.paper_year) AS paper_year,
+              COALESCE(p.paper_round_type_snapshot, pp.paper_round_type) AS paper_round_type,
+              COALESCE(p.quantity, 1) AS quantity,
+              COALESCE(p.unit_price_satang, p.price_satang) / 100.0 AS unit_price,
+              COALESCE(p.total_satang, p.price_satang) / 100.0 AS price
+       FROM application_past_papers p
+       LEFT JOIN past_papers pp ON pp.id = p.past_paper_id
+       LEFT JOIN competitions c ON c.id = COALESCE(NULLIF(btrim(p.competition_id_snapshot), ''), pp.competition_id)
+       WHERE p.application_id = ANY($1::uuid[])
+       ORDER BY p.application_id, p.past_paper_id`,
+      [[...byApplication.keys()]],
+    );
     candidates = purchases.rows.map(purchase => {
       const items = byApplication.get(purchase.application_id);
-      const id = getPastPaperCompetitionId(purchase, catalog);
-      const item = id ? items.find(entry => entry.competition_id === id) : items.length === 1 ? items[0] : null;
-      const target = catalog.find(entry => entry.id === id);
-      return { ...(item || items[0]), exam: target?.short || item?.exam, competition_id: id || item?.competition_id,
-        key: purchase.application_id + ':' + purchase.id, paper: purchase.title + ' — ' + purchase.detail, price: purchase.price };
-    }).sort((a,b) => a.day.localeCompare(b.day));
+      const paperCompId = purchase.competition_id || null;
+      const matchedItem = paperCompId ? items.find(entry => entry.competition_id === paperCompId) : null;
+      const baseItem = matchedItem || items[0];
+      const paperExamShort = purchase.competition_short || compShortById.get(paperCompId) || baseItem?.exam || 'ไม่ระบุรายการสอบ';
+      const displayPaper = purchase.detail ? `${purchase.title} — ${purchase.detail}` : purchase.title;
+      return {
+        ...baseItem,
+        registered_exams: [...new Set(items.map((entry) => entry.exam))],
+        registered_grades: [...new Set(items.map((entry) => entry.grade))],
+        exam: paperExamShort,
+        competition_id: paperCompId || baseItem?.competition_id,
+        paper_id: purchase.id,
+        paper_title: purchase.title,
+        paper_year: purchase.paper_year != null ? Number(purchase.paper_year) : null,
+        paper_round_type: purchase.paper_round_type || null,
+        quantity: Number(purchase.quantity || 1),
+        unit_price: Number(purchase.unit_price || 0),
+        key: `${purchase.application_id}:${purchase.id}`,
+        paper: displayPaper,
+        price: Number(purchase.price || 0),
+      };
+    }).sort((a, b) => a.day.localeCompare(b.day));
   }
   const query = search.trim().toLowerCase();
-  return candidates.filter(row => (!competition || row.exam === competition) && (!grade || row.grade === grade)
-    && (!round || row.round_type === round) && (!paper || row.paper === paper)
-    && (!query || [row.name, row.school_name, ...(kind === 'papers' ? [row.paper,row.exam] : [])]
-      .some(value => value?.toLowerCase().includes(query))));
+  return candidates.filter(row => {
+    if (competition && row.exam !== competition) return false;
+    if (registeredCompetition && !(row.registered_exams || [row.exam]).includes(registeredCompetition)) return false;
+    if (grade && !(row.registered_grades || [row.grade]).includes(grade)) return false;
+    if (round && row.round_type !== round) return false;
+    if (paperRound && row.paper_round_type !== paperRound) return false;
+    if (paperYear && String(row.paper_year ?? '') !== String(paperYear)) return false;
+    if (paperId && row.paper_id !== paperId) return false;
+    if (paper && row.paper !== paper && row.paper_title !== paper) return false;
+    if (source && source !== 'all') {
+      const isSchool = row.source === 'school';
+      if (source === 'school' && !isSchool) return false;
+      if (source === 'individual' && isSchool) return false;
+    }
+    if (statusFilter && statusFilter !== 'all') {
+      if (statusFilter === 'approved' && row.application_status !== 'approved') return false;
+      if (statusFilter === 'pending' && !['pending', 'slip_issue'].includes(row.application_status)) return false;
+    }
+    if (query) {
+      const fields = [row.name, row.school_name, row.id, ...(kind === 'papers' ? [row.paper, row.paper_title, row.exam] : [])];
+      if (!fields.some(value => String(value || '').toLowerCase().includes(query))) return false;
+    }
+    return true;
+  });
 }
 
 export async function deliveryHistory(year, kind) {

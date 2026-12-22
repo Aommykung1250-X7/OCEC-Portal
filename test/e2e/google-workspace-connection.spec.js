@@ -1,7 +1,21 @@
 import { expect, test } from '@playwright/test';
+import {approveApplicationFixture,createReviewFixture,closeFixtures} from './fixtures.js';
+test.afterAll(closeFixtures);
 
 test('admin can cancel or confirm a Google Workspace disconnect and reconnect', async ({ page }) => {
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/integrations/sheets&testPersona=admin');
+  const record=await createReviewFixture();
+  await approveApplicationFixture(record.id);
+  const status=await (await page.request.get('/api/admin/integrations/status')).json();
+  const round=status.copies.rounds.find(r=>r.id==='bbb-heat-2569');
+  expect(round.total).toBeGreaterThan(0);
+  const check=async()=>{
+    const res=await page.request.post('/api/admin/integrations/sheets/check',{data:{year:round.year,competition:round.short_name,repair:true}});
+    expect(res.ok(),await res.text()).toBeTruthy();
+    return res.json();
+  };
+  expect((await check()).queued).toBeGreaterThan(0);
+  expect((await check()).queued).toBe(0);
   const card = page.locator('.google-drive-connection');
   await expect(card.getByRole('button', { name: 'เชื่อมบัญชี Google ใหม่', exact: true })).toBeEnabled();
   const disconnect = card.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ', exact: true });
@@ -14,6 +28,8 @@ test('admin can cancel or confirm a Google Workspace disconnect and reconnect', 
   await dialog.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ', exact: true }).click();
   await expect(card.getByRole('status')).toContainText('ยกเลิกการเชื่อมต่อแล้ว');
   await expect(disconnect).toHaveCount(0);
+  const offline=await page.request.post('/api/admin/reports/download',{data:{columns:['first','last','school','grade'],mode:'item',name:'offline',format:'csv'}});
+  expect(await offline.text()).toContain(record.firstName);
 
   await page.reload();
   const reconnect = card.getByRole('button', { name: 'เชื่อมบัญชี Google' });

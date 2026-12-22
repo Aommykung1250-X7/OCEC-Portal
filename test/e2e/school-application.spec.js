@@ -172,7 +172,27 @@ test('school application keeps applicant changes across steps and submits the re
   await page.route('**/api/catalog', async (route) => {
     const response = await route.fetch();
     const catalog = await response.json();
-    await route.fulfill({ response, json: { ...catalog, pastPapers: [{ id: 'school-test-paper', group: 'Test Papers', title: 'Test Past Paper', detail: 'Browser fixture', price: 250, active: true }] } });
+    await route.fulfill({
+      response,
+      json: {
+        ...catalog,
+        pastPapers: [{
+          id: 'school-test-paper',
+          competitionId: 'bbb',
+          paperRoundType: 'HEAT',
+          paperYear: 2026,
+          group: 'Test Papers',
+          title: 'Test Past Paper',
+          detail: 'Browser fixture',
+          price: 250,
+          active: true,
+          archived: false,
+        }],
+        pastPaperSaleSettings: [
+          { academicYear: '2026', registrationRoundType: 'HEAT', paperIds: ['school-test-paper'] },
+        ],
+      },
+    });
   });
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
   await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
@@ -213,14 +233,14 @@ test('school application keeps applicant changes across steps and submits the re
   await expect(profiles.nth(1)).toContainText('Grace Applicant');
   await expect(profiles.nth(1)).toContainText('grace@example.test');
 
-  await page.getByRole('button', { name: 'แก้ไขข้อสอบเก่า', exact: true }).click();
+  await page.getByRole('button', { name: 'แก้ไขข้อสอบเก่า', exact: true }).last().click();
   await expect(page.getByText('ผู้เข้าสอบ 2 จาก 2 คน')).toBeVisible();
   await expect(page.locator('.past-paper-option input')).toBeChecked();
   await page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true }).click();
-  await expect(page.locator('.payment-total-grid > div:nth-child(1) strong')).toHaveText('฿250');
+  await expect(page.locator('[data-group-totals-summary]')).toContainText('฿250');
 
   const returnToReview = page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true });
-  await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).click();
+  await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).last().click();
   await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
   await fillApplicationStudent(page, 'New');
   await returnToReview.click();
