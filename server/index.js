@@ -923,8 +923,8 @@ export function buildApp({
 
   const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
   if (existsSync(join(distDir, 'index.html'))) {
-    app.register(fastifyStatic, { root: distDir, prefix: '/', setHeaders(response, path) {
-      if (/[-.][a-zA-Z0-9_-]{8}\.woff2$/.test(path)) response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    app.register(fastifyStatic, { root: distDir, prefix: '/', setHeaders(reply, path) {
+      if (/[-.][a-zA-Z0-9_-]{8}\.woff2$/.test(path)) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
     } });
     app.setNotFoundHandler(async (request, reply) => {
       if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found' });

@@ -130,3 +130,18 @@ test('Railway one-hop trust requires an explicit opt-in and matching public orig
     headers: { 'x-forwarded-for': '192.0.2.44, 198.51.100.8' } });
   assert.equal(result.body, '198.51.100.8');
 });
+
+test('production font preloads serve WOFF2 with immutable caching through Fastify', async (t) => {
+  const { existsSync } = await import('node:fs');
+  if (!existsSync(new URL('../dist/index.html', import.meta.url))) return t.skip('Build the frontend first');
+  const app = fixture(t);
+  const html = await app.inject('/');
+  const fonts = [...html.body.matchAll(/href="(\/assets\/[^"]+\.woff2)"/g)];
+  assert.equal(fonts.length, 2);
+  for (const [, url] of fonts) {
+    const file = await app.inject(url);
+    assert.equal(file.statusCode, 200);
+    assert.equal(file.rawPayload.subarray(0, 4).toString(), 'wOF2');
+    assert.match(file.headers['cache-control'], /immutable/);
+  }
+});
