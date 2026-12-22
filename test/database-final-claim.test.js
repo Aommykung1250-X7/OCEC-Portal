@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { app } from '../server/index.js';
-import { createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, submitIndividualApplication } from '../server/applications.js';
+import { verifyPublicEditAccess, searchPublicEditApplications, updatePublicApplicationProfile, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, submitIndividualApplication } from '../server/applications.js';
 import { getPool } from '../server/db.js';
 import { bindFinalGrantToUser, createFinalVerificationGrant, finalGrantHash, listFinalEligibilityForUser, searchSchoolFinalEligibility } from '../server/finalEligibility.js';
 import { seed } from '../server/seed.js';
@@ -299,6 +299,23 @@ if (!databaseUrl) {
       }, studentSelfId, selfToken);
       assert.equal((await db.query('SELECT owner_user_id FROM applications WHERE id=$1', [selfFinal.id])).rows[0].owner_user_id, studentSelfId);
       assert.equal((await db.query('SELECT owner_user_id FROM applications WHERE id=$1', [schoolBatch.applicationIds[0]])).rows[0].owner_user_id, teacherId);
+
+      // Public edits follow the selected application, even when HEAT and FINAL share a contact.
+      const candidateName = stuSelf.firstNameEn + ' Schooler';
+      await db.query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date+1 WHERE id=$1", [sharedFinalRoundId]);
+      await db.query("UPDATE applications SET status='approved' WHERE id=$1", [selfFinal.id]);
+      const both = await searchPublicEditApplications(candidateName);
+      assert.deepEqual(both.map(a => a.id).sort(), [selfFinal.id, schoolBatch.applicationIds[0]].sort());
+      const finals = await searchPublicEditApplications(candidateName, sharedFinalRoundId);
+      assert.deepEqual(finals.map(a => a.id), [selfFinal.id]);
+      assert.equal(finals[0].exams[0].label, 'TIMO FINAL 2026');
+      const { accessToken } = await verifyPublicEditAccess({ applicationId: selfFinal.id, candidateName, phoneLast4: '4444' });
+      const edit = { ...stuSelf, schoolName: 'Updated Final School', address: {} };
+      await assert.rejects(updatePublicApplicationProfile(schoolBatch.applicationIds[0], edit, { accessToken }), { statusCode: 403 });
+      const saved = await updatePublicApplicationProfile(selfFinal.id, edit, { accessToken });
+      assert.equal(saved.application.school, edit.schoolName);
+      const heat = await db.query('SELECT ap.school_name FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=$1', [schoolBatch.applicationIds[0]]);
+      assert.equal(heat.rows[0].school_name, stuSelf.schoolName);
 
       // 3) Teacher verifies & claims on behalf of Student 2 -> Final belongs to teacher's Google account, Heat stays with teacher
       const proxyToken = await createFinalVerificationGrant({ candidateName: `${stuProxy.firstNameEn} Schooler`, finalRoundId: sharedFinalRoundId, phoneLast4: '4444' });

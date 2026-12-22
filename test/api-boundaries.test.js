@@ -38,8 +38,10 @@ test('public lookup validates input before querying private application data', a
   const requests = [
     ['/api/public/applications/status', {}],
     ['/api/public/applications/status', { name: 'Al' }],
-    ['/api/public/applications/edit-access', { candidateName: 'Alice', phoneLast4: '123' }],
-    ['/api/public/applications/edit-access', { candidateName: 'Alice', phoneLast4: '12AB' }],
+    ['/api/public/applications/edit-search', { candidateName: 'Al' }],
+    ['/api/public/applications/edit-access', { candidateName: 'Alice', phoneLast4: '1234' }],
+    ['/api/public/applications/edit-access', { applicationId: 'f79356cc-d658-4ab1-85ab-2df5ccbc9bd9', candidateName: 'Alice', phoneLast4: '123' }],
+    ['/api/public/applications/edit-access', { applicationId: 'f79356cc-d658-4ab1-85ab-2df5ccbc9bd9', candidateName: 'Alice', phoneLast4: '12AB' }],
   ];
   for (const [url, payload] of requests) {
     const response = await app.inject({ method: 'POST', url, payload });

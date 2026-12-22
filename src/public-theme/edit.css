@@ -176,3 +176,12 @@
     .pc-results-header h1 { overflow-wrap: anywhere; }
   }
 }
+
+.edit-matches { display: grid; gap: 16px; margin-top: 24px; }
+.edit-match, .edit-phone-dialog form { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.edit-match-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.edit-match h2, .edit-phone-dialog h2 { font-size: 1.25rem; font-weight: 700; }
+.edit-match ul { background: #f1f6ff; border-radius: 14px; padding: 14px 18px; display: grid; gap: 8px; }
+.edit-phone-dialog { margin: auto; width: min(440px, 92vw); border: none; border-radius: 24px; padding: 26px; color: #102653; background: white; }
+.edit-phone-dialog::backdrop { background: rgb(12 31 70 / 45%); }
+.edit-phone-dialog input { text-align: center; letter-spacing: .5em; }

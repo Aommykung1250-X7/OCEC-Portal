@@ -42,9 +42,9 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await desktopNav.getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
   await expect(page).toHaveURL('/edit');
   await expect(page.locator('.pc-pearl-page')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'เลือกรูปแบบการสมัคร' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'สมัครด้วยตัวเอง', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เลือกวิธีเข้าถึงใบสมัคร' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'เข้าผ่านบัญชี Google', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true })).toBeVisible();
   await expect(desktopNav.getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
   await expect(desktopNav.getByRole('button', { name: 'ตรวจสอบสถานะ' })).not.toHaveAttribute('aria-current', 'page');
   await expectNoHorizontalOverflow(page);
@@ -86,7 +86,7 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
 
   await mobileNav.getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
   await expect(page).toHaveURL('/edit');
-  await expect(page.getByRole('heading', { name: 'เลือกรูปแบบการสมัคร' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เลือกวิธีเข้าถึงใบสมัคร' })).toBeVisible();
   await expect(mobileNav.getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
   await expectNoHorizontalOverflow(page);
 });
@@ -113,7 +113,7 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
 
   // Open detail and return
   await page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
-  await page.getByRole('button', { name: 'สมัครด้วยตัวเอง', exact: true }).click();
+  await page.getByRole('button', { name: 'เข้าผ่านบัญชี Google', exact: true }).click();
   await expect(page).toHaveURL('/applications');
   await applicationCard.getByRole('button', { name: 'ดูรายละเอียด' }).click();
   await expect(page).toHaveURL(`/applications/${fixture.id}`);
@@ -141,7 +141,7 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
   // Signing in from the self-application edit path returns to the application list.
   await page.context().clearCookies();
   await page.goto('/edit');
-  await page.getByRole('button', { name: 'สมัครด้วยตัวเอง', exact: true }).click();
+  await page.getByRole('button', { name: 'เข้าผ่านบัญชี Google', exact: true }).click();
   await expect(page).toHaveURL('/applications');
   await expect(applicationCard).toHaveCount(0);
   await page.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google', exact: true }).click();
@@ -159,7 +159,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/applications/${approvedFixture.heatApplicationId}/edit`);
   await expect(page.locator('.pc-pearl-page')).toBeVisible();
-  await expect(page.getByText('กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร')).toBeVisible();
+  await expect(page.getByText('กรุณาเลือกวิธีเข้าถึงใบสมัคร')).toBeVisible();
   await expect(page.locator('.user-edit-application-page')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
 
@@ -185,32 +185,15 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
   // Verify page starts with disabled submit button until fields are valid
   await page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
   await expect(page).toHaveURL('/edit');
-  await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
+  await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
   await expect(page).toHaveURL(/\/edit\/verify$/);
-  const verifySubmit = page.getByRole('button', { name: 'ยืนยันตัวตนและค้นหาใบสมัคร' });
-  await expect(verifySubmit).toBeDisabled();
-
-  // Wrong verification fails clearly and stays on /edit/verify
-  await page.getByLabel('ชื่อภาษาอังกฤษตามใบสมัคร').fill(pendingFixture.name);
-  await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('0000');
-  await expect(verifySubmit).toBeEnabled();
-  await verifySubmit.click();
-  await expect(page).toHaveURL(/\/edit\/verify$/);
-  await expect(page.getByRole('alert')).toBeVisible();
-
-  // Pending application verifies into read-only grouped edit page with edit menu active
-  await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
-  await verifySubmit.click();
-  await expect(page).toHaveURL(`/applications/${pendingFixture.id}/edit`);
-  await expect(page.locator('.pc-pearl-page')).toBeVisible();
-  await expect(page.locator('.user-edit-application-page')).toContainText(pendingFixture.name);
-  await expect(page.locator('.notice-amber')).toContainText('ขณะนี้ไม่สามารถแก้ไขใบสมัครนี้ได้');
-  await expect(page.getByRole('heading', { name: 'ข้อมูลผู้เข้าสอบ' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'ข้อมูลติดต่อ' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'ที่อยู่จัดส่งเอกสาร' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'ข้อมูลที่ไม่สามารถแก้ไขหลังอนุมัติ' })).toBeVisible();
-  await expect(page.getByLabel('โรงเรียน')).toBeDisabled();
-  await expect(page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
+  const search = page.getByRole('button', { name: 'ค้นหาใบสมัคร' });
+  await expect(search).toBeDisabled();
+  await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(pendingFixture.name);
+  await search.click();
+  await expect(page.locator('.edit-match')).toContainText('รออนุมัติ');
+  await expect(page.getByRole('button', { name: 'แก้ไขข้อมูล' })).toHaveCount(0);
+  await expect(page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย')).not.toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   // Approved application within edit window can be edited and saved on mobile, keeping edit menu active
@@ -218,11 +201,20 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
-    await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
+    await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
     await expect(page).toHaveURL(/\/edit\/verify$/);
-    await page.getByLabel('ชื่อภาษาอังกฤษตามใบสมัคร').fill(approvedFixture.name);
+    await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);
+    await expect(page.locator('#edit-rounds option[value="BBB HEAT 2026"]')).toHaveCount(1);
+    await page.getByLabel('รายการสอบ', { exact: true }).fill('BBB HEAT 2026');
+    await search.click();
+    await expect(page.locator('.edit-match')).toContainText('BBB HEAT 2026');
+    await page.getByRole('button', { name: 'แก้ไขข้อมูล' }).click();
+    await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('0000');
+    await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    await expect(page).toHaveURL('/edit/verify');
     await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
-    await page.getByRole('button', { name: 'ยืนยันตัวตนและค้นหาใบสมัคร' }).click();
+    await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
     await expect(page.locator('.user-edit-application-page')).toContainText(approvedFixture.name);
     await expect(page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
@@ -237,10 +229,15 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
 
     // Re-verify to prove the saved change persisted in PostgreSQL
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
-    await page.getByRole('button', { name: 'สมัครแบบกลุ่ม', exact: true }).click();
-    await page.getByLabel('ชื่อภาษาอังกฤษตามใบสมัคร').fill(approvedFixture.name);
+    await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
+    await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);
+    await expect(page.locator('#edit-rounds option[value="BBB HEAT 2026"]')).toHaveCount(1);
+    await page.getByLabel('รายการสอบ', { exact: true }).fill('BBB HEAT 2026');
+    await search.click();
+    await expect(page.locator('.edit-match')).toContainText('BBB HEAT 2026');
+    await page.getByRole('button', { name: 'แก้ไขข้อมูล' }).click();
     await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
-    await page.getByRole('button', { name: 'ยืนยันตัวตนและค้นหาใบสมัคร' }).click();
+    await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
     await expect(page.getByLabel('โรงเรียน')).toHaveValue(updatedSchool);
     await expectNoHorizontalOverflow(page);
@@ -353,7 +350,7 @@ test('tapping mobile bottom nav from Home to all 3 destinations and Results to E
 
     await mobileNav.getByRole('button', { name: 'แก้ไขใบสมัคร' }).tap();
     await expect(page).toHaveURL('/edit');
-    await expect(page.getByRole('heading', { name: 'เลือกรูปแบบการสมัคร' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'เลือกวิธีเข้าถึงใบสมัคร' })).toBeVisible();
     await expectPersistentFrameOneNav('แก้ไขใบสมัคร');
 
     // 4) Compare with Results -> Edit (/results -> /edit)
@@ -442,7 +439,7 @@ test('mobile bottom nav stays visible immediately on route change and Back/Forwa
 
   await page.getByRole('button', { name: 'ดำเนินการแก้ไข' }).click();
   await expect(page).toHaveURL('/edit');
-  await expect(page.getByRole('heading', { name: 'เลือกรูปแบบการสมัคร' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เลือกวิธีเข้าถึงใบสมัคร' })).toBeVisible();
   await expectNavVisibleInViewport();
   await expect(mobileNav.getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
 

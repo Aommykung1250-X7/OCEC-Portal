@@ -1641,18 +1641,22 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
 
 async function updateApplicationProfile(applicationId, input, { ownerId = null, publicIdentity = null } = {}) {
   return transaction(async (client) => {
-    const found = await client.query(`SELECT a.id AS application_id,a.applicant_id,a.owner_user_id,a.school_batch_id,a.status,
+    const found = await client.query(`SELECT a.id AS application_id,a.applicant_id,a.owner_user_id,a.school_batch_id,a.status,a.version,
       ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,ap.date_of_birth,ap.school_name,ap.contact_email,ap.contact_phone,ap.address
-      FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=$1 FOR UPDATE OF a,ap`, [applicationId]);
+      FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=$1 AND a.deleted_at IS NULL FOR UPDATE OF a,ap`, [applicationId]);
     if (!found.rowCount) throw invalid('Application not found', 404);
     const target = found.rows[0];
     if (ownerId && target.owner_user_id !== ownerId) throw invalid('You do not have permission to edit this application', 403);
     if (publicIdentity) {
-      const storedName = normalize([target.first_name_en, target.middle_name_en, target.last_name_en].filter(Boolean).join(' '));
-      const storedLastFour = String(target.contact_phone || '').replace(/\D/g, '').slice(-4);
-      if (normalize(publicIdentity.candidateName) !== storedName || String(publicIdentity.phoneLast4 || '') !== storedLastFour) {
-        throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
-      }
+      const grant = await client.query(`SELECT 1 FROM public_edit_access
+        WHERE application_id=$1 AND token_hash=$2 AND application_version=$3 AND expires_at>clock_timestamp()`,
+      [applicationId, hashToken(publicIdentity.accessToken || ''), target.version]);
+      if (!grant.rowCount) throw invalid('สิทธิ์แก้ไขหมดอายุหรือข้อมูลมีการเปลี่ยนแปลง กรุณายืนยันตัวตนใหม่', 403);
+    }
+    async function withPublicView(updated) {
+      if (!publicIdentity) return updated;
+      const [app] = await queryApplications({ applicationId, client });
+      return { ...updated, application: publicEditApplication(app) };
     }
     if (!ownerId && !publicIdentity) throw invalid('You do not have permission to edit this application', 403);
     if (target.status !== 'approved') throw invalid('Application details can only be edited after approval', 409);
@@ -1692,11 +1696,12 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     if (!isDeepStrictEqual(previousTargetAddress, next.address)) {
       targetChanges.push(['ที่อยู่', JSON.stringify(previousTargetAddress), JSON.stringify(next.address)]);
     }
-    if (!targetChanges.length) return { id: applicationId, status: 'approved', editDeadline: deadline.rows[0].edit_deadline };
+    if (!targetChanges.length) return withPublicView({ id: applicationId, status: 'approved', editDeadline: deadline.rows[0].edit_deadline });
 
     await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
       contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
     const updated = await client.query('UPDATE applications SET version=version+1 WHERE id=$1 RETURNING version', [applicationId]);
+    if (publicIdentity) await client.query('UPDATE public_edit_access SET application_version=$2 WHERE application_id=$1', [applicationId, updated.rows[0].version]);
     for (const duplicateUpdate of duplicateUpdates) {
       await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateUpdate.key, duplicateUpdate.itemId]);
     }
@@ -1707,7 +1712,7 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     for (const item of items.rows) {
       await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${updated.rows[0].version}`);
     }
-    return { id: applicationId, status: 'approved', version: updated.rows[0].version, editDeadline: deadline.rows[0].edit_deadline };
+    return withPublicView({ id: applicationId, status: 'approved', version: updated.rows[0].version, editDeadline: deadline.rows[0].edit_deadline });
   });
 }
 
@@ -1938,8 +1943,8 @@ export async function deleteAdminApplication(applicationId, adminId, reason = ''
   });
 }
 
-async function queryApplications({ userId = null, excludeDrafts = false, applicationId = null } = {}) {
-  const result = await getPool().query(`SELECT a.id AS application_id, a.source, a.status AS application_status, a.submitted_at,
+async function queryApplications({ userId = null, excludeDrafts = false, applicationId = null, client = getPool() } = {}) {
+  const result = await client.query(`SELECT a.id AS application_id, a.source, a.status AS application_status, a.submitted_at,
       a.approved_at, a.school_batch_id, a.registration_total_satang, a.paper_total_satang, a.non_refundable_adjustment_satang, a.total_satang,
       a.source_heat_application_id, a.marketing_consent, a.review_note, edit_rule.edit_deadline, edit_rule.editable AS edit_window_open,
       edit_history.change_history,
@@ -2007,10 +2012,10 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
     LEFT JOIN LATERAL (SELECT min(r2.edit_close_date) AS edit_deadline,
       bool_and(r2.edit_close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r2.edit_close_date) AS editable
       FROM application_items ai2 JOIN exam_rounds r2 ON r2.id=ai2.exam_round_id WHERE ai2.application_id=a.id) edit_rule ON true
-    LEFT JOIN LATERAL (SELECT coalesce(json_agg(json_build_object('id',al.id,'editor',coalesce(u.display_name,'ผู้ดูแลระบบ'),
+    LEFT JOIN LATERAL (SELECT coalesce(json_agg(json_build_object('id',al.id,'editor',CASE WHEN al.action='edit_profile_public' THEN 'ผู้สมัคร (ยืนยันเบอร์โทรศัพท์)' ELSE coalesce(u.display_name,'ผู้ดูแลระบบ') END,
       'at',al.created_at,'changes',al.after_data->'changes') ORDER BY al.created_at DESC),'[]'::json) AS change_history
       FROM audit_logs al LEFT JOIN users u ON u.id=al.actor_user_id
-      WHERE al.entity_type='application' AND al.entity_id=a.id::text AND al.action IN ('edit_profile','admin_edit')) edit_history ON true
+      WHERE al.entity_type='application' AND al.entity_id=a.id::text AND al.action IN ('edit_profile','edit_profile_public','admin_edit')) edit_history ON true
     WHERE ${ACCOUNT_APPLICATION_ACCESS_SQL}
       AND (NOT $2::boolean OR a.status <> 'draft')
       AND ($3::uuid IS NULL OR a.id=$3)
@@ -2265,13 +2270,84 @@ function publicEditApplication(application) {
   };
 }
 
+const editYear = `CASE WHEN r.year ~ '^[0-9]{4}$' THEN
+  CASE WHEN r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END ELSE r.year END`;
+const editRoundLabel = `concat_ws(' ', c.short_name,
+  CASE r.round_type WHEN 'HEAT' THEN 'HEAT' WHEN 'FINAL' THEN 'FINAL' ELSE 'FINAL X' END,
+  ${editYear})`;
+
+export async function listPublicEditRounds() {
+  const result = await getPool().query(`SELECT r.id, ${editRoundLabel} AS label
+    FROM exam_rounds r JOIN competitions c ON c.id=r.competition_id
+    WHERE EXISTS (SELECT 1 FROM application_items ai JOIN applications a ON a.id=ai.application_id
+      WHERE ai.exam_round_id=r.id AND a.deleted_at IS NULL AND a.status <> 'draft')
+    ORDER BY ${editYear} DESC, label`);
+  return result.rows;
+}
+
+export async function searchPublicEditApplications(candidateName, roundId) {
+  const name = normalize(candidateName);
+  if (!name.includes(' ')) throw invalid('กรุณากรอกชื่อและนามสกุลภาษาอังกฤษให้ครบ');
+  // Filter applications, not individual items. Keep every exam on a matching application.
+  const result = await getPool().query(`SELECT a.id, a.status,
+      concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate,
+      json_agg(json_build_object('label',${editRoundLabel},'grade',g.label) ORDER BY c.short_name,r.id) AS exams,
+      min(r.edit_close_date)::text AS "editDeadline",
+      a.status='approved' AND bool_and(r.edit_close_date IS NOT NULL AND
+        (now() AT TIME ZONE 'Asia/Bangkok')::date <= r.edit_close_date) AS "canEdit"
+    FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
+    JOIN application_items ai ON ai.application_id=a.id JOIN exam_rounds r ON r.id=ai.exam_round_id
+    JOIN competitions c ON c.id=r.competition_id JOIN grade_catalog g ON g.id=ai.grade_id
+    WHERE a.status <> 'draft' AND a.deleted_at IS NULL
+      AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g'))=$1
+    GROUP BY a.id,ap.id HAVING $2::text IS NULL OR bool_or(r.id=$2)
+    ORDER BY a.submitted_at DESC LIMIT 100`, [name, roundId || null]);
+  return result.rows.map(row => ({ ...row, status: publicApplicationStatus(row.status) }));
+}
+
+export async function verifyPublicEditAccess({ applicationId, candidateName, phoneLast4 }) {
+  const result = await transaction(async client => {
+    // Serialize attempts across all clients. Return failed attempts so the transaction commits them.
+    const { rows: [row] } = await client.query(`SELECT a.version,ap.contact_phone,
+      concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate
+      FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
+      WHERE a.id=$1 AND a.deleted_at IS NULL AND a.status='approved' FOR UPDATE OF a,ap`, [applicationId]);
+    if (!row || normalize(row.candidate) !== normalize(candidateName)) return null;
+    const { rows: [state] } = await client.query(`SELECT blocked_until > now() AS blocked,
+      ARRAY(SELECT t FROM unnest(failures) t WHERE t > now()-interval '15 minutes') AS recent
+      FROM public_edit_access WHERE application_id=$1`, [applicationId]);
+    if (state?.blocked) return { blocked: true };
+    if (!/^\d{4}$/.test(phoneLast4) || row.contact_phone.replace(/\D/g, '').slice(-4) !== phoneLast4) {
+      const recent = state?.recent || [];
+      const blocked = recent.length >= 4;
+      await client.query(`INSERT INTO public_edit_access(application_id,failures,blocked_until)
+        VALUES ($1,array_append($2::timestamptz[],now()),CASE WHEN $3 THEN now()+interval '15 minutes' END)
+        ON CONFLICT(application_id) DO UPDATE SET failures=excluded.failures,blocked_until=excluded.blocked_until`,
+      [applicationId, recent, blocked]);
+      return { blocked };
+    }
+    const [app] = await queryApplications({ applicationId, client });
+    if (!app?.canEdit) throw invalid('ใบสมัครนี้ยังไม่เปิดให้แก้ไขหรือพ้นกำหนดแล้ว', 409);
+    const accessToken = randomBytes(32).toString('hex');
+    const grant = await client.query(`INSERT INTO public_edit_access(application_id,token_hash,application_version,expires_at)
+      VALUES ($1,$2,$3,now()+interval '15 minutes')
+      ON CONFLICT(application_id) DO UPDATE SET failures='{}',blocked_until=NULL,token_hash=excluded.token_hash,
+        application_version=excluded.application_version,expires_at=excluded.expires_at RETURNING expires_at`,
+    [applicationId, hashToken(accessToken), row.version]);
+    return { application: publicEditApplication(app), accessToken, expiresAt: grant.rows[0].expires_at };
+  });
+  if (result?.blocked) throw invalid('ยืนยันไม่สำเร็จ 5 ครั้ง กรุณารอ 15 นาทีแล้วลองใหม่', 429);
+  if (!result?.application) throw invalid('ข้อมูลไม่ตรงกับใบสมัคร กรุณาตรวจสอบเลขท้ายเบอร์โทรศัพท์', 403);
+  return result;
+}
+
 export async function getPublicApplicationForEdit(candidateName, phoneLast4, applicationId = null) {
   const normalizedName = normalize(candidateName);
   const normalizedLastFour = String(phoneLast4 || '');
   if (normalizedName.length < 3 || !/^\d{4}$/.test(normalizedLastFour)) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
   const matched = await getPool().query(`SELECT a.id
     FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
-    WHERE a.status <> 'draft'
+    WHERE a.status <> 'draft' AND a.deleted_at IS NULL
       AND ($3::uuid IS NULL OR a.id=$3)
       AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g'))=$1
       AND right(regexp_replace(ap.contact_phone,'[^0-9]','','g'),4)=$2

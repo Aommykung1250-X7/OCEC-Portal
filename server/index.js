@@ -37,7 +37,7 @@ import {
   updatePastPaper,
 } from './catalog.js';
 import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './auth.js';
-import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
+import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, listPublicEditRounds, searchPublicEditApplications, verifyPublicEditAccess, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
 import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
@@ -326,11 +326,19 @@ export function buildApp({
   app.post('/api/public/applications/status', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('status', 120), schema: { body: {
     type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 3, maxLength: 255 } },
   } } }, async (request) => ({ applications: await searchPublicApplicationStatuses(request.body.name) }));
+  app.get('/api/public/applications/edit-rounds', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('edit-rounds', 120) },
+    async () => ({ rounds: await listPublicEditRounds() }));
+  app.post('/api/public/applications/edit-search', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('edit-search', 120, 30), schema: { body: {
+    type: 'object', additionalProperties: false, required: ['candidateName'], properties: {
+      candidateName: { type: 'string', minLength: 3, maxLength: 255 }, roundId: { type: 'string', maxLength: 255 },
+    },
+  } } }, async request => ({ applications: await searchPublicEditApplications(request.body.candidateName, request.body.roundId) }));
   app.post('/api/public/applications/edit-access', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('edit', 120, 12), schema: { body: {
-    type: 'object', additionalProperties: false, required: ['candidateName','phoneLast4'], properties: {
+    type: 'object', additionalProperties: false, required: ['applicationId','candidateName','phoneLast4'], properties: {
+      applicationId: { type: 'string', format: 'uuid' },
       candidateName: { type: 'string', minLength: 3, maxLength: 255 }, phoneLast4: { type: 'string', pattern: '^\\d{4}$' },
     },
-  } } }, async (request) => ({ application: await getPublicApplicationForEdit(request.body.candidateName, request.body.phoneLast4) }));
+  } } }, async (request) => verifyPublicEditAccess(request.body));
 
   app.get('/api/catalog', async (_request, reply) => {
     const catalog = await loadPublicCatalog();
@@ -805,8 +813,8 @@ export function buildApp({
   app.patch('/api/public/applications/:id/profile', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('edit-save', 120, 30), schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['identity','profile'], properties: {
-      identity: { type: 'object', additionalProperties: false, required: ['candidateName','phoneLast4'], properties: {
-        candidateName: { type: 'string', minLength: 3, maxLength: 255 }, phoneLast4: { type: 'string', pattern: '^\\d{4}$' },
+      identity: { type: 'object', additionalProperties: false, required: ['accessToken'], properties: {
+        accessToken: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       } },
       profile: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
@@ -817,10 +825,7 @@ export function buildApp({
     } },
   } }, async (request) => {
     const { identity, profile } = request.body;
-    const updated = await updatePublicApplicationProfile(request.params.id, profile, identity);
-    const candidateName = [profile.firstNameEn, profile.middleNameEn, profile.lastNameEn].filter(Boolean).join(' ');
-    const phoneLast4 = String(profile.contactPhone || '').replace(/\D/g, '').slice(-4);
-    const application = await getPublicApplicationForEdit(candidateName, phoneLast4, request.params.id);
+    const { application, ...updated } = await updatePublicApplicationProfile(request.params.id, profile, identity);
     return { updated, application };
   });
 

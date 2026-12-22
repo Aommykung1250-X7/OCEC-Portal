@@ -1,5 +1,5 @@
 import { formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
-import { getExamRoundType } from "../../examUtils.js";
+import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { useEffect, useRef, useState } from "react";
 import { Field, Icon, StatusBadge } from "../../components/ui/index.jsx";
 import { StatusCardsSkeleton } from "../../components/ui/Skeleton.jsx";
@@ -281,14 +281,14 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
 export function EditMethodPage({ navigate }) {
   const methods = [
     {
-      label: "สมัครด้วยตัวเอง",
+      label: "เข้าผ่านบัญชี Google",
       description: "เปิดใบสมัครของฉัน แล้วเลือกดูรายละเอียดของใบสมัครที่ต้องการแก้ไข",
       icon: "file",
       page: "applications",
     },
     {
-      label: "สมัครแบบกลุ่ม",
-      description: "ยืนยันตัวตนด้วยชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายตามใบสมัคร",
+      label: "ค้นหาด้วยชื่อผู้สมัคร",
+      description: "ค้นหาได้ทั้งรายบุคคลและแบบกลุ่ม ใช้เลขท้ายเบอร์โทรศัพท์ 4 หลักเมื่อต้องการแก้ไข",
       icon: "users",
       page: "edit-verify",
     },
@@ -299,7 +299,7 @@ export function EditMethodPage({ navigate }) {
       <div className="pc-results-container">
         <header className="pc-results-header">
           <p className="pc-results-eyebrow">แก้ไขใบสมัคร</p>
-          <h1>เลือกรูปแบบการสมัคร</h1>
+          <h1>เลือกวิธีเข้าถึงใบสมัคร</h1>
         </header>
         <div className="grid gap-3">
           {methods.map(({ label, description, icon, page }) => (
@@ -320,40 +320,87 @@ export function EditMethodPage({ navigate }) {
   );
 }
 
+async function editRequest(path, body) {
+  const response = await fetch("/api/public/applications/edit-" + path, body ? {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  } : {});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "ไม่สามารถดำเนินการได้ กรุณาลองใหม่");
+  return data;
+}
+
+function previewExams(app) {
+  return app.competitions?.length
+    ? app.competitions.map(item => ({ label: statusExamLabel({ ...app, competitions: [item] }), grade: item.grade }))
+    : [{ label: app.exam, grade: app.grade }];
+}
+
 export function EditVerifyPage({ applications, onVerified, navigate, backendEnabled }) {
+  const [rounds, setRounds] = useState([]);
+  const [round, setRound] = useState("");
   const [name, setName] = useState("");
+  const [results, setResults] = useState(null);
+  const [selected, setSelected] = useState(null);
   const [lastFour, setLastFour] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const dialog = useRef(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    if (backendEnabled) {
+      editRequest("rounds").then(data => setRounds(data.rounds))
+        .catch(() => setError("โหลดรายการสอบไม่ได้ ค้นหาด้วยชื่อได้ทุกรายการสอบ"));
+    } else {
+      setRounds([...new Set(applications.flatMap(previewExams).map(e => e.label))].map(label => ({ id: label, label })));
+    }
+    return () => { mounted.current = false; };
+  }, [backendEnabled, applications]);
 
-  const canSubmit = !busy && name.trim().length >= 3 && lastFour.length === 4;
-
-  async function verify(event) {
+  const candidateName = name.trim().replace(/\s+/g, " ");
+  const chosenRound = rounds.find(item => item.label.toLowerCase() === round.trim().toLowerCase());
+  async function search(event) {
     event.preventDefault();
-    const trimmedName = name.trim();
-    if (trimmedName.length < 3 || lastFour.length !== 4) {
-      setError("กรุณากรอกชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร และหมายเลขโทรศัพท์ 4 หลักท้ายให้ครบถ้วน");
+    if (busy) return;
+    if (round.trim() && round.trim() !== "ทุกรายการสอบ" && !chosenRound) {
+      setError("กรุณาเลือกรายการสอบจากตัวเลือก หรือล้างช่องเพื่อค้นหาทุกรายการสอบ");
       return;
     }
     setBusy(true);
     setError("");
+    setResults(null);
     try {
       if (backendEnabled) {
-        const response = await fetch("/api/public/applications/edit-access", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ candidateName: trimmedName, phoneLast4: lastFour }),
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || "ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อและหมายเลขโทรศัพท์แล้วดำเนินการอีกครั้ง");
-        onVerified(result.application, { candidateName: result.application.candidate, phoneLast4: lastFour });
+        const data = await editRequest("search", { candidateName, roundId: chosenRound?.id });
+        setResults(data.applications);
       } else {
-        const match = applications.find((item) => item.candidate.toLowerCase() === trimmedName.toLowerCase() && item.phoneLast4 === lastFour);
-        if (!match) throw new Error("ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายแล้วดำเนินการอีกครั้ง");
-        onVerified(match, { candidateName: match.candidate, phoneLast4: lastFour });
+        setResults(applications.map(app => ({ ...app, exams: previewExams(app) })).filter(app =>
+          app.candidate.toLowerCase() === candidateName.toLowerCase() &&
+          (!chosenRound || app.exams.some(e => e.label === chosenRound.label))));
       }
-    } catch (requestError) {
-      setError(requestError?.message || "ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อและหมายเลขโทรศัพท์แล้วดำเนินการอีกครั้ง");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(event) {
+    event.preventDefault();
+    if (busy || lastFour.length !== 4) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (backendEnabled) {
+        const data = await editRequest("access", { applicationId: selected.id, candidateName, phoneLast4: lastFour });
+        if (mounted.current) onVerified(data.application, { accessToken: data.accessToken, expiresAt: data.expiresAt });
+      } else {
+        if (selected.phoneLast4 !== lastFour) throw new Error("เลขท้ายเบอร์โทรศัพท์ไม่ตรงกับใบสมัคร");
+        onVerified(selected, { candidateName, phoneLast4: lastFour });
+      }
+    } catch (err) {
+      setError(err.message);
+      setLastFour("");
     } finally {
       setBusy(false);
     }
@@ -364,111 +411,68 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
       <div className="pc-results-container">
         <header className="pc-results-header">
           <p className="pc-results-eyebrow">แก้ไขใบสมัคร</p>
-          <h1>แก้ไขข้อมูลใบสมัคร</h1>
-          <p className="pc-results-lead">
-            ยืนยันตัวตนด้วยข้อมูลตามใบสมัครก่อนเข้าสู่แบบฟอร์มแก้ไขข้อมูลตามสิทธิ์และช่วงเวลาที่กำหนด
-          </p>
+          <h1>ค้นหาด้วยชื่อผู้สมัคร</h1>
+          <p className="pc-results-lead">กรณีสมัครสอบมากกว่า 1 รายการ สามารถเลือกรายการใดรายการหนึ่ง หรือเลือก “ทุกรายการสอบ” เพื่อค้นหาใบสมัครได้</p>
         </header>
-
-        <ol className="pc-edit-steps" aria-label="ขั้นตอนการแก้ไขใบสมัคร">
-          <li className="pc-edit-step is-current" aria-current="step">
-            <span className="pc-edit-step-num">1</span>
-            <span>ยืนยันตัวตน</span>
-          </li>
-          <li className="pc-edit-step">
-            <span className="pc-edit-step-num">2</span>
-            <span>ตรวจสอบและแก้ไขข้อมูล</span>
-          </li>
-          <li className="pc-edit-step">
-            <span className="pc-edit-step-num">3</span>
-            <span>บันทึกการเปลี่ยนแปลง</span>
-          </li>
-        </ol>
-
-        <section className="pc-results-card pc-verify-card verify-card">
-          <div className="pc-service-section-head">
-            <span className="pc-service-section-icon"><Icon name="shield" size={19} /></span>
-            <div>
-              <h2>ยืนยันตัวตนผู้เข้าสอบ</h2>
-              <p>กรอกชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้ายให้ตรงกับข้อมูลในใบสมัคร</p>
-            </div>
-          </div>
-
-          <form className="pc-verify-form" onSubmit={verify} noValidate>
+        <section className="pc-results-card pc-verify-card">
+          <form className="pc-verify-form" onSubmit={search} onChange={() => { setResults(null); setError(""); }}>
             <div className="pc-edit-field-grid">
-              <Field
-                className="pc-service-field"
-                label="ชื่อภาษาอังกฤษตามใบสมัคร"
-                required
-                hint="โปรดระบุชื่อและนามสกุลภาษาอังกฤษให้ตรงกับใบสมัคร"
-              >
-                <input
-                  value={name}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    if (error) setError("");
-                  }}
-                  autoComplete="name"
-                  placeholder="เช่น Nicha Srisawat"
-                  minLength={3}
-                  disabled={busy}
-                  required
-                />
+              <Field className="pc-service-field" label="รายการสอบ">
+                <input type="search" list="edit-rounds" value={round} disabled={busy} onChange={e => setRound(e.target.value)}
+                  placeholder="ทุกรายการสอบ" autoComplete="off" />
+                <datalist id="edit-rounds">
+                  <option value="ทุกรายการสอบ" />
+                  {rounds.map(item => <option value={item.label} key={item.id} />)}
+                </datalist>
               </Field>
-              <Field
-                className="pc-service-field"
-                label="หมายเลขโทรศัพท์ 4 หลักท้าย"
-                required
-                hint="ใช้เลข 4 หลักสุดท้ายของหมายเลขโทรศัพท์ที่ระบุไว้ในใบสมัคร"
-              >
-                <input
-                  inputMode="numeric"
-                  pattern="[0-9]{4}"
-                  maxLength={4}
-                  value={lastFour}
-                  onChange={(event) => {
-                    setLastFour(event.target.value.replace(/\D/g, "").slice(0, 4));
-                    if (error) setError("");
-                  }}
-                  placeholder="••••"
-                  disabled={busy}
-                  required
-                />
+              <Field className="pc-service-field" label="ชื่อ-นามสกุลภาษาอังกฤษ" required>
+                <input value={name} onChange={e => setName(e.target.value)} disabled={busy} required maxLength={255}
+                  placeholder="กรอกชื่อเต็ม รวมชื่อกลาง (ถ้ามี)" autoComplete="name" />
               </Field>
             </div>
-
-            {error ? (
-              <div className="pc-results-error pc-service-alert" role="alert">
-                <Icon name="info" size={16} />
-                <span>{error}</span>
-              </div>
-            ) : null}
-
+            {!selected && error && <p className="pc-results-error" role="alert">{error}</p>}
             <div className="pc-verify-actions">
-              <button
-                type="submit"
-                className="pc-results-submit-btn pc-verify-submit"
-                disabled={!canSubmit}
-                aria-busy={busy}
-              >
-                <Icon name={busy ? "sync" : "shield"} size={17} />
-                <span>{busy ? "กำลังตรวจสอบ…" : "ยืนยันตัวตนและค้นหาใบสมัคร"}</span>
+              <button className="pc-results-submit-btn pc-verify-submit" disabled={busy || !candidateName.includes(" ")}>
+                <Icon name="search" size={17} />ค้นหาใบสมัคร
               </button>
-              <button
-                type="button"
-                className="pc-service-text-btn"
-                onClick={() => navigate("edit-method", "")}
-              >
-                <Icon name="arrow" size={15} className="pc-icon-flip" />
-                <span>เลือกรูปแบบการสมัครอีกครั้ง</span>
-              </button>
+              <button type="button" className="pc-service-text-btn" onClick={() => navigate("edit-method", "")}>กลับไปเลือกวิธีเข้าถึงใบสมัคร</button>
             </div>
           </form>
         </section>
-
-        <p className="pc-results-footnote">
-          ระบบตรวจสอบชื่อและหมายเลขโทรศัพท์ 4 หลักท้ายกับข้อมูลในใบสมัคร พร้อมจำกัดจำนวนครั้งในการลองค้นหาเพื่อความปลอดภัย
-        </p>
+        {busy && !selected && <StatusCardsSkeleton />}
+        <div className="edit-matches" aria-live="polite">
+          {results?.length === 0 && <p>ไม่พบใบสมัคร กรุณาตรวจสอบชื่อเต็มและรายการสอบอีกครั้ง</p>}
+          {results?.map(app => (
+            <article key={app.id} className="pc-results-card edit-match">
+              <div className="edit-match-row"><h2>{app.candidate}</h2><StatusBadge status={app.status} /></div>
+              <ul>{app.exams.map((exam, index) => <li key={index}>{exam.label} · {exam.grade}</li>)}</ul>
+              <div className="edit-match-row">
+                <p>{app.canEdit ? "แก้ไขได้ถึง " + formatThaiDate(app.editDeadline) : app.status === "pending" ? "รออนุมัติใบสมัครก่อนแก้ไข" :
+                  app.status === "rejected" ? "ใบสมัครไม่ได้รับอนุมัติ" : "ยังไม่เปิดให้แก้ไขหรือพ้นกำหนดแล้ว"}</p>
+                {app.canEdit && <button className="pc-results-submit-btn" onClick={() => {
+                  setSelected(app); setLastFour(""); setError(""); dialog.current.showModal();
+                }}>แก้ไขข้อมูล</button>}
+              </div>
+            </article>
+          ))}
+        </div>
+        <dialog ref={dialog} className="edit-phone-dialog" aria-labelledby="verify-title"
+          onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => { setSelected(null); setError(""); setLastFour(""); }}>
+          <form className="pc-verify-form" onSubmit={verify}>
+            <h2 id="verify-title">ยืนยันก่อนแก้ไข</h2>
+            <p>{selected?.candidate} · {selected?.exams.map(e => e.label).join(", ")}</p>
+            <Field className="pc-service-field" label="หมายเลขโทรศัพท์ 4 หลักท้าย" required>
+              <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus
+                value={lastFour} onChange={e => { setLastFour(e.target.value.replace(/\D/g, "")); setError(""); }} disabled={busy} />
+            </Field>
+            <p>ใช้เบอร์ที่ระบุในใบสมัครนี้ เมื่อยืนยันแล้วมีเวลาแก้ไข 15 นาที หากกรอกผิด 5 ครั้งจะต้องรอ 15 นาที</p>
+            {selected && error && <p className="pc-results-error" role="alert">{error}</p>}
+            <div className="pc-verify-actions">
+              <button className="pc-results-submit-btn" disabled={busy || lastFour.length !== 4}>ยืนยันตัวตน</button>
+              <button type="button" className="pc-service-text-btn" disabled={busy} onClick={() => dialog.current.close()}>ยกเลิก</button>
+            </div>
+          </form>
+        </dialog>
       </div>
     </div>
   );

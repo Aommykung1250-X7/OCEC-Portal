@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { getPool } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
+import { verifyPublicEditAccess, listPublicEditRounds, searchPublicEditApplications, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
 import { loadCatalog, saveCatalogSnapshot } from '../server/catalog.js';
 import { app } from '../server/index.js';
 import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } from '../server/integrationQueue.js';
@@ -1086,7 +1086,19 @@ if (!testUrl) {
     };
     const identity = { candidateName: `${original.applicant.firstNameEn} Candidate`, phoneLast4: '5678' };
     await assert.rejects(updatePublicApplicationProfile(draft.id, profile, { ...identity, phoneLast4: '0000' }), (error) => error.statusCode === 403);
-    const updated = await updatePublicApplicationProfile(draft.id, profile, identity);
+    const verify = phoneLast4 => verifyPublicEditAccess({ ...identity, applicationId: draft.id, phoneLast4 });
+    await assert.rejects(updatePublicApplicationProfile(draft.id, profile, identity), { statusCode: 403 });
+    for (let n = 1; n <= 5; n++) await assert.rejects(verify('0000'), { statusCode: n === 5 ? 429 : 403 });
+    await assert.rejects(verify('5678'), { statusCode: 429 });
+    await getPool().query("UPDATE public_edit_access SET blocked_until=now()-interval '1 minute' WHERE application_id=$1", [draft.id]);
+    const { accessToken } = await verify('5678');
+    const other = await createIndividualDraft(candidate('OtherPublic'), ownerId);
+    await assert.rejects(updatePublicApplicationProfile(other.id, profile, { accessToken }), { statusCode: 403 });
+    const updated = await updatePublicApplicationProfile(draft.id, profile, { accessToken });
+    await getPool().query("UPDATE public_edit_access SET expires_at=now()-interval '1 minute' WHERE application_id=$1", [draft.id]);
+    await assert.rejects(updatePublicApplicationProfile(draft.id, profile, { accessToken }), { statusCode: 403 });
+    assert.equal((await getPool().query("SELECT 1 FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1", ['%'+draft.id+'%'])).rowCount, 0);
+    assert.ok((await listAllApplications()).find(a => a.id === draft.id).changeHistory.some(h => h.editor.includes('ผู้สมัคร')));
     assert.equal(updated.status, 'approved');
     const audit = await getPool().query("SELECT count(*)::integer AS n FROM audit_logs WHERE entity_type='application' AND entity_id=$1 AND action='edit_profile_public'", [draft.id]);
     assert.equal(audit.rows[0].n, 1);
@@ -1253,6 +1265,19 @@ if (!testUrl) {
       const application = await createIndividualDraft(input, ownerId);
       await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [application.id]);
       await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=ANY($1::text[])', [roundIds]);
+
+      const name = input.applicant.firstNameEn.toUpperCase() + '   Candidate';
+      const rounds = await listPublicEditRounds();
+      assert.ok(roundIds.every(id => rounds.some(r => r.id === id)));
+      for (const filter of [...roundIds, '']) {
+        const results = await searchPublicEditApplications(name, filter);
+        assert.equal(results.length, 1);
+        assert.deepEqual(results[0].exams.map(e => e.label).sort(), ['BBB HEAT 2026','HKICO HEAT 2026','HKISO HEAT 2026']);
+        assert.deepEqual(Object.keys(results[0]).sort(), ['canEdit','candidate','editDeadline','exams','id','status']);
+        assert.equal(results[0].canEdit, false);
+      }
+      assert.deepEqual(await searchPublicEditApplications(name,'unknown'), []);
+      assert.deepEqual(await searchPublicEditApplications(name.slice(1)), []);
 
       for (const roundId of roundIds) {
         const generated = await generateExamNumbers(roundId, adminId);

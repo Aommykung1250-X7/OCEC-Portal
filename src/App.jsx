@@ -1334,6 +1334,21 @@ function App() {
     navigate("apply-heat");
   }
 
+  useEffect(() => {
+    if (!publicEditApplication) return;
+    if (page !== "edit-application" || activeApplicationId !== publicEditApplication.id) {
+      setPublicEditApplication(null);
+      setPublicEditCredentials(null);
+      return;
+    }
+    if (!publicEditCredentials?.expiresAt) return;
+    const timeout = setTimeout(() => {
+      navigate("edit-verify", "");
+      notify("หมดเวลาแก้ไข กรุณายืนยันตัวตนอีกครั้ง");
+    }, Math.max(0, Date.parse(publicEditCredentials.expiresAt) - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [page, activeApplicationId, publicEditApplication, publicEditCredentials]);
+
   function notify(message) {
     setToast(message);
     setToastSequence((sequence) => sequence + 1);
@@ -2055,13 +2070,12 @@ function App() {
         };
         const response = await fetch(publicAccess ? `/api/public/applications/${encodeURIComponent(id)}/profile` : `/api/applications/${encodeURIComponent(id)}/profile`, {
           method: 'PATCH', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(publicAccess ? { identity: publicCredentials, profile } : profile),
+          body: JSON.stringify(publicAccess ? { identity: { accessToken: publicCredentials.accessToken }, profile } : profile),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "บันทึกการแก้ไขไม่สำเร็จ");
         if (publicAccess) {
-          setPublicEditApplication(result.application);
-          setPublicEditCredentials({ candidateName: result.application.candidate, phoneLast4: result.application.phoneLast4 });
+          setPublicEditApplication(current => current?.id === id ? result.application : current);
           notify("บันทึกการแก้ไขแล้ว โดยสถานะใบสมัครยังคงเดิม");
           return { ok: true };
         }
@@ -2557,11 +2571,11 @@ function App() {
                 </header>
                 <section className="pc-results-empty-card pc-service-gate-card">
                   <span className="pc-results-empty-icon"><Icon name="shield" size={22} /></span>
-                  <strong>กรุณาเลือกรูปแบบการสมัครก่อนแก้ไขใบสมัคร</strong>
-                  <small>เข้าสู่ระบบหากสมัครด้วยตัวเอง หรือยืนยันตัวตนหากสมัครแบบกลุ่ม</small>
+                  <strong>กรุณาเลือกวิธีเข้าถึงใบสมัคร</strong>
+                  <small>เข้าผ่านบัญชี Google หรือค้นหาด้วยชื่อผู้สมัคร</small>
                   <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={() => navigate("edit-method", "")}>
                     <Icon name="shield" size={17} />
-                    <span>เลือกรูปแบบการสมัคร</span>
+                    <span>เลือกวิธีเข้าถึงใบสมัคร</span>
                   </button>
                 </section>
               </div>
