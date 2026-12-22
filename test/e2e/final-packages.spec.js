@@ -49,7 +49,6 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await expect(page.locator('.competition-center-field')).toHaveCount(0);
   await expect(page.locator('.center-poster-preview')).toHaveCount(0);
   await nextApplicationStep(page);
-  await nextApplicationStep(page);
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
   await page.getByLabel('แนบหลักฐานการชำระเงิน',{exact:true}).setInputFiles({name:'slip.png',mimeType:'image/png',buffer:png});
   await page.locator('.confirm-check input').first().check();

@@ -82,7 +82,6 @@ test('school applicant chooses an exam verifies phone then logs in with chosen G
   const examFee = (await selectedFinal.locator('.competition-fee').innerText()).match(/฿[\d,]+/)?.[0];
   expect(examFee).toBe('฿7,900');
   await nextApplicationStep(page);
-  await nextApplicationStep(page);
   await expect(page.locator('.payment-total-grid > div:nth-child(2) strong')).toHaveText(examFee);
 
   const submission = {
@@ -210,7 +209,6 @@ test('Final form allows choosing a new destination grade when original grade is 
   await gradeSelect.selectOption('PRIMARY 2');
 
   await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
-  await nextApplicationStep(page);
   await nextApplicationStep(page);
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'certificate.png', mimeType: 'image/png', buffer: png });
