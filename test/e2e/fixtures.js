@@ -91,7 +91,7 @@ export async function createReviewFixture({ mimeType = 'image/png', source = 'se
   const isPdf = mimeType === 'application/pdf';
   const fileName = isPdf ? 'review.pdf' : 'review.png';
   const contentBytes = isPdf
-    ? Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'ascii')
+    ? reviewPdf()
     : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const slip = await pool.query(`INSERT INTO payment_slips(payment_id,file_name,mime_type,content_bytes,version) VALUES($1,$2,$3,$4,1) RETURNING id,version`, [payment.rows[0].id, fileName, mimeType, contentBytes]);
   return { id: application.rows[0].id, name: `${firstName} Student`, firstName, schoolName, email: `review-${suffix}@example.test`, paymentId: payment.rows[0].id, slipId: slip.rows[0].id, slipVersion: slip.rows[0].version };
@@ -190,4 +190,20 @@ export async function replacementTokenFor(email) {
   const link = body.match(/https?:\/\/\S*slip-replacement\?token=\S+/)?.[0];
   if (!link) throw new Error('Replacement email has no token URL');
   return new URL(link).searchParams.get('token');
+}
+
+// Two actual pages with a dark rectangle, so a blank canvas cannot pass.
+function reviewPdf() {
+  const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> /Contents 5 0 R >>';
+  const content = '0 g 20 20 160 260 re f';
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>', page, page,
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`];
+  let pdf = '%PDF-1.4\n';
+  let table = 'xref\n0 6\n0000000000 65535 f \n';
+  objects.forEach((value, index) => {
+    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
+    pdf += `${index + 1} 0 obj\n${value}\nendobj\n`;
+  });
+  return Buffer.from(pdf + table + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF\n');
 }

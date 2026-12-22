@@ -15,6 +15,10 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await selectApplicationSource(page);
   await expect(page.getByLabel('English First Name')).toBeVisible();
   await page.getByLabel('English First Name').fill('Heat');
+  const catalogRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/catalog');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await catalogRefresh;
+  await expect(page.getByLabel('English First Name')).toHaveValue('Heat');
   await page.getByLabel('English Last Name').fill('Applicant');
   await page.getByLabel('ชื่อ (ภาษาไทย)').fill('ผู้สมัคร');
   await page.getByLabel('นามสกุล (ภาษาไทย)').fill('ทดสอบ');
@@ -149,7 +153,9 @@ test('self applicant continues only with the Heat owner Google account and unaut
   // Owner logs in and searches on /results -> clicking "สมัครสอบ Final" opens prefilled form directly
   await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
   const ownerCard = page.locator('.pc-result-individual-card');
+  const reloaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/catalog');
   await ownerCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
+  await reloaded;
   await expect(page).toHaveURL(/\/apply\/final/);
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
   await expect(page.locator('.final-source-banner')).toContainText(fixture.examNumber);

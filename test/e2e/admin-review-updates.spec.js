@@ -105,10 +105,10 @@ test('new individual and school submissions update the open review list and coun
   await expect(page.locator('.review-detail .person h3')).toHaveText(fixture.name);
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
-  const slipViewer = slipDialog.locator('iframe');
+  const slipViewer = slipDialog.locator('canvas:visible');
   await expect(slipViewer).toBeVisible();
-  const slipContents = await slipViewer.getAttribute('src');
-  expect(slipContents).toMatch(/^data:application\/pdf;base64,/);
+  const slipContents = await slipViewer.evaluate(el => el.toDataURL());
+
 
   async function expectReviewState(newCandidates) {
     const names = [fixture.name, ...newCandidates.map(({ applicant }) => `${applicant.firstNameEn} ${applicant.lastNameEn}`)];
@@ -119,7 +119,7 @@ test('new individual and school submissions update the open review list and coun
     }
     await expect(page.locator('.review-detail .person h3')).toHaveText(fixture.name);
     await expect(slipViewer).toBeVisible();
-    await expect(slipViewer).toHaveAttribute('src', slipContents);
+    expect(await slipViewer.evaluate(el => el.toDataURL())).toBe(slipContents);
     expect(slipRequests).toHaveLength(1);
     await expect(search).toHaveValue(schoolName);
   }
@@ -170,7 +170,7 @@ test('admin review table searches past page one and preserves pagination while a
   await rows.filter({ hasText: older.name }).locator('button.who').click();
   await page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${older.name}` }).click();
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${older.name}` });
-  await expect(slipDialog.locator('iframe')).toBeVisible();
+  await expect(slipDialog.locator('canvas:visible')).toBeVisible();
   const initialCount = Number(await pendingBadge.innerText());
 
   await createReviewFixture({ schoolName });
@@ -183,7 +183,7 @@ test('admin review table searches past page one and preserves pagination while a
   await expect(records.locator('.pages')).toContainText('11–13 จาก 13');
   await expect(search).toHaveValue(schoolName);
   await expect(page.locator('.review-detail .person h3')).toHaveText(older.name);
-  await expect(slipDialog.locator('iframe')).toBeVisible();
+  await expect(slipDialog.locator('canvas:visible')).toBeVisible();
 });
 
 test('rejected individual and shared-slip school applications leave pending counts and remain filterable', async ({ page, request }) => {

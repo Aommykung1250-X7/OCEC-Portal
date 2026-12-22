@@ -1,3 +1,4 @@
+import { SlipPdf } from './SlipPdf.jsx';
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Icon } from "../../components/ui/index.jsx";
 
@@ -56,7 +57,7 @@ export function ReviewSlipDialog({ application, amount, fileName, dataUrl, fileT
         {loading ? <div className="review-slip-empty"><Icon name="clock" /><strong>กำลังเปิดสลิป…</strong></div>
           : loadError ? <div className="review-slip-empty"><Icon name="info" /><strong>ไม่สามารถเปิดไฟล์หลักฐานการชำระเงินได้</strong><small>{loadError}</small></div>
             : dataUrl && fileType.startsWith("image/") ? <img className="review-slip-dialog-image h-auto w-auto max-h-[calc(92dvh-105px)] max-w-full object-contain" src={dataUrl} alt={title} />
-              : dataUrl && fileType === "application/pdf" ? <iframe className="review-slip-dialog-pdf h-[calc(92dvh-100px)] w-[min(100%,880px)] rounded-[7px] border-0 bg-white" src={dataUrl} title={title} />
+              : dataUrl && fileType === "application/pdf" ? <SlipPdf key={dataUrl} source={dataUrl} fileName={fileName} />
                 : backendEnabled ? <div className="review-slip-empty"><Icon name="info" /><strong>ไม่พบไฟล์หลักฐานการชำระเงินใน Portal</strong><small>ตรวจสอบข้อมูลไฟล์บน Google Drive หรืออัปโหลดหลักฐานการชำระเงินใหม่</small></div> : <DemoTransferSlip application={application} amount={amount} className="h-[min(78dvh,780px)] w-auto max-w-full object-contain" />}
       </div>
     </dialog>

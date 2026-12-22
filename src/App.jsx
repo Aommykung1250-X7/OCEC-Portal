@@ -936,6 +936,38 @@ function AdminFinalIdsPage({ applications, examCatalog, scope, onScopeChange, on
   </AdminExamImport>;
 }
 
+function googleHealthLabel(status) {
+  if (status?.health === 'reconnect') return 'ต้องเชื่อมบัญชี Google ใหม่';
+  if (status?.health === 'retrying') return 'เชื่อมต่อ Google ไม่สำเร็จ กำลังรอตรวจใหม่';
+  if (status?.health === 'checking') return 'กำลังตรวจสอบการเชื่อมต่อ Google';
+  return 'เชื่อมต่อแล้ว';
+}
+
+function GoogleQueueNotice({ navigate }) {
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const response = await fetch('/api/admin/integrations/status', { cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const { workspace, queue } = await response.json();
+        const pending = queue.counts.filter(job => job.status !== 'completed' && !job.kind.startsWith('bucket.'))
+          .reduce((sum, job) => sum + Number(job.count), 0);
+        const warning = !workspace.connected ? 'ยังไม่ได้เชื่อมบัญชี Google'
+          : workspace.health !== 'healthy' ? googleHealthLabel(workspace)
+          : workspace.missingScopes?.length ? 'สิทธิ์ Google ไม่ครบ' : '';
+        if (active) setNotice([warning, pending ? `งาน Google ค้าง ${pending} งาน` : ''].filter(Boolean).join(' · '));
+      } catch { if (active) setNotice('ตรวจสอบสถานะ Google ไม่สำเร็จ'); }
+    }
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  return notice ? <div className="notice notice-amber" role="status"><span>{notice}</span>
+    <Button variant="outline" onClick={() => navigate('admin-sheets')}>ตรวจสอบ Google Sheets</Button></div> : null;
+}
+
 function GoogleDriveConnectionCard() {
   const confirmAction = useConfirm();
   const [status, setStatus] = useState(null);
@@ -950,7 +982,11 @@ function GoogleDriveConnectionCard() {
       setStatus(result);
     } catch (error) { setMessage(error.message || "อ่านสถานะ Google Drive ไม่สำเร็จ"); }
   }
-  useEffect(() => { refreshStatus(); }, []);
+  useEffect(() => {
+    refreshStatus();
+    const timer = setInterval(refreshStatus, 30000);
+    return () => clearInterval(timer);
+  }, []);
   async function connectGoogle() {
     setBusy(true); setMessage("");
     try {
@@ -1008,7 +1044,7 @@ function GoogleDriveConnectionCard() {
   const missingWorkspaceScopes = (status?.missingScopes || []).filter((scope) => scope.includes("gmail.send") || scope.includes("spreadsheets"));
   const scopeLabels = missingWorkspaceScopes.map((scope) => scope.includes("gmail.send") ? "Gmail API" : "Google Sheets API").filter((label, index, labels) => labels.indexOf(label) === index);
   return <section className="surface sync-demo-control google-drive-connection">
-    <div><span className="sync-demo-icon"><Icon name="upload" /></span><div><strong>บัญชี Google สำหรับ Drive, Gmail และ Sheets</strong><p>{status?.connected ? `เชื่อมต่อแล้ว · ${status.accountEmail}` : status?.configured ? "เชื่อมต่อบัญชีเพื่อใช้งาน" : "การเชื่อมต่อ Google ยังไม่พร้อมใช้งาน"}</p>{status?.connected ? <small>{status.foldersInitialized ? "โฟลเดอร์ Drive พร้อมใช้" : "ยังไม่มีโฟลเดอร์ Drive"}{scopeLabels.length ? ` · ให้สิทธิ์ ${scopeLabels.join(" และ ")} แล้วเชื่อมต่อใหม่` : " · สิทธิ์ Gmail และ Sheets พร้อมใช้งาน"}</small> : null}{message ? <small role="status">{message}</small> : null}</div></div>
+    <div><span className="sync-demo-icon"><Icon name="upload" /></span><div><strong>บัญชี Google สำหรับ Drive, Gmail และ Sheets</strong><p>{status?.connected ? `${googleHealthLabel(status)} · ${status.accountEmail}` : status?.configured ? "เชื่อมต่อบัญชีเพื่อใช้งาน" : "การเชื่อมต่อ Google ยังไม่พร้อมใช้งาน"}</p>{status?.connected ? <small>{status.foldersInitialized ? "โฟลเดอร์ Drive พร้อมใช้" : "ยังไม่มีโฟลเดอร์ Drive"}{scopeLabels.length ? ` · ให้สิทธิ์ ${scopeLabels.join(" และ ")} แล้วเชื่อมต่อใหม่` : " · สิทธิ์ Gmail และ Sheets พร้อมใช้งาน"}</small> : null}{message ? <small role="status">{message}</small> : null}</div></div>
     {status?.connected ? <div className="final-id-row-actions">
       {!status.foldersInitialized ? <Button variant="outline" disabled={busy} onClick={prepareFolders}>{busy ? "กำลังเตรียม…" : "เตรียมโฟลเดอร์ Drive"}</Button> : <span className="schedule-open">Drive พร้อมใช้งาน</span>}
       <Button variant="outline" disabled={busy} onClick={organizePaymentSlips}>{busy ? "กำลังจัดระเบียบสลิป…" : "รวมสลิปเดิมตามปี"}</Button>
@@ -1100,7 +1136,7 @@ function AdminSheetsPage() {
           {(data?.queue?.workbooks || []).length ? <div className="activity-list">{data.queue.workbooks.map((book) => <div className="activity-row" key={book.academic_year}><span className="activity-mark activity-ok"><Icon name="file" size={13} /></span><div><strong>{book.title === `OCEC Applications ${book.academic_year}` ? `OCEC Applications ${formatGregorianCompetitionYear(book.academic_year)}` : book.title}</strong><small>ปีการศึกษา {formatGregorianCompetitionYear(book.academic_year)} · ปรับปรุงล่าสุด {formatTime(book.updated_at)}</small></div><a href={book.spreadsheet_url} target="_blank" rel="noreferrer">เปิด Google Sheets</a></div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีไฟล์ Google Sheets</span></div>}
         </section>
       <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
-        {jobs.length ? <div className="activity-list recent-jobs" role="region" aria-label="รายการดำเนินการล่าสุด" tabIndex={0}>{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => retryJob(job.id)}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
+        {jobs.length ? <div className="activity-list recent-jobs" role="region" aria-label="รายการดำเนินการล่าสุด" tabIndex={0}>{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => { if (!job.manualReviewRequired || window.confirm("ตรวจสอบประวัติที่ปลายทางแล้วว่างานนี้ยังไม่สำเร็จและต้องการลองอีกครั้งหรือไม่")) retryJob(job.id); }}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
       </section>
     </div>
   );
@@ -1285,24 +1321,13 @@ function App() {
     async function loadBackendState() {
       try {
         const [catalogResponse, authResponse] = await Promise.all([
-          fetch('/api/catalog', { signal: controller.signal }),
+          fetch('/api/catalog', { signal: controller.signal, cache: 'no-store' }),
           fetch('/api/auth/me', { signal: controller.signal, credentials: 'same-origin' }),
         ]);
         if (!catalogResponse.ok || !authResponse.ok) throw new Error('Backend unavailable');
         const [catalog, auth] = await Promise.all([catalogResponse.json(), authResponse.json()]);
         if (controller.signal.aborted) return;
-        setExamCatalog(catalog.exams);
-        setProgressionResultsPublished(Boolean(catalog.progressionResultsPublished));
-        setCompetitionCatalog(catalog.competitions || DEFAULT_COMPETITION_CATALOG);
-        setGradeCatalog(catalog.grades.map((grade) => grade.label));
-        setGradeCatalogEntries(catalog.grades);
-        setCenterCatalog(catalog.centers);
-        setCenterPosterVersion(catalog.centerPosterVersion || null);
-        setFinalShirtImages(catalog.finalShirtImages || {});
-        setPastPaperCatalog(catalog.pastPapers);
-        setPaymentAccounts(catalog.paymentAccounts);
-        setCatalogRevision(Number(catalog.revision || 1));
-        setSavedCatalogSnapshot({ exams: catalog.exams, competitions: catalog.competitions || DEFAULT_COMPETITION_CATALOG, grades: catalog.grades.map((grade) => grade.label), centers: catalog.centers, pastPapers: catalog.pastPapers, paymentAccounts: catalog.paymentAccounts });
+        applyLoadedCatalog(catalog);
         setAuthProfile(auth.user);
         setAuthChecked(true);
       } catch (error) {
@@ -1319,6 +1344,43 @@ function App() {
     const timer = window.setTimeout(() => setCalendarDay(getBangkokTodayISO()), millisecondsUntilBangkokMidnight());
     return () => window.clearTimeout(timer);
   }, [calendarDay]);
+  // Refresh public data only. Do not reset account state or remount a live draft on focus.
+  const latestCatalogRequest = useRef(0);
+  const refreshPublicCatalog = useCallback(async (signal) => {
+    const request = ++latestCatalogRequest.current;
+    const response = await fetch('/api/catalog', { cache: 'no-store', signal });
+    if (!response.ok) throw new Error('ตรวจสอบสถานะรอบสอบไม่สำเร็จ กรุณาลองใหม่');
+    const catalog = await response.json();
+    if (!signal?.aborted && request === latestCatalogRequest.current) applyLoadedCatalog(catalog);
+    return catalog;
+  }, []);
+  const lastCatalogPage = useRef(page);
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authChecked || tempInviteToken ||
+        !['home','results','applications','apply-heat','apply-final','final-confirm'].includes(page)) return;
+    let current;
+    let last = 0;
+    function refresh() {
+      if (document.hidden || Date.now() - last < 1000) return;
+      last = Date.now();
+      current?.abort();
+      current = new AbortController();
+      refreshPublicCatalog(current.signal).catch(error => {
+        if (error.name !== 'AbortError') setToast('โหลดรายการสอบล่าสุดไม่สำเร็จ กรุณาลองใหม่');
+      });
+    }
+    if (lastCatalogPage.current !== page) refresh();
+    lastCatalogPage.current = page;
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      latestCatalogRequest.current++;
+      current?.abort();
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [page, authChecked, tempInviteToken, refreshPublicCatalog]);
+
   const demoPublishedResultRows = Object.entries(resultWorkflows).flatMap(([targetId, workflow]) => {
     if (!workflow.published) return [];
     const target = examCatalog.find((exam) => exam.id === targetId);
@@ -2154,6 +2216,13 @@ function App() {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'idempotency-key': attempt.key },
           body: JSON.stringify({ ...body, registrationDraftKey: values.registrationDraftKey }),
         };
+        if (!tempInviteToken) {
+          const latest = await refreshPublicCatalog(AbortSignal.timeout(10000));
+          const open = new Set(latest.exams.filter(exam => exam.lifecycle?.isOpen ?? exam.isOpen).map(exam => exam.id));
+          if (candidates.some(candidate => candidate.items.some(item => !open.has(item.roundId)))) {
+            throw new Error('รายการสอบที่เลือกปิดรับสมัครแล้ว กรุณาตรวจสอบรายการสอบอีกครั้ง ข้อมูลที่กรอกไว้ยังอยู่ในแบบฟอร์ม');
+          }
+        }
         const response = attempt.staged ? await postQueuedRegistration(`${endpoint}/queue`, request) : await fetch(endpoint, request);
         const result = await response.json().catch(() => ({}));
         if (["STAGED_UPLOAD_EXPIRED", "STAGED_UPLOAD_MISSING"].includes(result.code)) {
@@ -2494,9 +2563,9 @@ function App() {
     navigate("apply-final", application.id);
   }
 
-  function prepareVerifiedFinalAccess(choice) {
+  function prepareVerifiedFinalAccess(choice, rounds = examCatalog) {
     const { applicant, item } = choice;
-    const exam = examCatalog.find((round) => round.id === item.roundId);
+    const exam = rounds.find((round) => round.id === item.roundId);
     const grade = gradeCatalogEntries.find((entry) => entry.id === item.gradeId);
     const sourceGradeLabel = item.sourceGradeLabel || grade?.label || "";
     const center = item.centerId === FINAL_ONSITE_CENTER.id
@@ -2537,8 +2606,13 @@ function App() {
     return { heatId: choice.sourceHeatApplicationId, mode: "account", allowedRoundIds: [item.roundId], prefill, ownerId: authProfile?.id };
   }
 
-  function continueVerifiedFinal(choice) {
-    const access = prepareVerifiedFinalAccess(choice);
+  async function continueVerifiedFinal(choice) {
+    let rounds = examCatalog;
+    if (BACKEND_ENABLED) {
+      try { rounds = (await refreshPublicCatalog()).exams; }
+      catch { notify('โหลดรอบสอบล่าสุดไม่สำเร็จ กรุณาลองอีกครั้ง'); return; }
+    }
+    const access = prepareVerifiedFinalAccess(choice, rounds);
     if (!access) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
     setFinalAccess(access);
     setPersona("candidate");
@@ -2596,7 +2670,7 @@ function App() {
         }
         const source = new URLSearchParams(window.location.search).get("registration");
         const registrationSource = source === "self" || source === "school" ? source : "";
-        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}-${getActiveExamYear(examCatalog, "HEAT")}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
         if (BACKEND_ENABLED && tempInviteToken) {
@@ -2711,6 +2785,8 @@ function App() {
       case "admin-home":
       case "admin-review":
         return (
+          <>
+          {BACKEND_ENABLED && page === "admin-home" && <GoogleQueueNotice navigate={navigate} />}
           <AdminHomePage
             expanded={page === "admin-list" || page === "admin-review"}
             activeApplicationId={page === "admin-review" ? activeApplicationId : ""}
@@ -2726,6 +2802,7 @@ function App() {
             notify={notify}
             mutationVersion={reviewMutationVersion}
           />
+          </>
         );
       case "admin-application-edit":
         return loadedAdminEdit?.application

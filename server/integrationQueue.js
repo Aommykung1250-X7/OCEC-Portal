@@ -28,8 +28,10 @@ export async function enqueueIntegrationJob(client, kind, payload, dedupeKey = n
     ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO UPDATE SET
       payload=CASE WHEN integration_jobs.status IN ('pending','failed') AND integration_jobs.attempts < 8
         AND integration_jobs.kind <> 'drive.transfer_upload' THEN excluded.payload ELSE integration_jobs.payload END,
-      status=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8 THEN 'pending' ELSE integration_jobs.status END,
-      next_attempt_at=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8 THEN now() ELSE integration_jobs.next_attempt_at END,
+      status=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8
+        AND coalesce(integration_jobs.last_error,'') NOT LIKE 'GOOGLE_AUTH:%' THEN 'pending' ELSE integration_jobs.status END,
+      next_attempt_at=CASE WHEN integration_jobs.status='failed' AND integration_jobs.attempts < 8
+        AND coalesce(integration_jobs.last_error,'') NOT LIKE 'GOOGLE_AUTH:%' THEN now() ELSE integration_jobs.next_attempt_at END,
       updated_at=now()
     RETURNING id`, [kind, payload, dedupeKey]);
   return result.rows[0]?.id || null;
@@ -76,7 +78,7 @@ export async function integrationQueueStatus() {
   return {
     counts: counts.rows,
     jobs: jobs.rows.map((job) => {
-      const lastError = job.last_error ? String(job.last_error).slice(0, 300) : null;
+      const lastError = job.last_error ? String(job.last_error).replace(/^GOOGLE_AUTH:[a-f0-9]{64}:/, '').slice(0, 300) : null;
       return { ...job, last_error: lastError, manualReviewRequired: Boolean(lastError?.startsWith('MANUAL_REVIEW_REQUIRED:')) };
     }),
     sheets: sheets.rows[0] || { approved_items: 0, synced_items: 0 },

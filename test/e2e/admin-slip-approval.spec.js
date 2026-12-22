@@ -90,7 +90,7 @@ test('admin must open PDF slip document viewer before approving against real API
   });
   expect(prematureApprove.status()).toBe(409);
 
-  // 2) Open the PDF document viewer -> fetches real PDF from API, renders iframe, and enables approval after preview
+  // 2) Open the PDF document viewer -> fetches real PDF from API, renders PDF, and enables approval after preview
   const [pdfLoadResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().includes(`/api/admin/payment-slips/${fixture.slipId}`) && response.request().method() === 'GET'),
     page.getByRole('button', { name: `ขยายดูหลักฐานการชำระเงินของ ${fixture.name}` }).click(),
@@ -100,7 +100,15 @@ test('admin must open PDF slip document viewer before approving against real API
 
   const slipDialog = page.getByRole('dialog', { name: `หลักฐานการชำระเงินของ ${fixture.name}` });
   await expect(slipDialog).toBeVisible();
-  await expect(slipDialog.locator('iframe.review-slip-dialog-pdf')).toBeVisible();
+  const preview = slipDialog.locator('canvas:visible');
+  await expect(preview).toBeVisible();
+  expect(await preview.evaluate(el => [...el.getContext('2d').getImageData(el.width/2, el.height/2, 1, 1).data])).toEqual([0,0,0,255]);
+  await slipDialog.getByRole('button', { name: 'ถัดไป' }).click();
+  await expect(slipDialog.getByText('หน้า 2 / 2')).toBeVisible();
+  await slipDialog.getByRole('button', { name: 'ขยาย PDF' }).click();
+  await expect(slipDialog.getByText('125%')).toBeVisible();
+  await expect(preview).toBeVisible();
+  await expect(slipDialog.getByRole('link', { name: 'ดาวน์โหลด' })).toHaveAttribute('href', /^blob:/);
 
   await expect(slipDialog.getByRole('button', { name: /ยืนยันว่าตรวจ/ })).toHaveCount(0);
   await slipDialog.getByRole('button', { name: 'ปิดหน้าต่าง' }).click();

@@ -1,3 +1,4 @@
+import { SlipPdf } from './SlipPdf.jsx';
 import { useEffect, useState } from 'react';
 import { Check, Copy, History, Info, PencilLine, ReceiptText, Trash2, ZoomIn } from 'lucide-react';
 import { formatCompetitionRoundTitle } from '../../../shared/competitionDisplay.js';
@@ -78,6 +79,8 @@ export function AdminReviewDrawer({
   const [selectedPaymentId, setSelectedPaymentId] = useState('');
   const [zoom, setZoom] = useState(false);
   const [loadedSlip, setLoadedSlip] = useState(null);
+  const [viewedPdf, setViewedPdf] = useState('');
+  const [slipRetry, setSlipRetry] = useState(0);
   const [slipLoading, setSlipLoading] = useState(false);
   const [slipLoadError, setSlipLoadError] = useState('');
   const [mode, setMode] = useState('');
@@ -137,6 +140,7 @@ export function AdminReviewDrawer({
 
   useEffect(() => {
     setLoadedSlip(null);
+    setViewedPdf('');
     setSlipLoading(false);
     setSlipLoadError('');
   }, [selectedSlipKey]);
@@ -201,11 +205,11 @@ export function AdminReviewDrawer({
         }
       });
     return () => { cancelled = true; };
-  }, [selected?.id, selectedPayment?.id, selectedSlipKey, slipMetadata?.url, slipMetadata?.dataUrl, slipMetadata?.type, zoom]);
+  }, [selected?.id, selectedPayment?.id, selectedSlipKey, slipMetadata?.url, slipMetadata?.dataUrl, slipMetadata?.type, zoom, slipRetry]);
 
   const verifiedSlipId = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipId : (slipMetadata?.id || null);
   const verifiedSlipVersion = loadedSlip?.key === selectedSlipKey ? loadedSlip.slipVersion : (Number(slipMetadata?.version) || null);
-  const hasLoadedSlip = !backendEnabled || Boolean(!slipLoadError && selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
+  const hasLoadedSlip = !backendEnabled || Boolean((!isPdfSlip || viewedPdf === selectedSlipKey) && !slipLoadError && selectedSlipDataUrl && loadedSlip?.key === selectedSlipKey && verifiedSlipId && verifiedSlipVersion >= 1);
   const pendingAdditionalPayment = selected?.status === 'confirmed' && selectedPayment?.status === 'pending';
   const canApproveSlip = (selected?.status === 'pending' || pendingAdditionalPayment) && !selected?.slipIssue && hasLoadedSlip;
   const expectedTransferAmount = selectedPayment
@@ -483,7 +487,7 @@ export function AdminReviewDrawer({
             <ZoomIn size={19} aria-hidden="true" />
           </button>
 
-          {slipLoadError ? <p className="issue-note" role="alert">{slipLoadError}</p> : null}
+          {slipLoadError ? <p className="issue-note" role="alert">{slipLoadError} <button type="button" onClick={() => setSlipRetry(n => n + 1)}>ลองใหม่</button></p> : null}
           </section>
 
           {zoom ? (
@@ -496,7 +500,7 @@ export function AdminReviewDrawer({
               {slipLoading ? (
                 <p role="status">กำลังเปิดสลิป…</p>
               ) : slipLoadError ? (
-                <p className="issue-note" role="alert">{slipLoadError}</p>
+                <p className="issue-note" role="alert">{slipLoadError} <button type="button" onClick={() => setSlipRetry(n => n + 1)}>ลองใหม่</button></p>
               ) : selectedSlipDataUrl && selectedSlipType.startsWith('image/') ? (
                 <img
                   className="slip-img"
@@ -504,11 +508,8 @@ export function AdminReviewDrawer({
                   src={selectedSlipDataUrl}
                 />
               ) : selectedSlipDataUrl && isPdfSlip ? (
-                <iframe
-                  className="review-slip-dialog-pdf"
-                  title={`หลักฐานการชำระเงินของ ${selected.candidate}`}
-                  src={selectedSlipDataUrl}
-                />
+                <SlipPdf key={selectedSlipKey} source={selectedSlipDataUrl} fileName={selectedSlipFileName}
+                  onViewed={() => setViewedPdf(selectedSlipKey)} />
               ) : backendEnabled ? (
                 <p>ไม่พบไฟล์หลักฐานการชำระเงินใน Portal · ตรวจสอบข้อมูลไฟล์บน Google Drive</p>
               ) : (

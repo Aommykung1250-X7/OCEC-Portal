@@ -29,6 +29,58 @@ const FOLDER_NAMES = {
 const SHEET_HEADERS = APPLICATION_HEADERS;
 
 let cachedAccess = null;
+const refreshing = new Map();
+let health = null;
+
+function recordHealth(key, state) {
+  health = { key, state, checkedAt: new Date() };
+}
+
+export function googleJobsPaused() {
+  return health?.state === 'reconnect';
+}
+
+const accountKey = email => sha256(email.toLowerCase());
+export function blockedJobPrefix(email) {
+  return 'GOOGLE_AUTH:' + accountKey(email) + ':';
+}
+
+// Only revive work positively identified as blocked before Google accepted it.
+// Keep leases, ambiguous sends, validation failures and completed jobs untouched.
+async function recoverGoogleJobs(client, email) {
+  await client.query(`UPDATE integration_jobs SET status='pending', attempts=0,
+      last_error=NULL, next_attempt_at=now(), updated_at=now()
+    WHERE status='failed' AND starts_with(last_error,$1)
+      AND kind LIKE ANY(ARRAY['gmail.%','sheets.%','drive.%'])`, [blockedJobPrefix(email)]);
+}
+
+export async function checkWorkspaceHealth() {
+  const connection = await getConnection();
+  if (!connection) { health = null; return; }
+  const key = connection.encrypted_refresh_token;
+  // Refresh before the next scheduled probe, even during idle periods.
+  if (cachedAccess?.encryptedRefreshToken === key && cachedAccess.expiresAt <= Date.now() + 15 * 60000) {
+    cachedAccess = null;
+  }
+  try {
+    const profile = await googleRequest(USERINFO_API, { timeoutMs: 10000 });
+    if (profile?.email?.toLowerCase() !== connection.account_email.toLowerCase()) {
+      throw workspaceUnavailable('GOOGLE_WORKSPACE_RECONNECT_REQUIRED', 'ตรวจสอบบัญชี Google อีกครั้ง');
+    }
+    if ((await getConnection())?.encrypted_refresh_token !== key) return;
+    recordHealth(key, 'healthy');
+    await recoverGoogleJobs(getPool(), connection.account_email);
+  } catch (error) {
+    if ((await getConnection())?.encrypted_refresh_token === key) {
+      recordHealth(key, isAuthFailure(error) ? 'reconnect' : 'retrying');
+    }
+  }
+}
+
+function isAuthFailure(error) {
+  return ['GOOGLE_WORKSPACE_RECONNECT_REQUIRED','GOOGLE_WORKSPACE_CREDENTIALS_UNAVAILABLE'].includes(error.code);
+}
+
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const money = (value) => Number(value || 0) / 100;
@@ -111,6 +163,8 @@ export async function googleWorkspaceStatus() {
   return {
     configured: googleWorkspaceConfigured(),
     connected: Boolean(connection),
+    health: !connection ? 'disconnected' : health?.key === connection.encrypted_refresh_token ? health.state : 'checking',
+    checkedAt: connection && health?.key === connection.encrypted_refresh_token ? health.checkedAt : null,
     accountEmail: connection?.account_email || null,
     connectedAt: connection?.connected_at || null,
     foldersInitialized: Boolean(connection?.drive_root_folder_id && connection?.slip_root_folder_id && connection?.certificate_photo_root_folder_id && connection?.spreadsheet_root_folder_id),
@@ -128,6 +182,7 @@ export async function disconnectGoogleWorkspace() {
       WHERE singleton=true AND encrypted_refresh_token <> ''`);
   });
   cachedAccess = null;
+  health = null;
   return googleWorkspaceStatus();
 }
 
@@ -193,7 +248,7 @@ export async function completeGoogleWorkspaceAuthorization(adminUserId, code, st
   const config = integrationConfig();
   const tokens = await postToken({ code, redirect_uri: config.redirectUri, grant_type: 'authorization_code' });
   if (!tokens.access_token) throw new Error('Google did not return an access token');
-  const userResponse = await fetch(USERINFO_API, { headers: { authorization: `Bearer ${tokens.access_token}` } });
+  const userResponse = await fetchWithDeadline(USERINFO_API, { headers: { authorization: `Bearer ${tokens.access_token}` } });
   const profile = await userResponse.json().catch(() => ({}));
   if (!userResponse.ok || !profile.email || profile.email_verified !== true) throw new Error('Google account email could not be verified');
 
@@ -221,9 +276,11 @@ export async function completeGoogleWorkspaceAuthorization(adminUserId, code, st
         account_email=excluded.account_email, encrypted_refresh_token=excluded.encrypted_refresh_token,
         granted_scopes=excluded.granted_scopes, connected_by=excluded.connected_by,
         connected_at=now(), updated_at=now()`, [profile.email, encryptedRefreshToken, scopes, adminUserId]);
+    await recoverGoogleJobs(client, profile.email);
     return encryptedRefreshToken;
   });
   cacheAccess(tokens, encryptedRefreshToken);
+  recordHealth(encryptedRefreshToken, 'healthy');
   return { email: profile.email };
 }
 
@@ -233,6 +290,22 @@ async function accessToken({ timeoutMs = null, client = null } = {}) {
   const encryptedRefreshToken = connection.encrypted_refresh_token;
   if (cachedAccess?.encryptedRefreshToken === encryptedRefreshToken && cachedAccess.expiresAt > Date.now()) return cachedAccess.token;
 
+  if (!refreshing.has(encryptedRefreshToken)) {
+    const pending = refreshAccess(encryptedRefreshToken, timeoutMs)
+      .catch(async error => {
+        if (health?.key !== encryptedRefreshToken && (await getConnection(client))?.encrypted_refresh_token !== encryptedRefreshToken) throw error;
+        if (isAuthFailure(error)) {
+          recordHealth(encryptedRefreshToken, 'reconnect');
+          error.googleAccount = connection.account_email;
+        } else recordHealth(encryptedRefreshToken, 'retrying');
+        throw error;
+      }).finally(() => refreshing.delete(encryptedRefreshToken));
+    refreshing.set(encryptedRefreshToken, pending);
+  }
+  return refreshing.get(encryptedRefreshToken);
+}
+
+async function refreshAccess(encryptedRefreshToken, timeoutMs) {
   let refreshToken;
   try {
     assertConfigured();
@@ -246,20 +319,44 @@ async function accessToken({ timeoutMs = null, client = null } = {}) {
       statusCode: 502, code: 'GOOGLE_WORKSPACE_MISSING_ACCESS_TOKEN',
     });
   }
+  recordHealth(encryptedRefreshToken, 'healthy');
   return cacheAccess(tokens, encryptedRefreshToken);
 }
 
+async function authorizedFetch(url, options) {
+  const { timeoutMs = null, client = null, beforeSend, ...fetchOptions } = options;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await accessToken({ timeoutMs, client });
+    await beforeSend?.();
+    let response;
+    try {
+      response = await fetchWithDeadline(url, {
+        ...fetchOptions,
+        headers: { authorization: `Bearer ${token}`, ...(fetchOptions.body && !(fetchOptions.body instanceof Buffer) ? { 'content-type': 'application/json' } : {}), ...fetchOptions.headers },
+      }, timeoutMs);
+    } catch (error) {
+      if (beforeSend) error.manualReviewRequired = true;
+      throw error;
+    }
+    if (response.status !== 401) return response;
+    if (cachedAccess?.token === token) cachedAccess = null;
+  }
+  const connection = await getConnection(client);
+  const error = workspaceUnavailable('GOOGLE_WORKSPACE_RECONNECT_REQUIRED', 'กรุณาเชื่อมต่อบัญชี Google ใหม่');
+  if (connection) {
+    recordHealth(connection.encrypted_refresh_token, 'reconnect');
+    error.googleAccount = connection.account_email;
+  }
+  throw error;
+}
+
 async function googleRequest(url, options = {}) {
-  const { timeoutMs = null, client = null, ...fetchOptions } = options;
-  const token = await accessToken({ timeoutMs, client });
-  const response = await fetchWithDeadline(url, {
-    ...fetchOptions,
-    headers: { authorization: `Bearer ${token}`, ...(fetchOptions.body && !(fetchOptions.body instanceof Buffer) ? { 'content-type': 'application/json' } : {}), ...fetchOptions.headers },
-  }, timeoutMs);
+  const response = await authorizedFetch(url, options);
   if (!response.ok) {
     const error = new Error(`Google API request failed (${response.status})`);
     error.statusCode = response.status === 404 ? 404 : 502;
     error.googleStatus = response.status;
+    if (options.beforeSend && (response.status >= 500 || response.status === 408)) error.manualReviewRequired = true;
     const retryAfter = response.headers.get('retry-after');
     if (retryAfter) {
       const seconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000);
@@ -570,8 +667,7 @@ export async function organizeExistingGoogleDrivePaymentSlips() {
 
 export async function downloadGoogleDriveFile(fileId, { timeoutMs = null, signal } = {}) {
   if (!fileId) throw Object.assign(new Error('Payment slip is no longer available in Drive'), { statusCode: 404 });
-  const token = await accessToken({ timeoutMs });
-  const response = await fetchWithDeadline(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { signal, headers: { authorization: `Bearer ${token}` } }, timeoutMs);
+  const response = await authorizedFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { signal, timeoutMs });
   if (response.status === 404 || response.status === 410) throw Object.assign(new Error('Payment slip is no longer available in Drive'), { statusCode: 404 });
   if (!response.ok) throw Object.assign(new Error(`Google Drive download failed (${response.status})`), { statusCode: 502 });
   const buffer = Buffer.from(await response.arrayBuffer());
@@ -581,8 +677,7 @@ export async function downloadGoogleDriveFile(fileId, { timeoutMs = null, signal
 
 export async function deleteGoogleDriveFile(fileId, { signal } = {}) {
   if (!fileId) return;
-  const token = await accessToken();
-  const response = await fetchWithDeadline(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { signal, method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  const response = await authorizedFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { signal, method: 'DELETE' });
   if (!response.ok && response.status !== 404) throw new Error(`Google Drive delete failed (${response.status})`);
 }
 
@@ -653,7 +748,7 @@ export async function sendGoogleWorkspaceEmail({ to, subject, text, html, messag
     parts.push('Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textPart);
   }
   const raw = Buffer.from(parts.join('\r\n'), 'utf8').toString('base64url');
-  return workerGoogleRequest(lease)(`${GMAIL_API}/users/me/messages/send`, { method: 'POST', body: JSON.stringify({ raw }) });
+  return workerGoogleRequest(lease)(`${GMAIL_API}/users/me/messages/send`, { beforeSend: lease?.markSending, method: 'POST', body: JSON.stringify({ raw }) });
 }
 
 async function createSpreadsheet(title, firstSheetTitle, sheetsRootId, request = googleRequest) {

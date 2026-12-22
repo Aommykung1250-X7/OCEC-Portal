@@ -9,7 +9,7 @@ import { loadCatalog, saveCatalogSnapshot } from '../server/catalog.js';
 import { app } from '../server/index.js';
 import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } from '../server/integrationQueue.js';
 import { processIntegrationJob } from '../server/integrationWorker.js';
-import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
+import { checkWorkspaceHealth, addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
 import pg from 'pg';
 import { applyFinalIds, generateExamNumbers, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
 
@@ -173,6 +173,7 @@ if (!testUrl) {
     let nextSlipFile = 1;
     let failNextSlipUpload = false;
     let rejectRefresh = false;
+    let refuseNextMail = false;
     Object.assign(process.env, {
       GOOGLE_INTEGRATION_CLIENT_ID: 'mock-workspace-client',
       GOOGLE_INTEGRATION_CLIENT_SECRET: 'mock-workspace-secret',
@@ -248,6 +249,10 @@ if (!testUrl) {
       if (fileId && options.method === 'DELETE') {
         driveFiles.delete(fileId);
         return new Response(null, { status: 204 });
+      }
+      if (target.pathname === '/gmail/v1/users/me/messages/send' && refuseNextMail) {
+        refuseNextMail = false;
+        return new Response(null, { status: 401 });
       }
       if (target.pathname === '/gmail/v1/users/me/messages/send') return Response.json({ id: 'mock-message' });
       throw new Error(`Unexpected mock Google request: ${options.method || 'GET'} ${target.pathname}`);
@@ -370,7 +375,46 @@ if (!testUrl) {
       const expired = await submit();
       assert.equal(expired.statusCode, 503, expired.body);
       assert.match(expired.json().error, /เชื่อมต่อ.*ใหม่/);
+      assert.equal((await googleWorkspaceStatus()).health, 'reconnect');
+      const db = getPool();
+      const mail = JSON.stringify({ to: testEmail, subject: 'Recovery', text: 'QA' });
+      const { rows: [job] } = await db.query(`INSERT INTO integration_jobs(kind,payload,next_attempt_at)
+        VALUES('gmail.send',$1,'2000-01-01') RETURNING id`, [mail]);
+      assert.equal(await processIntegrationJob(), false, 'revoked grants pause Google work');
       rejectRefresh = false;
+      const refreshCount = () => requests.filter(r => r.body?.get?.('grant_type') === 'refresh_token').length;
+      const countBefore = refreshCount();
+      await Promise.all(Array.from({ length: 10 }, () => checkWorkspaceHealth()));
+      assert.equal(refreshCount(), countBefore + 1, 'one token refresh for concurrent probes');
+      refuseNextMail = true;
+      await sendGoogleWorkspaceEmail(JSON.parse(mail));
+      assert.equal(refreshCount(), countBefore + 2, 'one forced refresh after a 401');
+      assert.equal((await googleWorkspaceStatus()).health, 'healthy');
+      rejectRefresh = true;
+      const expiredUrl = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      await completeGoogleWorkspaceAuthorization(adminId, 'expired', expiredUrl.searchParams.get('state'));
+      await processIntegrationJob();
+      const stateOfJob = async () => (await db.query('SELECT status,last_error FROM integration_jobs WHERE id=$1', [job.id])).rows[0];
+      assert.match((await stateOfJob()).last_error, /^GOOGLE_AUTH:/);
+      rejectRefresh = false;
+      const { rows: blocked } = await db.query(`INSERT INTO integration_jobs(kind,payload,status,last_error,attempts)
+        SELECT kind_name,'{}','failed',last_error,8 FROM integration_jobs CROSS JOIN
+          (VALUES ('drive.transfer_upload'),('sheets.sync_item')) AS extra(kind_name)
+        WHERE id=$1 RETURNING id`, [job.id]);
+      const restored = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      await completeGoogleWorkspaceAuthorization(adminId, 'fresh', restored.searchParams.get('state'));
+      assert.equal((await stateOfJob()).status, 'pending');
+      const recoveredJobs = await db.query("DELETE FROM integration_jobs WHERE id=ANY($1) AND status='pending' AND attempts=0", [blocked.map(row => row.id)]);
+      assert.equal(recoveredJobs.rowCount, 2, 'Drive and Sheets are requeued even after eight attempts');
+      await db.query("UPDATE integration_jobs SET next_attempt_at='2000-01-01' WHERE id=$1", [job.id]);
+      await processIntegrationJob();
+      await checkWorkspaceHealth();
+      assert.equal((await stateOfJob()).status, 'completed');
+      await db.query("UPDATE integration_jobs SET status='running',locked_at=now()-interval '1 hour',last_error='GMAIL_IN_FLIGHT',next_attempt_at='2000-01-01' WHERE id=$1", [job.id]);
+      await processIntegrationJob();
+      await checkWorkspaceHealth();
+      assert.match((await stateOfJob()).last_error, /^MANUAL_REVIEW_REQUIRED:/);
+      await db.query('DELETE FROM integration_jobs WHERE id=$1', [job.id]);
       const retry = await submit();
       assert.equal(retry.statusCode, 201, retry.body);
       assert.ok(requests.every(({ url }) => new URL(url).hostname.endsWith('googleapis.com')));

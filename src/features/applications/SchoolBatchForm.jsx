@@ -268,6 +268,16 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       if (!validateApplicants(studentIssue, APPLICATION_STEPS.student)) return;
     }
     if (examStep || paymentStep || (studentStep && review.editing)) {
+      const available = new Set(competitions.map(competition => competition.id));
+      if (batch.applicants.some(student => student.competitionIds.some(id => !available.has(id)))) {
+        setBatch(current => ({ ...current, confirmDetails: false, applicants: current.applicants.map(student => ({
+          ...student, competitionIds: student.competitionIds.filter(id => available.has(id)),
+        })) }));
+        setFormError('มีรายการสอบปิดรับสมัครแล้ว กรุณาตรวจสอบรายการที่ยังเปิดรับของผู้สมัครแต่ละคนอีกครั้ง');
+        setErrorSection('exam');
+        setStep(APPLICATION_STEPS.competition);
+        return;
+      }
       if (!validateApplicants(examIssue, APPLICATION_STEPS.competition)) return;
     }
     if (!paymentStep) {

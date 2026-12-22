@@ -183,15 +183,30 @@ export function PublicResultsPage({
   const [roundLoadError, setRoundLoadError] = useState('');
   useEffect(() => {
     if (!backendEnabled) return undefined;
-    const controller = new AbortController();
-    fetch('/api/results/filters', { signal: controller.signal })
-      .then(async (response) => {
+    let controller;
+    async function refresh() {
+      if (document.hidden) return;
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const response = await fetch('/api/results/filters', { signal, cache: 'no-store' });
         if (!response.ok) throw new Error('โหลดรายการที่ประกาศผลไม่สำเร็จ');
         const payload = await response.json();
-        if (!controller.signal.aborted) setPublishedTargets(payload.filters?.targets || []);
-      })
-      .catch((error) => { if (!controller.signal.aborted) setRoundLoadError(error.message); });
-    return () => controller.abort();
+        if (!signal.aborted) {
+          setPublishedTargets(payload.filters?.targets || []);
+          setRoundLoadError('');
+        }
+      } catch (error) {
+        if (!signal.aborted) setRoundLoadError(error.message);
+      }
+    }
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller?.abort();
+      window.removeEventListener('focus', refresh);
+    };
   }, [backendEnabled]);
   const publishedRounds = useMemo(() => {
     const rounds = new Map();

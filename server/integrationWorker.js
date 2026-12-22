@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
 import {
+  blockedJobPrefix, checkWorkspaceHealth, googleJobsPaused,
   clearGoogleWorkspaceSheetRow,
   deleteGoogleDriveFile,
   renameGoogleDriveCertificatePhoto,
@@ -28,13 +29,14 @@ async function claimJob() {
       WHERE (
         (j.status IN ('pending','failed') AND j.next_attempt_at<=now()
           AND coalesce(j.last_error,'') NOT LIKE 'MANUAL_REVIEW_REQUIRED:%'
+          AND coalesce(j.last_error,'') NOT LIKE 'GOOGLE_AUTH:%'
           AND (j.attempts<8 OR j.kind=ANY($3::text[])))
         OR (j.status='running' AND j.locked_at < now()-($1::integer * interval '1 second'))
       ) AND (
-        NOT ($4::jsonb ? j.kind) OR EXISTS (
+        NOT ($4::jsonb ? j.kind) OR (NOT $5 AND EXISTS (
           SELECT 1 FROM google_workspace_connection c
           WHERE c.singleton=true AND c.granted_scopes @> ARRAY[$4::jsonb->>j.kind]::text[]
-        )
+        ))
       )
       ORDER BY j.next_attempt_at,j.id
       FOR UPDATE OF j SKIP LOCKED LIMIT 1
@@ -42,8 +44,8 @@ async function claimJob() {
     UPDATE integration_jobs j SET status='running',attempts=j.attempts+1,locked_at=clock_timestamp(),
       lease_token=$2,updated_at=clock_timestamp()
     FROM candidate WHERE j.id=candidate.id
-    RETURNING j.id,j.kind,j.payload,j.attempts,j.lease_token`,
-  [LEASE_SECONDS, randomUUID(), RETRYABLE_KINDS, GOOGLE_JOB_SCOPES]);
+    RETURNING j.id,j.kind,j.payload,j.attempts,j.lease_token,j.last_error`,
+  [LEASE_SECONDS, randomUUID(), RETRYABLE_KINDS, GOOGLE_JOB_SCOPES, googleJobsPaused()]);
   return result.rows[0] || null;
 }
 
@@ -65,6 +67,10 @@ function jobLease(job) {
 
   return {
     signal: controller.signal,
+    async markSending() {
+      const result = await getPool().query(`UPDATE integration_jobs SET last_error='GMAIL_IN_FLIGHT' WHERE ${ownership}`, values);
+      if (!result.rowCount) throw lostLease();
+    },
     async assert() {
       controller.signal.throwIfAborted();
       const result = await getPool().query(`SELECT 1 FROM integration_jobs WHERE ${ownership}`, values);
@@ -83,6 +89,9 @@ function jobLease(job) {
 
 async function execute(job, lease) {
   if (job.kind === 'gmail.send') {
+    if (job.last_error === 'GMAIL_IN_FLIGHT') {
+      throw Object.assign(new Error('ตรวจสอบกล่องส่งแล้วก่อนส่งอีเมลซ้ำ'), { manualReviewRequired: true });
+    }
     const payload = { ...job.payload, messageId: `ocec-job-${job.id}@portal` };
     if (payload.encryptedText) {
       payload.text = decryptQueuedEmailText(payload.encryptedText);
@@ -107,8 +116,10 @@ export async function processIntegrationJob() {
   const job = await claimJob();
   if (!job) return false;
   const lease = jobLease(job);
+  let mailAccepted = false;
   try {
     const finalize = await execute(job, lease);
+    mailAccepted = job.kind === 'gmail.send';
     await lease.commit(async (client) => {
       if (typeof finalize === 'function') await finalize(client);
       await client.query(`UPDATE integration_jobs SET status='completed',locked_at=NULL,lease_token=NULL,
@@ -116,9 +127,12 @@ export async function processIntegrationJob() {
     });
   } catch (error) {
     if (error?.lostLease) return true;
-    const manual = Boolean(error?.manualReviewRequired);
+    const manual = mailAccepted || Boolean(error?.manualReviewRequired);
     const delay = RETRY_DELAYS_SECONDS[Math.min(job.attempts - 1, RETRY_DELAYS_SECONDS.length - 1)];
-    const message = String(error?.message || 'Integration request failed');
+    const prefix = error?.googleAccount ? blockedJobPrefix(error.googleAccount) : '';
+    const message = manual && job.kind === 'gmail.send'
+      ? 'ตรวจสอบอีเมลในกล่องส่งแล้วก่อนลองใหม่ ระบบหยุดส่งซ้ำอัตโนมัติ'
+      : prefix + String(error?.message || 'Integration request failed');
     try {
       await lease.commit((client) => client.query(`UPDATE integration_jobs SET status='failed',
         attempts=CASE WHEN $4::boolean THEN greatest(attempts,8) ELSE attempts END,locked_at=NULL,lease_token=NULL,
@@ -147,10 +161,15 @@ export function startIntegrationWorker(logger = console) {
       schedule(3000);
     }
   };
+  const probe = () => checkWorkspaceHealth().catch(() => logger.warn?.('Google health check unavailable'));
+  const probeTimer = setInterval(probe, 15 * 60_000);
+  probeTimer.unref();
+  probe();
   schedule(3000);
   logger.info?.('PostgreSQL integration worker started');
   return () => {
     stopped = true;
     clearTimeout(timer);
+    clearInterval(probeTimer);
   };
 }

@@ -159,6 +159,26 @@ test('applicant can complete and submit a Heat application from the migrated for
     photoGrant = await (await granted).json();
     await confirmation.check();
   }
+  // A round closes while this tab is open. Registration must not be queued or lose the draft.
+  let sentDuringClosure = false;
+  const watch = request => { if (request.url().includes('/api/applications/submit')) sentDuringClosure = true; };
+  page.on('request', watch);
+  await page.route('**/api/catalog', async route => {
+    const response = await route.fetch();
+    const current = await response.json();
+    for (const exam of current.exams) exam.lifecycle = { ...exam.lifecycle, isOpen: false };
+    await route.fulfill({ response, json: current });
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
+  await expect(page.locator('.selection-error').filter({ hasText: 'ปิดรับสมัครแล้ว' })).toBeVisible();
+  expect(sentDuringClosure).toBe(false);
+  page.off('request', watch);
+  await expect(review).toContainText('Tailwind Applicant');
+  const refreshed = page.waitForResponse('**/api/catalog');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshed;
+  await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว')).toBeVisible();
+  await confirmation.check();
   const lateUploads = [];
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/uploads/staged') lateUploads.push(request);

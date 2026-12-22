@@ -34,11 +34,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const finalLabel = examRoundType === "FINAL_X" ? "Final X" : "Final";
   const sourceLabel = examRoundType === "FINAL_X" ? "Final" : "Heat";
   const sourceExamNumber = prefill?.sourceExamNumber || (examRoundType === "FINAL_X" ? prefill?.finalId : prefill?.heatId) || prefill?.heatId || prefill?.finalId || "—";
+  // Pin a started draft to its year even if a different year opens on focus.
+  const [heatYear] = useState(() => getActiveExamYear(examCatalog, 'HEAT'));
   const examYear = hasTempLink && tempLinkContext.year
     ? tempLinkContext.year
     : isFinal && prefill?.year
       ? prefill.year
-      : getActiveExamYear(examCatalog, examRoundType);
+      : heatYear || getActiveExamYear(examCatalog, examRoundType);
   // Final and Final X use only the exact rounds returned by the eligibility flow (or temp link).
   const catalogCompetitions = getFormCompetitions(examCatalog, competitionCatalog, examRoundType, {
     openOnly: !isFinal && !hasTempLink,
@@ -293,6 +295,10 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setForm((current) => ({ ...current, pastPaperIds: current.pastPaperIds.includes(id) ? current.pastPaperIds.filter((paperId) => paperId !== id) : [...current.pastPaperIds, id] }));
   }
   function competitionIssue() {
+    if (!isFinal && form.competitionIds.length !== selectedCompetitions.length) {
+      update('competitionIds', selectedCompetitions.map(competition => competition.id));
+      return 'มีรายการสอบปิดรับสมัครแล้ว กรุณาตรวจสอบรายการที่ยังเปิดรับอีกครั้ง';
+    }
     if (!selectedCompetitions.length) return "กรุณาเลือกรายการสอบอย่างน้อย 1 รายการ";
     if (selectedCompetitions.some((competition) => !competition.grades.includes(form.grades[competition.id]))) {
       return "กรุณาเลือกระดับชั้นที่เปิดรับในแต่ละรายการสอบ";
@@ -384,7 +390,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     const legacyFormat = formats.size > 1 ? "Mixed" : formats.has("Online") ? "Online Exam" : "On-site";
     setIsSubmitting(true);
     try {
-      await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
+      const outcome = await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
+      if (outcome?.ok === false) setPaymentError(outcome.error);
     } finally {
       setIsSubmitting(false);
     }
