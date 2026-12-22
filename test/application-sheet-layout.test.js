@@ -564,12 +564,34 @@ test('clearApplicationSheetRowByItemId stops read-only on target/header/duplicat
   assert.deepEqual(state.rows[2].slice(25), ['Keep note A', 'Officer A']);
 });
 
+test('application exports separate the current channel from the round and translate confirmed states only', () => {
+  for (const source of ['self', 'guest', 'school', 'final']) {
+    const input = Array(LEGACY_APPLICATION_HEADERS.length).fill('');
+    input[4] = 'approved';
+    input[5] = source;
+    input[7] = source === 'final' ? 'FINAL_X' : 'HEAT';
+    input[28] = 'confirmed';
+    const row = applicationValuesFromLegacy(input);
+    assert.equal(row[1], 'อนุมัติ');
+    assert.equal(row[11], source === 'school' ? 'สมัครแบบกลุ่ม' : 'สมัครรายบุคคล');
+    assert.equal(row[13], source === 'final' ? 'FINAL X' : 'HEAT');
+    assert.equal(row[24], 'ยืนยันชำระเงิน');
+    input[4] = 'rejected';
+    input[28] = 'pending';
+    const pending = applicationValuesFromLegacy(input);
+    assert.equal(pending[1], 'rejected');
+    assert.equal(pending[24], 'pending');
+  }
+});
+
 test('26-column migration keeps staff notes, Bangkok time, round and payment order on repeat sync', async () => {
   for (const round of ['Heat','Final','Final X']) {
     const title = 'BBB - ' + round + ' 2097';
     const {state, request} = mockSheet([...APPLICATION_HEADERS_26, 'Staff'], {title});
     const old = state.rows[0];
     old[0] = '2026-12-20T18:04:55.000Z';
+    old[1] = 'approved';
+    old[2] = round === 'Heat' ? 'school' : 'final';
     old[4] = 'Big Bay Bei';
     old[24] = 'confirmed';
     old[25] = 755;
@@ -578,7 +600,9 @@ test('26-column migration keeps staff notes, Bangkok time, round and payment ord
     await ensureApplicationSheetLayout(request, 'workbook', title);
     assert.equal(state.batches.length, 1);
     assert.equal(state.rows[0][0], '2026/12/21 01:04 น.');
+    assert.equal(state.rows[0][1], 'อนุมัติ');
+    assert.equal(state.rows[0][11], round === 'Heat' ? 'สมัครแบบกลุ่ม' : 'สมัครรายบุคคล');
     assert.equal(state.rows[0][13], round.toUpperCase());
-    assert.deepEqual(state.rows[0].slice(23), [755,'confirmed','manual note']);
+    assert.deepEqual(state.rows[0].slice(23), [755,'ยืนยันชำระเงิน','manual note']);
   }
 });
