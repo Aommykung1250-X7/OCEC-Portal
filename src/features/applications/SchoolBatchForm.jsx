@@ -85,12 +85,28 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const previous = batch.applicants[activeIndex - 1];
   const canCopySchool = previous?.schoolName && (previous.schoolName !== "Other" || previous.certificateSchoolName?.trim());
 
+  const canCopyAddress = previous && [previous.address1, previous.city, previous.province, previous.postalCode]
+    .every((value) => value?.trim());
+
   function copyPreviousSchool() {
     if (!canCopySchool) return;
+    updateActiveFields({
+      schoolName: previous.schoolName,
+      certificateSchoolName: previous.schoolName === "Other" ? previous.certificateSchoolName : "",
+    });
+  }
+
+  function copyPreviousAddress() {
+    if (!canCopyAddress) return;
+    const { address1, address2 = "", city, province, postalCode } = previous;
+    updateActiveFields({ address1, address2, city, province, postalCode });
+  }
+
+  function updateActiveFields(fields) {
     setBatch((current) => ({
       ...current,
       applicants: current.applicants.map((applicant) => applicant.id === activeApplicant.id
-        ? { ...applicant, schoolName: previous.schoolName, certificateSchoolName: previous.schoolName === "Other" ? previous.certificateSchoolName : "" }
+        ? { ...applicant, ...fields }
         : applicant),
     }));
     setFormError("");
@@ -573,6 +589,12 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 <ApplicationField label="Phone Number / หมายเลขโทรศัพท์" required><input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={REGISTRATION_PHONE_MAX_LENGTH} value={activeApplicant.phone} onChange={(event) => updateApplicant(activeApplicant.id, "phone", registrationPhoneDigits(event.target.value).slice(0, REGISTRATION_PHONE_MAX_LENGTH))} placeholder="0812345678" /></ApplicationField>
                 <section className="address-subzone col-span-full min-w-0 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby={`address-${activeApplicant.id}`}>
                   <div className="address-subzone-heading mb-3 flex items-center gap-2"><span className="address-subzone-icon grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="building" size={15} /></span><div className="flex min-w-0 flex-col gap-0.5"><h3 className="m-0 text-sm font-semibold leading-snug text-ocec-brand" id={`address-${activeApplicant.id}`}>Address <span className="text-ocec-muted">/ ที่อยู่</span></h3><p className="m-0 text-xs text-ocec-muted">กรอกที่อยู่สำหรับติดต่อ</p></div></div>
+                  {previous && (
+                    <button type="button" className="button button-outline mb-3 max-w-full disabled:opacity-50"
+                      disabled={!canCopyAddress} onClick={copyPreviousAddress}>
+                      <Icon name="building" size={16} />ใช้ที่อยู่เดียวกับคนก่อนหน้า
+                    </button>
+                  )}
                   <div className="address-subzone-grid grid grid-cols-1 gap-3 md:grid-cols-2">
                     <ApplicationField label="Address Line 1 / ที่อยู่" required><input autoComplete="address-line1" value={activeApplicant.address1} onChange={(event) => updateApplicant(activeApplicant.id, "address1", event.target.value)} placeholder="บ้านเลขที่ ถนน" /></ApplicationField>
                     <ApplicationField label="Address Line 2 / ที่อยู่เพิ่มเติม"><input autoComplete="address-line2" value={activeApplicant.address2} onChange={(event) => updateApplicant(activeApplicant.id, "address2", event.target.value)} placeholder="อาคาร หมู่บ้าน (ถ้ามี)" /></ApplicationField>

@@ -104,6 +104,39 @@ test('copy previous school handles listed and custom names without linking stude
   await expect(school).toHaveValue('Bangkok Patana School');
 });
 
+test('group address copies only the preceding complete address and remains editable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
+  const add = page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' });
+  const copy = page.getByRole('button', { name: 'ใช้ที่อยู่เดียวกับคนก่อนหน้า' });
+  const tabs = page.locator('.school-applicant-tab');
+  const fields = page.locator('.address-subzone input');
+  const address = ['12 Main Road', 'Building A', 'Bang Rak', 'Bangkok', '10500'];
+  await expect(fields).toHaveCount(5);
+  await expect(copy).toHaveCount(0);
+  await add.click();
+  await expect(copy).toBeDisabled();
+  await tabs.first().click();
+  for (const [i, value] of address.entries()) await fields.nth(i).fill(value);
+  await tabs.nth(1).click();
+  const email = page.getByPlaceholder('student@example.com');
+  await email.fill('second@example.com');
+  await copy.click();
+  for (const [i, value] of address.entries()) await expect(fields.nth(i)).toHaveValue(value);
+  await expect(email).toHaveValue('second@example.com');
+  await fields.first().fill('34 Main Road');
+  await fields.nth(1).clear();
+  await add.click();
+  await fields.nth(1).fill('Old value');
+  await copy.click();
+  await expect(fields.first()).toHaveValue('34 Main Road');
+  await expect(fields.nth(1)).toHaveValue('');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await tabs.first().click();
+  await expect(fields.first()).toHaveValue(address[0]);
+  await expect(fields.nth(1)).toHaveValue(address[1]);
+});
+
 test('adding a school applicant keeps the scroll position and deletion confirms only for filled entries', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');

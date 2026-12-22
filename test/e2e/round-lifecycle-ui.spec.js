@@ -103,12 +103,12 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await expect(heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true })).toBeVisible();
   await expect(heatCard.getByRole('button', { name: 'สร้างเลขประจำตัวสอบ', exact: true })).toBeVisible();
 
-  // Issue temporary registration link for candidate@ocec.test
+  // Issue a single-use invitation without preselecting a Google account.
   await heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true }).click();
   const tempDialog = page.getByRole('dialog', { name: 'สร้างลิงก์สมัครชั่วคราว' });
-  await expect(tempDialog).toContainText('เปิดรับเฉพาะผู้สมัครรายนี้เท่านั้น');
+  await expect(tempDialog).toContainText('ลิงก์ไม่ผูกกับอีเมล');
   await tempDialog.getByLabel('ชื่อผู้สมัคร').fill('Late Candidate');
-  await tempDialog.getByLabel('อีเมลบัญชี Google ของผู้สมัคร').fill('candidate@ocec.test');
+  await expect(tempDialog.locator('input[type=email]')).toHaveCount(0);
   await tempDialog.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว' }).click();
   const inviteInput = tempDialog.getByLabel('ลิงก์สมัครชั่วคราวที่สร้าง');
   await expect(inviteInput).toBeVisible();
@@ -150,6 +150,9 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input[type="checkbox"]').first().check();
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
+  if (process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true') {
+    await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
+  }
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
 
   // 6. Admin opens manual Heat exam number generation dialog -> sees live per-center preview -> generates number

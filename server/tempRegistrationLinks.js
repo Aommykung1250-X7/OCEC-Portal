@@ -80,8 +80,11 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
   const expiresAtRaw = String(payload?.expiresAt || '').trim();
   const sourceApplicationItemId = payload?.sourceApplicationItemId ? String(payload.sourceApplicationItemId).trim() : null;
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+  if (recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
     throw httpError(400, 'กรุณาระบุอีเมลผู้สมัครให้ถูกต้อง');
+  }
+  if (!recipientEmail && sourceApplicationItemId) {
+    throw httpError(400, 'ต้องระบุอีเมลเมื่อเจาะจงใบสมัครต้นทาง');
   }
   if (!recipientName || recipientName.length > 160) {
     throw httpError(400, 'กรุณาระบุชื่อผู้สมัคร (ไม่เกิน 160 ตัวอักษร)');
@@ -217,7 +220,7 @@ async function findEligibleSourceForTempFinalLink(client, linkRow, userId) {
             ap.first_name_en, ap.middle_name_en, ap.last_name_en, ap.first_name_th, ap.last_name_th,
             ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.school_name,
             ap.contact_email, ap.contact_phone, ap.address,
-            ai.id AS source_application_item_id, ai.exam_number, ai.format, ai.exam_email,
+            ai.id AS source_application_item_id, ai.exam_number, ai.format, ai.online_exam_email AS exam_email,
             c.id AS competition_id, c.short_name, c.name AS competition_name,
             g.label AS source_grade,
             res.award, res.eligible_for_final,
@@ -240,7 +243,7 @@ async function findEligibleSourceForTempFinalLink(client, linkRow, userId) {
          OR lower(ap.contact_email) = lower($5)
          OR ($6::uuid IS NOT NULL AND ai.id = $6::uuid)
        )
-     ORDER BY ($6::uuid IS NOT NULL AND ai.id = $6::uuid) DESC, a.created_at DESC`,
+     ORDER BY ($6::uuid IS NOT NULL AND ai.id = $6::uuid) DESC, a.submitted_at DESC`,
     [
       linkRow.competition_id,
       linkRow.year,
@@ -362,13 +365,13 @@ export async function validateTempRegistrationLink(rawToken, user = null) {
     };
   }
 
-  if (!user.isAdmin && normalizeEmail(user.email) !== normalizeEmail(row.recipient_email)) {
+  if (row.recipient_email && !user.isAdmin && normalizeEmail(user.email) !== normalizeEmail(row.recipient_email)) {
     throw httpError(403, 'บัญชีที่เข้าสู่ระบบไม่ตรงกับผู้มีสิทธิ์ของลิงก์สมัครสอบนี้');
   }
 
   let prefill = null;
   if (row.round_type !== 'HEAT') {
-    prefill = await findEligibleSourceForTempFinalLink(pool, row, user.id);
+    prefill = await findEligibleSourceForTempFinalLink(pool, { ...row, recipient_email: row.recipient_email || user.email }, user.id);
     if (!prefill) {
       throw httpError(403, 'ไม่พบสิทธิ์การสมัครรอบถัดไปจากผลสอบที่ประกาศแล้วสำหรับบัญชีนี้');
     }
@@ -401,14 +404,16 @@ export async function lockAndVerifyTempLinkInTx(client, rawToken, { roundIds = [
   if (row.revoked_at) throw httpError(403, 'ลิงก์สมัครสอบนี้ถูกยกเลิกแล้ว');
   if (row.used_at) throw httpError(409, 'ลิงก์สมัครสอบนี้ถูกใช้งานไปแล้ว');
   if (new Date(row.expires_at).getTime() <= (acceptedAt?.getTime() ?? Date.now())) throw httpError(403, 'ลิงก์สมัครสอบนี้หมดอายุแล้ว');
-  if (!isAdmin && normalizeEmail(userEmail) !== normalizeEmail(row.recipient_email)) {
+  const accountEmail = normalizeEmail(userEmail);
+  if (!accountEmail || (row.recipient_email && !isAdmin && accountEmail !== normalizeEmail(row.recipient_email))) {
     throw httpError(403, 'บัญชีที่เข้าสู่ระบบไม่ตรงกับผู้มีสิทธิ์ของลิงก์สมัครสอบนี้');
   }
   const uniqueRounds = [...new Set(roundIds.filter(Boolean))];
   if (!uniqueRounds.length || uniqueRounds.some((id) => id !== row.exam_round_id)) {
     throw httpError(403, 'ลิงก์สมัครสอบนี้ใช้ได้เฉพาะรายการและรอบสอบที่กำหนดไว้เท่านั้น');
   }
-  return row;
+  // Scope FINAL eligibility to the signed-in account, never a form-supplied email.
+  return { ...row, recipient_email: row.recipient_email || accountEmail };
 }
 
 export async function consumeTempLinkInTx(client, linkId, applicationId) {

@@ -72,7 +72,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState("");
   const [recipientName, setRecipientName] = useState("");
-  const [recipientEmail, setRecipientEmail] = useState("");
   const [{ expiryDate, expiryTime }, setExpiry] = useState(() => {
     const [date, time] = defaultExpiry().split("T");
     return { expiryDate: date, expiryTime: time };
@@ -103,7 +102,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
     setError("");
     setCreatedUrl("");
     if (!recipientName.trim()) { setError("กรุณากรอกชื่อผู้สมัคร"); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) { setError("กรุณากรอกอีเมลผู้สมัครให้ถูกต้อง"); return; }
     if (!isCivilDate(expiryDate) || !expiryTime) { setError("กรุณากำหนดวันและเวลาหมดอายุของลิงก์"); return; }
     const isoWithBangkokOffset = `${expiryDate}T${expiryTime}:00+07:00`;
     setCreating(true);
@@ -114,7 +112,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           recipientName: recipientName.trim(),
-          recipientEmail: recipientEmail.trim(),
           expiresAt: isoWithBangkokOffset,
         }),
       });
@@ -123,7 +120,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
       const fullUrl = new URL(result.path, window.location.origin).toString();
       setCreatedUrl(fullUrl);
       setRecipientName("");
-      setRecipientEmail("");
       notify?.("สร้างลิงก์สมัครชั่วคราวแล้ว");
       await loadLinks();
     } catch (createError) {
@@ -177,19 +173,14 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-          <strong>เปิดรับเฉพาะผู้สมัครรายนี้เท่านั้น</strong>
-          <p className="m-0 mt-1">ใช้สมัครรอบนี้ได้หนึ่งครั้งด้วยอีเมลที่ระบุ</p>
+          <strong>ลิงก์สำหรับสมัครรอบนี้ได้ครั้งเดียว</strong>
+          <p className="m-0 mt-1">ผู้ใช้ต้องเข้าสู่ระบบ ลิงก์ไม่ผูกกับอีเมล โปรดส่งให้ผู้สมัครโดยตรง</p>
         </div>
 
         <form className="grid gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5" onSubmit={handleCreate}>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="ชื่อผู้สมัคร" required>
-              <input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} placeholder="เช่น Nicha Srisawat" required />
-            </Field>
-            <Field label="อีเมลบัญชี Google ของผู้สมัคร" required>
-              <input type="email" value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} placeholder="student@example.com" required />
-            </Field>
-          </div>
+          <Field label="ชื่อผู้สมัคร" required>
+            <input maxLength={160} value={recipientName} onChange={(event) => setRecipientName(event.target.value)} placeholder="เช่น Nicha Srisawat" required />
+          </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="วันหมดอายุ (เวลาไทย)" required>
               <CivilDateInput value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
@@ -229,7 +220,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
                         <strong className="text-xs font-semibold text-[#0f1b44]">{link.recipientName}</strong>
                         <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>{badge.label}</span>
                       </div>
-                      <small className="text-xs text-[#5a6782] break-all">{link.recipientEmail} · หมดอายุ {fmtTime(link.expiresAt)}</small>
+                      <small className="text-xs text-[#5a6782] break-all">{link.recipientEmail && link.recipientEmail + " · "}หมดอายุ {fmtTime(link.expiresAt)}</small>
                     </div>
                     {link.status === "active" ? (
                       <Button variant="outline" disabled={revokingId === link.id} onClick={() => handleRevoke(link.id)}>

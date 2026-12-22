@@ -529,16 +529,29 @@ if (!testUrl) {
       },
     });
     assert.equal(tempLinkCreate.statusCode, 201, tempLinkCreate.body);
-    const { token: tempToken, link: tempLinkObj } = tempLinkCreate.json();
+    const restrictedToken = tempLinkCreate.json().token;
 
     // Public validate by wrong user -> 403
     const wrongUserVal = await app.inject({
       method: 'POST',
       url: '/api/temp-links/validate',
       headers: { cookie: userACookie },
-      payload: { token: tempToken },
+      payload: { token: restrictedToken },
     });
     assert.equal(wrongUserVal.statusCode, 403);
+
+    const openInvite = await app.inject({
+      method: 'POST', url: `/api/admin/exams/${bbbHeat.id}/temp-links`,
+      headers: { cookie: adminCookie },
+      payload: { recipientName: 'Late Student', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+    });
+    assert.equal(openInvite.statusCode, 201, openInvite.body);
+    const { token: tempToken, link: tempLinkObj } = openInvite.json();
+    assert.equal(tempLinkObj.recipientEmail, '');
+    const anonymous = await app.inject({
+      method: 'POST', url: '/api/temp-links/validate', payload: { token: tempToken },
+    });
+    assert.equal(anonymous.json().requiresSignIn, true);
 
     // Valid user validates -> 200
     const rightUserVal = await app.inject({
@@ -680,6 +693,24 @@ if (!testUrl) {
     assert.equal(confirmFinal.statusCode, 200, confirmFinal.body);
     assert.equal(confirmFinal.json().exam.lifecycle.status, 'open');
     assert.equal(confirmFinal.json().exam.venueName, 'Centara Grand Bangkok');
+
+    // An unbound link cannot expose another account's published result or prefill.
+    await db.query('UPDATE exam_rounds SET final_manually_closed=true WHERE id=$1', [bbbFinal.id]);
+    const finalInvite = await app.inject({
+      method: 'POST', url: `/api/admin/exams/${bbbFinal.id}/temp-links`,
+      headers: { cookie: adminCookie },
+      payload: { recipientName: 'Nicha Srisawat', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+    });
+    assert.equal(finalInvite.statusCode, 201, finalInvite.body);
+    const validateFinal = cookie => app.inject({
+      method: 'POST', url: '/api/temp-links/validate', headers: { cookie },
+      payload: { token: finalInvite.json().token },
+    });
+    assert.equal((await validateFinal(userBCookie)).statusCode, 403);
+    const eligible = await validateFinal(userACookie);
+    assert.equal(eligible.statusCode, 200, eligible.body);
+    assert.equal(eligible.json().prefill.sourceHeatApplicationId, appWithPhotoId);
+    await db.query('UPDATE exam_rounds SET final_manually_closed=false WHERE id=$1', [bbbFinal.id]);
 
     // Submit Final application choosing new grade PRIMARY 2, with required photo & shirt size
     const finalSubmit = await app.inject({

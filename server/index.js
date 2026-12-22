@@ -500,7 +500,7 @@ export function buildApp({
     body: {
       type: 'object',
       additionalProperties: false,
-      required: ['recipientEmail', 'recipientName', 'expiresAt'],
+      required: ['recipientName', 'expiresAt'],
       properties: {
         recipientEmail: { type: 'string', format: 'email', maxLength: 255 },
         recipientName: { type: 'string', minLength: 1, maxLength: 160 },
