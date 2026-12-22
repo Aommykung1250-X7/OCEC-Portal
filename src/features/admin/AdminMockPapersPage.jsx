@@ -199,19 +199,23 @@ export function AdminMockPapersPage({
     ],
   );
 
-  // Current sellable papers in selected (year, round) for optional 0-sale rows
+  // Current sellable papers in selected (year, round) for currentlyOnSale indicator & optional 0-sale rows
   const sellablePapersForScope = useMemo(() => {
-    if (normalizedYearFilter === "all") return [];
-    const roundsToCheck = roundFilter === "all" ? ["HEAT", "FINAL"] : [roundFilter];
+    const yearsToCheck = normalizedYearFilter === "all"
+      ? [...new Set((pastPaperSaleSettings || []).map((s) => s.academicYear).filter(Boolean))]
+      : [normalizedYearFilter];
+    const roundsToCheck = roundFilter === "all" ? ["HEAT", "FINAL", "FINAL_X"] : [roundFilter];
     const seen = new Map();
-    for (const rt of roundsToCheck) {
-      const list = filterSelectablePastPapers(pastPaperCatalog, {
-        saleSettings: pastPaperSaleSettings,
-        year: normalizedYearFilter,
-        roundType: rt,
-      });
-      for (const p of list) {
-        if (!seen.has(p.id)) seen.set(p.id, p);
+    for (const yr of yearsToCheck) {
+      for (const rt of roundsToCheck) {
+        const list = filterSelectablePastPapers(pastPaperCatalog, {
+          saleSettings: pastPaperSaleSettings,
+          year: yr,
+          roundType: rt,
+        });
+        for (const p of list) {
+          if (!seen.has(p.id)) seen.set(p.id, p);
+        }
       }
     }
     return [...seen.values()].filter((p) => {
@@ -681,7 +685,7 @@ export function AdminMockPapersPage({
                   </thead>
                   <tbody className="divide-y divide-[#eef1f7]">
                     {paperSummary.byPaper.length ? paperSummary.byPaper.map((row) => (
-                      <tr key={row.paperId || row.title} data-by-paper-row={row.paperId}>
+                      <tr key={row.rowKey || row.paperId || row.title} data-by-paper-row={row.paperId}>
                         <td className="px-3 py-2 font-semibold text-[#0f1b44]">
                           {row.title}
                           {row.hasMultiplePrices ? (

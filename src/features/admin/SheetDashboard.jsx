@@ -45,7 +45,7 @@ export function SheetDashboard({ data, refresh, enabled }) {
   const rows = byYear.filter((r) => !exam || r.short_name === exam);
   const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
   const percent = sum('total') ? Math.floor((sum('synced') * 10000) / sum('total')) / 100 : 0;
-  const offline = !!data && (!data.workspace.connected || data.workspace.health === 'reconnect');
+  const offline = !!data && (!data.workspace?.connected || data.workspace?.health === 'reconnect');
   async function check(repair) {
     setBusy(repair ? 'repair' : 'check');
     say('');
@@ -84,9 +84,9 @@ export function SheetDashboard({ data, refresh, enabled }) {
             ? 'กำลังตรวจสอบ'
             : offline
               ? 'ต้องเชื่อมต่อใหม่'
-              : data.workspace.health === 'healthy'
+              : data.workspace?.health === 'healthy'
                 ? 'เชื่อมต่อแล้ว'
-                : data.workspace.health === 'checking'
+                : data.workspace?.health === 'checking'
                   ? 'กำลังตรวจสอบ'
                   : 'ตรวจสอบการเชื่อมต่อ'}
         </strong>

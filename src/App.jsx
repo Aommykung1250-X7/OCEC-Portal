@@ -1102,6 +1102,17 @@ function App() {
         if (controller.signal.aborted) return;
         applyLoadedCatalog(catalog);
         setAuthProfile(auth.user);
+        if (auth.user?.isAdmin) {
+          const adminCatalogResponse = await fetch('/api/admin/catalog', {
+            signal: controller.signal,
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          if (adminCatalogResponse.ok && !controller.signal.aborted) {
+            const adminCatalog = await adminCatalogResponse.json();
+            if (!controller.signal.aborted) applyLoadedCatalog(adminCatalog);
+          }
+        }
         setCatalogLoaded(true);
         setAuthChecked(true);
       } catch (error) {
@@ -1115,6 +1126,18 @@ function App() {
     loadBackendState();
     return () => controller.abort();
   }, []);
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authChecked || !authProfile?.isAdmin || !adminPage) return undefined;
+    const controller = new AbortController();
+    fetch('/api/admin/catalog', { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const catalog = await response.json();
+        if (!controller.signal.aborted) applyLoadedCatalog(catalog);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [authChecked, authProfile?.isAdmin, adminPage]);
   useEffect(() => {
     const timer = window.setTimeout(() => setCalendarDay(getBangkokTodayISO()), millisecondsUntilBangkokMidnight());
     return () => window.clearTimeout(timer);
@@ -1454,8 +1477,8 @@ function App() {
     setCenterCatalog(catalog.centers);
     setCenterPosterVersion(catalog.centerPosterVersion || null);
     setFinalShirtImages(catalog.finalShirtImages || {});
-    setPastPaperCatalog(catalog.pastPapers || []);
-    setPastPaperSaleSettings(catalog.pastPaperSaleSettings || []);
+    if (Array.isArray(catalog.pastPapers)) setPastPaperCatalog(catalog.pastPapers);
+    if (Array.isArray(catalog.pastPaperSaleSettings)) setPastPaperSaleSettings(catalog.pastPaperSaleSettings);
     setPaymentAccounts(catalog.paymentAccounts);
     setCatalogRevision(Number(catalog.revision || 1));
     setSavedCatalogSnapshot({
@@ -1473,7 +1496,8 @@ function App() {
   async function reloadAdminCatalog() {
     if (!BACKEND_ENABLED) return false;
     try {
-      const response = await fetch('/api/catalog', { credentials: 'same-origin' });
+      const endpoint = authProfile?.isAdmin ? '/api/admin/catalog' : '/api/catalog';
+      const response = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store' });
       const catalog = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(catalog.error || 'ไม่สามารถโหลดข้อมูลล่าสุดได้');
       applyLoadedCatalog(catalog);
@@ -2429,12 +2453,12 @@ function App() {
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
             const isFinalInvite = ["FINAL", "FINAL_X"].includes(tempInviteState.data.roundType);
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         const source = new URLSearchParams(window.location.search).get("registration");
         const registrationSource = source === "self" || source === "school" ? source : "";
-        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+        return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
         if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
@@ -2451,7 +2475,7 @@ function App() {
             return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         if (finalCheckKey && finalCheck?.key !== finalCheckKey) {
@@ -2461,7 +2485,7 @@ function App() {
           return <PublicLoadError message="ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้" onRetry={() => setFinalRetry(value => value + 1)} />;
         }
         return authProfile && (BACKEND_ENABLED ? finalRouteVerified : finalAccess?.heatId === activeApplicationId)
-          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
+          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {

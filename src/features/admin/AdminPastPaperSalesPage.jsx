@@ -9,6 +9,7 @@ import {
   comparePastPapersNewestFirst,
   getCompetitionDisplayName,
   getCompetitionLabel,
+  isPastPaperCompleteForSale,
   normalizeSaleAcademicYear,
   PAST_PAPER_ROUND_TYPES,
   resolvePastPaperSaleSetting,
@@ -89,15 +90,22 @@ export function AdminPastPaperSalesPage({
     () => (pastPaperCatalog || []).filter((paper) => paper && paper.active !== false && !paper.archived),
     [pastPaperCatalog],
   );
-  const activePaperIdSet = useMemo(() => new Set(activeCatalogPapers.map((p) => p.id)), [activeCatalogPapers]);
+  const sellablePaperIdSet = useMemo(
+    () => new Set(activeCatalogPapers.filter((p) => isPastPaperCompleteForSale(p)).map((p) => p.id)),
+    [activeCatalogPapers],
+  );
+  const needsReviewCount = useMemo(
+    () => activeCatalogPapers.filter((p) => !isPastPaperCompleteForSale(p)).length,
+    [activeCatalogPapers],
+  );
 
   const savedSetting = useMemo(
     () => resolvePastPaperSaleSetting(pastPaperSaleSettings, { year: selectedYear, roundType: selectedRound }),
     [pastPaperSaleSettings, selectedYear, selectedRound],
   );
   const savedSelectedIds = useMemo(
-    () => (savedSetting.paperIds || []).filter((id) => activePaperIdSet.has(id)),
-    [savedSetting, activePaperIdSet],
+    () => (savedSetting.paperIds || []).filter((id) => sellablePaperIdSet.has(id)),
+    [savedSetting, sellablePaperIdSet],
   );
 
   const [draftIds, setDraftIds] = useState(() => savedSelectedIds);
@@ -233,6 +241,7 @@ export function AdminPastPaperSalesPage({
   }
 
   function togglePaper(paperId) {
+    if (!sellablePaperIdSet.has(paperId)) return;
     setDraftIds((current) => (
       current.includes(paperId) ? current.filter((id) => id !== paperId) : [...current, paperId]
     ));
@@ -241,8 +250,9 @@ export function AdminPastPaperSalesPage({
   }
 
   function toggleGroup(groupItems) {
-    const ids = groupItems.map((p) => p.id);
-    const allChecked = ids.length > 0 && ids.every((id) => draftSet.has(id));
+    const ids = groupItems.filter((p) => isPastPaperCompleteForSale(p)).map((p) => p.id);
+    if (!ids.length) return;
+    const allChecked = ids.every((id) => draftSet.has(id));
     setDraftIds((current) => {
       const next = new Set(current);
       if (allChecked) ids.forEach((id) => next.delete(id));
@@ -256,7 +266,9 @@ export function AdminPastPaperSalesPage({
   function selectVisible() {
     setDraftIds((current) => {
       const next = new Set(current);
-      visiblePapers.forEach((p) => next.add(p.id));
+      visiblePapers.forEach((p) => {
+        if (isPastPaperCompleteForSale(p)) next.add(p.id);
+      });
       return [...next];
     });
     setSaveError("");
@@ -563,6 +575,12 @@ export function AdminPastPaperSalesPage({
             ) : null}
           </div>
 
+          {needsReviewCount > 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900" role="status">
+              <strong>มีข้อสอบเก่า {needsReviewCount} รายการที่ข้อมูลยังไม่ครบหรือรอตรวจสอบ (needs_review)</strong> — รายการเหล่านี้จะยังไม่สามารถเลือกเปิดขายได้จนกว่าจะแก้ไขรายการสอบ รอบสอบ และปีการศึกษาให้ครบที่หน้า “ข้อมูลตัวเลือกในแบบฟอร์ม”
+            </div>
+          ) : null}
+
           {hiddenSelectedCount > 0 ? (
             <span className="text-xs font-medium text-[#1d39a8]">
               มีอีก {hiddenSelectedCount} ชุดที่เลือกไว้แต่ถูกซ่อนอยู่ตามตัวกรองปัจจุบัน
@@ -575,9 +593,10 @@ export function AdminPastPaperSalesPage({
       {groupedVisiblePapers.length ? (
         <div className="grid gap-3">
           {groupedVisiblePapers.map((group) => {
-            const selectedInGroup = group.items.filter((p) => draftSet.has(p.id)).length;
-            const allChecked = group.items.length > 0 && selectedInGroup === group.items.length;
-            const indeterminate = selectedInGroup > 0 && selectedInGroup < group.items.length;
+            const eligibleInGroup = group.items.filter((p) => isPastPaperCompleteForSale(p));
+            const selectedInGroup = eligibleInGroup.filter((p) => draftSet.has(p.id)).length;
+            const allChecked = eligibleInGroup.length > 0 && selectedInGroup === eligibleInGroup.length;
+            const indeterminate = selectedInGroup > 0 && selectedInGroup < eligibleInGroup.length;
             return (
               <section
                 key={group.id}
@@ -589,25 +608,30 @@ export function AdminPastPaperSalesPage({
                     <GroupCheckbox
                       checked={allChecked}
                       indeterminate={indeterminate}
-                      disabled={saving}
+                      disabled={saving || eligibleInGroup.length === 0}
                       onChange={() => toggleGroup(group.items)}
                       label={`เลือกทั้งหมดในกลุ่ม ${group.name}`}
                     />
                     <strong className="truncate text-sm font-bold text-[#0f1b44]">{group.name}</strong>
                   </label>
                   <span className="shrink-0 rounded-full bg-[#eef3fc] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[#1d39a8]">
-                    {selectedInGroup}/{group.items.length}
+                    {selectedInGroup}/{eligibleInGroup.length}
                   </span>
                 </div>
                 <div className="divide-y divide-[#eef1f7]">
                   {group.items.map((paper) => {
-                    const checked = draftSet.has(paper.id);
+                    const eligible = isPastPaperCompleteForSale(paper);
+                    const checked = eligible && draftSet.has(paper.id);
                     return (
                       <label
                         key={paper.id}
                         data-sale-paper={paper.id}
-                        className={`flex min-h-12 cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors ${
-                          checked ? "bg-[#f4f7fe]" : "hover:bg-[#fafbfe]"
+                        className={`flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors ${
+                          !eligible
+                            ? "cursor-not-allowed bg-[#fafbfe] opacity-70"
+                            : checked
+                              ? "cursor-pointer bg-[#f4f7fe]"
+                              : "cursor-pointer hover:bg-[#fafbfe]"
                         }`}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -615,10 +639,17 @@ export function AdminPastPaperSalesPage({
                             type="checkbox"
                             className="size-4 shrink-0 accent-[#1d39a8]"
                             checked={checked}
-                            disabled={saving}
+                            disabled={saving || !eligible}
                             onChange={() => togglePaper(paper.id)}
                           />
-                          <strong className="break-words text-sm font-semibold text-[#0f1b44]">{paper.title}</strong>
+                          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <strong className="break-words text-sm font-semibold text-[#0f1b44]">{paper.title}</strong>
+                            {!eligible ? (
+                              <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                ต้องตรวจสอบข้อมูลก่อนเปิดขาย
+                              </span>
+                            ) : null}
+                          </span>
                         </span>
                         <span className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="rounded-full bg-[#eef3fc] px-2 py-0.5 font-semibold text-[#1d39a8]">

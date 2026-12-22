@@ -169,14 +169,16 @@ test('school application remains usable with long Thai validation text at mobile
 });
 
 test('school application keeps applicant changes across steps and submits the remaining applicant', async ({ page }) => {
-  await page.route('**/api/catalog', async (route) => {
-    const response = await route.fetch();
-    const catalog = await response.json();
+  await page.route('**/api/past-papers/sellable*', async (route) => {
     await route.fulfill({
-      response,
+      status: 200,
+      contentType: 'application/json',
       json: {
-        ...catalog,
-        pastPapers: [{
+        academicYear: '2026',
+        registrationRoundType: 'HEAT',
+        configured: true,
+        revision: 1,
+        papers: [{
           id: 'school-test-paper',
           competitionId: 'bbb',
           paperRoundType: 'HEAT',
@@ -184,13 +186,10 @@ test('school application keeps applicant changes across steps and submits the re
           group: 'Test Papers',
           title: 'Test Past Paper',
           detail: 'Browser fixture',
+          name: 'Test Past Paper — Browser fixture',
           price: 250,
-          active: true,
-          archived: false,
+          priceSatang: 25000,
         }],
-        pastPaperSaleSettings: [
-          { academicYear: '2026', registrationRoundType: 'HEAT', paperIds: ['school-test-paper'] },
-        ],
       },
     });
   });

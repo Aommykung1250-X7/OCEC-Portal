@@ -253,64 +253,57 @@ export function summarizePastPaperReport(
     (competitionCatalog || []).map((c) => [String(c.id || '').trim().toLowerCase(), c.short || c.name || String(c.id || '').toUpperCase()]),
   );
 
-  // Breakdown by paper competition
-  const compMap = new Map();
-  if (showZeroSales) {
-    for (const paper of sellableCatalogPapers || []) {
-      const compId = String(paper?.competitionId || '').trim().toLowerCase();
-      const short = compById.get(compId) || (compId ? compId.toUpperCase() : 'ไม่ระบุรายการสอบ');
-      if (!compMap.has(short)) {
-        compMap.set(short, { exam: short, competitionId: compId || null, sets: 0, totalSatang: 0, total: 0, buyersSet: new Set() });
-      }
-    }
-  }
-  for (const record of displayRecords) {
-    const short = record.paperCompetitionShort;
-    if (!compMap.has(short)) {
-      compMap.set(short, { exam: short, competitionId: record.paperCompetitionId, sets: 0, totalSatang: 0, total: 0, buyersSet: new Set() });
-    }
-    const entry = compMap.get(short);
-    entry.sets += record.quantity;
-    entry.totalSatang += record.totalPriceSatang;
-    entry.total = entry.totalSatang / 100;
-    if (record.applicationId) entry.buyersSet.add(record.applicationId);
-  }
-  const byCompetition = [...compMap.values()]
-    .map(({ buyersSet, ...rest }) => ({ ...rest, buyers: buyersSet.size }))
-    .sort((a, b) => b.sets - a.sets || a.exam.localeCompare(b.exam, 'th'));
+  // Build sellable catalog lookup independently of showZeroSales so currentlyOnSale is always accurate.
+  const sellablePaperIdSet = new Set(
+    (sellableCatalogPapers || []).map((paper) => String(paper?.id || '').trim()).filter(Boolean),
+  );
 
-  // Breakdown by Paper ID (NEVER merge different IDs even if titles match)
+  // 1. Aggregate actual purchases strictly from Purchase Snapshots FIRST.
+  //    - Never overwrites historical title/competition/round/year/price with current catalog data.
+  //    - Groups by (paperId, competition, round, year, title) so:
+  //        * Same Paper ID with price change only merges into 1 row summing actual historical prices.
+  //        * Same Paper ID whose metadata (competition/round/year/title) changed between purchases
+  //          splits cleanly into separate snapshot rows with unique rowKey (zero duplicate React keys).
+  //        * Different Paper IDs with the same title NEVER merge.
   const paperMap = new Map();
-  if (showZeroSales) {
-    for (const paper of sellableCatalogPapers || []) {
-      if (!paper?.id) continue;
-      const compId = String(paper.competitionId || '').trim().toLowerCase();
-      const compShort = compById.get(compId) || (compId ? compId.toUpperCase() : 'ไม่ระบุรายการสอบ');
-      paperMap.set(paper.id, {
-        paperId: paper.id,
-        title: paper.title || paper.name || '',
-        competitionId: compId || null,
-        competitionShort: compShort,
-        paperRound: paper.paperRoundType || '',
-        paperYear: paper.paperYear != null ? String(paper.paperYear) : '',
+  const purchasedPaperIds = new Set();
+  const purchasedCompMap = new Map();
+
+  for (const record of displayRecords) {
+    const compShort = record.paperCompetitionShort || 'ไม่ระบุรายการสอบ';
+    if (!purchasedCompMap.has(compShort)) {
+      purchasedCompMap.set(compShort, {
+        exam: compShort,
+        competitionId: record.paperCompetitionId,
         sets: 0,
         totalSatang: 0,
         total: 0,
-        minUnitPriceSatang: null,
-        maxUnitPriceSatang: null,
         buyersSet: new Set(),
-        currentlyOnSale: true,
       });
     }
-  }
-  for (const record of displayRecords) {
-    const key = record.paperId || `${record.paperCompetitionShort}::${record.paperTitle}`;
-    if (!paperMap.has(key)) {
-      paperMap.set(key, {
-        paperId: record.paperId,
+    const compEntry = purchasedCompMap.get(compShort);
+    compEntry.sets += record.quantity;
+    compEntry.totalSatang += record.totalPriceSatang;
+    compEntry.total = compEntry.totalSatang / 100;
+    if (record.applicationId) compEntry.buyersSet.add(record.applicationId);
+
+    const normalizedPaperId = String(record.paperId || '').trim();
+    if (normalizedPaperId) purchasedPaperIds.add(normalizedPaperId);
+    const snapshotKey = [
+      normalizedPaperId || 'legacy',
+      String(record.paperCompetitionId || compShort).trim().toLowerCase(),
+      String(record.paperRound || '').trim().toUpperCase(),
+      String(record.paperYear || '').trim(),
+      String(record.paperTitle || '').trim(),
+    ].join('::');
+
+    if (!paperMap.has(snapshotKey)) {
+      paperMap.set(snapshotKey, {
+        rowKey: snapshotKey,
+        paperId: normalizedPaperId,
         title: record.paperTitle,
         competitionId: record.paperCompetitionId,
-        competitionShort: record.paperCompetitionShort,
+        competitionShort: compShort,
         paperRound: record.paperRound,
         paperYear: record.paperYear,
         sets: 0,
@@ -319,14 +312,10 @@ export function summarizePastPaperReport(
         minUnitPriceSatang: null,
         maxUnitPriceSatang: null,
         buyersSet: new Set(),
-        currentlyOnSale: false,
+        currentlyOnSale: Boolean(normalizedPaperId && sellablePaperIdSet.has(normalizedPaperId)),
       });
     }
-    const entry = paperMap.get(key);
-    // Preserve snapshot title if this paper only came from historical purchases
-    if (!entry.title) entry.title = record.paperTitle;
-    if (!entry.paperRound && record.paperRound) entry.paperRound = record.paperRound;
-    if (!entry.paperYear && record.paperYear) entry.paperYear = record.paperYear;
+    const entry = paperMap.get(snapshotKey);
     entry.sets += record.quantity;
     entry.totalSatang += record.totalPriceSatang;
     entry.total = entry.totalSatang / 100;
@@ -338,6 +327,51 @@ export function summarizePastPaperReport(
       : Math.max(entry.maxUnitPriceSatang, record.unitPriceSatang);
     if (record.applicationId) entry.buyersSet.add(record.applicationId);
   }
+
+  // 2. When showZeroSales=true, ONLY append sellable catalog papers that have ZERO purchases
+  //    in displayRecords — NEVER mutate or re-categorize already-purchased snapshot rows.
+  if (showZeroSales) {
+    for (const paper of sellableCatalogPapers || []) {
+      const id = String(paper?.id || '').trim();
+      if (!id || purchasedPaperIds.has(id)) continue;
+      const compId = String(paper.competitionId || '').trim().toLowerCase();
+      const compShort = compById.get(compId) || (compId ? compId.toUpperCase() : 'ไม่ระบุรายการสอบ');
+      if (!purchasedCompMap.has(compShort)) {
+        purchasedCompMap.set(compShort, {
+          exam: compShort,
+          competitionId: compId || null,
+          sets: 0,
+          totalSatang: 0,
+          total: 0,
+          buyersSet: new Set(),
+        });
+      }
+      const zeroKey = `${id}::zero-sale`;
+      if (!paperMap.has(zeroKey)) {
+        paperMap.set(zeroKey, {
+          rowKey: zeroKey,
+          paperId: id,
+          title: paper.title || paper.name || '',
+          competitionId: compId || null,
+          competitionShort: compShort,
+          paperRound: paper.paperRoundType || '',
+          paperYear: paper.paperYear != null ? String(paper.paperYear) : '',
+          sets: 0,
+          totalSatang: 0,
+          total: 0,
+          minUnitPriceSatang: null,
+          maxUnitPriceSatang: null,
+          buyersSet: new Set(),
+          currentlyOnSale: true,
+        });
+      }
+    }
+  }
+
+  const byCompetition = [...purchasedCompMap.values()]
+    .map(({ buyersSet, ...rest }) => ({ ...rest, buyers: buyersSet.size }))
+    .sort((a, b) => b.sets - a.sets || a.exam.localeCompare(b.exam, 'th'));
+
   const byPaper = [...paperMap.values()]
     .map(({ buyersSet, minUnitPriceSatang, maxUnitPriceSatang, ...rest }) => ({
       ...rest,

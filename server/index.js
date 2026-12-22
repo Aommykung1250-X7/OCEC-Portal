@@ -25,6 +25,7 @@ import {
   listAdminPastPapers,
   listPastPaperSaleSettings,
   loadCatalog,
+  loadPublicCatalog,
   parseCatalogRevision,
   previewCopyPastPaperSaleSettings,
   restorePastPaper,
@@ -332,8 +333,12 @@ export function buildApp({
   } } }, async (request) => ({ application: await getPublicApplicationForEdit(request.body.candidateName, request.body.phoneLast4) }));
 
   app.get('/api/catalog', async (_request, reply) => {
-    const catalog = await loadCatalog();
+    const catalog = await loadPublicCatalog();
     return reply.header('ETag', formatCatalogEtag(catalog.revision)).header('Cache-Control', 'no-cache').send(catalog);
+  });
+  app.get('/api/admin/catalog', { onRequest: sensitiveNoStore, preHandler: requireAdmin }, async (_request, reply) => {
+    const catalog = await loadCatalog();
+    return reply.header('ETag', formatCatalogEtag(catalog.revision)).send(catalog);
   });
   app.put('/api/admin/catalog', { preHandler: requireAdmin }, async (request, reply) => {
     const catalog = await saveCatalogSnapshot(request.body, request.user.id, extractCatalogRevision(request, { required: true }));

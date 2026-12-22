@@ -146,7 +146,6 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
   await nextApplicationStep(page);
-  await nextApplicationStep(page);
   await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input[type="checkbox"]').first().check();

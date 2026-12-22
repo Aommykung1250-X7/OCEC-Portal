@@ -9,6 +9,7 @@ import {
   COMPETITION_PAST_PAPER_GROUP_TITLES,
   derivePastPaperGroupName,
   getPastPaperCompetitionId,
+  isPastPaperCompleteForSale,
   normalizePaperRoundType,
   normalizePaperYear,
   normalizeRegistrationRoundType,
@@ -129,7 +130,7 @@ async function loadCatalogWithClient(client) {
      GROUP BY s.id
      ORDER BY s.academic_year DESC, s.registration_round_type`,
   );
-  const activePaperIdSet = new Set(pastPapers.rows.filter((r) => r.active !== false && !r.archived).map((r) => r.id));
+  const sellablePaperIdSet = new Set(pastPapers.rows.filter((r) => isPastPaperCompleteForSale(r)).map((r) => r.id));
   const accounts = await client.query('SELECT * FROM payment_accounts WHERE active=true ORDER BY id');
   const competitions = await client.query('SELECT * FROM competitions ORDER BY id');
   const centerPoster = await client.query("SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version FROM application_center_poster WHERE id=1");
@@ -274,7 +275,7 @@ async function loadCatalogWithClient(client) {
       id: row.id,
       academicYear: normalizeSaleAcademicYear(row.academic_year) || row.academic_year,
       registrationRoundType: row.registration_round_type,
-      paperIds: (row.paper_ids || []).filter((paperId) => activePaperIdSet.has(paperId)),
+      paperIds: (row.paper_ids || []).filter((paperId) => sellablePaperIdSet.has(paperId)),
       updatedAt: row.updated_at?.toISOString?.() || row.updated_at || null,
       updatedBy: row.updated_by || null,
     })),
@@ -297,6 +298,48 @@ async function loadCatalogWithClient(client) {
     finalShirtImages: globalShirtImages,
     revision: Number(revisionResult.rows[0]?.revision || 1),
   };
+}
+
+/**
+ * Project the internal admin catalog into a strict Public Catalog DTO:
+ * - Omits the full pastPapers catalog (including unsellable/archived/needsReview items).
+ * - Omits pastPaperSaleSettings and all internal admin metadata (updatedBy, legacy per-round paper config).
+ * Public registration flows load sellable past papers strictly via GET /api/past-papers/sellable.
+ */
+export function toPublicCatalogDto(catalog) {
+  if (!catalog) return catalog;
+  return {
+    progressionResultsPublished: Boolean(catalog.progressionResultsPublished),
+    competitions: (catalog.competitions || []).map((comp) => ({
+      id: comp.id,
+      short: comp.short,
+      name: comp.name,
+      subject: comp.subject,
+      active: comp.active,
+      gradeOptions: comp.gradeOptions,
+    })),
+    competitionGrades: catalog.competitionGrades,
+    exams: (catalog.exams || []).map((exam) => {
+      const {
+        pastPapersConfigured: _cfg,
+        selectedPastPaperIds: _sel,
+        excludedPastPaperIds: _exc,
+        ...publicExam
+      } = exam;
+      return publicExam;
+    }),
+    grades: catalog.grades,
+    centers: catalog.centers,
+    paymentAccounts: catalog.paymentAccounts,
+    centerPosterVersion: catalog.centerPosterVersion,
+    finalShirtImages: catalog.finalShirtImages,
+    revision: catalog.revision,
+  };
+}
+
+export async function loadPublicCatalog() {
+  const catalog = await loadCatalog();
+  return toPublicCatalogDto(catalog);
 }
 
 export async function loadCatalog() {
@@ -812,11 +855,14 @@ async function catalogAuditSnapshot(client) {
 
 /** Persist the current admin-edited catalog atomically; referenced rows are archived, never hard-deleted. */
 export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {}) {
-  for (const key of ['exams', 'grades', 'centers', 'pastPapers', 'paymentAccounts']) {
+  for (const key of ['exams', 'grades', 'centers', 'paymentAccounts']) {
     if (!Array.isArray(snapshot?.[key])) throw fail(`Catalog field ${key} must be an array`);
   }
+  if (snapshot?.pastPapers !== undefined && !Array.isArray(snapshot.pastPapers)) {
+    throw fail('Catalog field pastPapers must be an array');
+  }
   const expectedRevision = revisionOptions.expectedRevision ?? parseCatalogRevision(snapshot?.expectedRevision ?? snapshot?.revision);
-  const { labelIds, duplicateGradeIds, grades, centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot);
+  const { labelIds, duplicateGradeIds, grades, centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { papersOptional: true });
   const roundIds = new Set();
   const onlineCenterIds = new Set(centers.filter((center) => center.code === '500').map((center) => center.id));
   const exams = snapshot.exams.map((exam) => {
@@ -1589,13 +1635,22 @@ export async function savePastPaperSaleSettings({ academicYear, registrationRoun
 
     if (uniqueIds.length) {
       const found = await client.query(
-        'SELECT id, active, archived FROM past_papers WHERE id=ANY($1::text[])',
+        'SELECT id, competition_id, paper_round_type, paper_year, active, archived, needs_review FROM past_papers WHERE id=ANY($1::text[])',
         [uniqueIds],
       );
-      const validIds = new Set(found.rows.filter((r) => r.active !== false && !r.archived).map((r) => r.id));
+      const validIds = new Set(found.rows.filter((r) => isPastPaperCompleteForSale(r)).map((r) => r.id));
       const invalidIds = uniqueIds.filter((paperId) => !validIds.has(paperId));
       if (invalidIds.length) {
-        throw fail('พบข้อสอบเก่าที่ไม่มีอยู่ในคลัง ถูกปิดใช้งาน หรือถูกจัดเก็บ (Archive) แล้ว จึงไม่สามารถเปิดขายได้', 400);
+        const incompleteIds = found.rows
+          .filter((r) => r.active !== false && !r.archived && !isPastPaperCompleteForSale(r))
+          .map((r) => r.id);
+        const message = incompleteIds.length
+          ? 'พบข้อสอบเก่าที่ข้อมูลยังไม่ครบหรือรอตรวจสอบ (needs_review) กรุณาแก้ไขข้อมูลรายการสอบ รอบ และปีการศึกษาในคลังก่อนเปิดขาย'
+          : 'พบข้อสอบเก่าที่ไม่มีอยู่ในคลัง ถูกปิดใช้งาน หรือถูกจัดเก็บ (Archive) แล้ว จึงไม่สามารถเปิดขายได้';
+        throw Object.assign(fail(message, 400), {
+          code: 'PAST_PAPER_NOT_FOR_SALE',
+          invalidPastPaperIds: invalidIds,
+        });
       }
     }
 
@@ -1678,7 +1733,7 @@ export async function previewCopyPastPaperSaleSettings({ sourceAcademicYear, tar
     };
   }
   const itemsRes = await db.query(
-    `SELECT pp.id, pp.title, pp.competition_id, pp.paper_round_type, pp.paper_year, pp.price_satang, pp.active, pp.archived
+    `SELECT pp.id, pp.title, pp.competition_id, pp.paper_round_type, pp.paper_year, pp.price_satang, pp.active, pp.archived, pp.needs_review
      FROM past_paper_sale_items i
      JOIN past_papers pp ON pp.id = i.past_paper_id
      WHERE i.sale_setting_id = $1
@@ -1697,8 +1752,9 @@ export async function previewCopyPastPaperSaleSettings({ sourceAcademicYear, tar
       price: Number(row.price_satang || 0) / 100,
       active: row.active !== false,
       archived: Boolean(row.archived),
+      needsReview: Boolean(row.needs_review),
     };
-    if (mapped.active && !mapped.archived) copyablePapers.push(mapped);
+    if (isPastPaperCompleteForSale(mapped)) copyablePapers.push(mapped);
     else skippedArchivedPapers.push(mapped);
   }
   return {
@@ -1725,7 +1781,20 @@ export async function getPublicSellablePastPapers({ year, roundType = 'HEAT' }) 
   });
   const allowed = new Set(setting.paperIds);
   const papers = setting.configured
-    ? catalog.pastPapers.filter((p) => p.active !== false && !p.archived && allowed.has(p.id))
+    ? catalog.pastPapers
+      .filter((p) => isPastPaperCompleteForSale(p) && allowed.has(p.id))
+      .map((p) => ({
+        id: p.id,
+        competitionId: p.competitionId,
+        paperRoundType: p.paperRoundType,
+        paperYear: p.paperYear,
+        group: p.group,
+        title: p.title,
+        detail: p.detail,
+        name: p.name,
+        price: p.price,
+        priceSatang: p.priceSatang,
+      }))
     : [];
   return {
     academicYear,

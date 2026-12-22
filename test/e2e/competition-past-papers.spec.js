@@ -150,3 +150,45 @@ test('central past-paper catalog (5-field), central sale settings (explicit allo
   await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2025');
   await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2027');
 });
+
+test('Issue 4 E2E: sellable past-papers API failure does not silently skip the step and Retry recovers without losing form inputs', async ({ page }) => {
+  await clearMockHeatRegistrationDrafts();
+  let failSellable = true;
+  await page.route('**/api/past-papers/sellable*', async (route) => {
+    if (failSellable) {
+      await route.fulfill({ status: 503, contentType: 'application/json', json: { error: 'บริการชั่วคราวไม่พร้อมใช้งาน' } });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+  await expect(page).toHaveURL(/\/apply/);
+  await selectApplicationSource(page);
+  await fillApplicationStudent(page, 'RetryUser');
+  await nextApplicationStep(page);
+
+  const firstComp = page.locator('.competition-card').first();
+  await expect(firstComp).toBeVisible();
+  await firstComp.getByRole('checkbox').check();
+  await firstComp.locator('.competition-grade select').selectOption({ index: 1 });
+  await firstComp.locator('.competition-center-field select').selectOption({ index: 1 });
+  await nextApplicationStep(page);
+
+  // MUST NOT skip past-papers step when API failed; must display alert + Retry button and block advancing
+  const errorBox = page.locator('[data-past-papers-error]');
+  await expect(errorBox).toBeVisible();
+  await expect(errorBox).toContainText('ไม่สามารถโหลดรายการข้อสอบเก่าได้');
+  await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeDisabled();
+
+  // Re-enable API and click Retry
+  failSellable = false;
+  const recovered = page.waitForResponse((res) => res.url().includes('/api/past-papers/sellable') && res.ok());
+  await errorBox.getByRole('button', { name: 'ลองโหลดข้อสอบเก่าอีกครั้ง' }).click();
+  await recovered;
+
+  // Past-paper grid loads cleanly, and returning to review shows preserved applicant input "RetryUser"
+  await expect(page.locator('.past-paper-grid')).toBeVisible();
+  await nextApplicationStep(page);
+  await expect(page.locator('.applicant-review-details')).toContainText('RetryUser');
+});

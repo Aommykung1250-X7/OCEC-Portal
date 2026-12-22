@@ -281,3 +281,166 @@ test("pastPaperReport counts strictly per applicant without Cartesian multiplica
   assert.deepEqual(exportRows[0], PAST_PAPER_EXPORT_HEADERS);
   assert.equal(exportRows[1][10], "BBB 2026");
 });
+
+test("Issue 3 Regression: historical report stays immutable across rename/competition/year/round/price edits, multi-snapshot Paper IDs, showZeroSales toggle, archive, and same-title distinct IDs", () => {
+  const makeApp = (id, paperSnapshot) => ({
+    id,
+    status: "confirmed",
+    source: "self",
+    year: "2027",
+    round: "Heat Round",
+    submitted: "2027-02-01T03:00:00Z",
+    candidate: `Student ${id}`,
+    school: "Test School",
+    contactEmail: `${id}@test.com`,
+    competitions: [{ id: "bbb", short: "BBB", grade: "PRIMARY 1", roundType: "HEAT", fee: 500 }],
+    pastPapers: [paperSnapshot],
+  });
+
+  // Scenario from Re-review:
+  // Buyer 1 bought Paper ID 1 when it was (BBB-2025, BBB, HEAT, 2025, 250).
+  // Later Paper ID 1 was edited in catalog to (TIMO-FINAL-2026, TIMO, FINAL, 2026, 350).
+  const appBeforeEdit = makeApp("buyer-1", {
+    id: "paper-1",
+    title: "BBB-2025",
+    competitionId: "bbb",
+    competitionShort: "BBB",
+    paperRoundType: "HEAT",
+    paperYear: 2025,
+    quantity: 1,
+    unitPrice: 250,
+    totalPrice: 250,
+  });
+  const sellableAfterEdit = [
+    {
+      id: "paper-1",
+      title: "TIMO-FINAL-2026",
+      competitionId: "timo",
+      paperRoundType: "FINAL",
+      paperYear: 2026,
+      price: 350,
+      active: true,
+      archived: false,
+    },
+    {
+      id: "paper-zero",
+      title: "HKISO-2026 Zero Sales",
+      competitionId: "hkiso",
+      paperRoundType: "HEAT",
+      paperYear: 2026,
+      price: 250,
+      active: true,
+      archived: false,
+    },
+  ];
+
+  const recordsSingle = buildPastPaperPurchaseRecords([appBeforeEdit], COMPETITIONS);
+
+  // Toggling showZeroSales false vs true MUST NOT mutate BBB-2025 into TIMO-FINAL-2026!
+  const offSummary = summarizePastPaperReport(recordsSingle, {
+    statusFilter: "approved",
+    sellableCatalogPapers: sellableAfterEdit,
+    competitionCatalog: COMPETITIONS,
+    showZeroSales: false,
+  });
+  const onSummary = summarizePastPaperReport(recordsSingle, {
+    statusFilter: "approved",
+    sellableCatalogPapers: sellableAfterEdit,
+    competitionCatalog: COMPETITIONS,
+    showZeroSales: true,
+  });
+
+  // 1-4 & 7: Snapshot title, competition, round, year, sets, total are identical whether showZeroSales is off or on
+  const offRow = offSummary.byPaper.find((r) => r.paperId === "paper-1");
+  const onRow = onSummary.byPaper.find((r) => r.paperId === "paper-1");
+  for (const row of [offRow, onRow]) {
+    assert.equal(row.title, "BBB-2025");
+    assert.equal(row.competitionShort, "BBB");
+    assert.equal(row.paperRound, "HEAT");
+    assert.equal(row.paperYear, "2025");
+    assert.equal(row.sets, 1);
+    assert.equal(row.total, 250);
+    // currentlyOnSale is accurate regardless of showZeroSales!
+    assert.equal(row.currentlyOnSale, true);
+  }
+  // Competition breakdown stays BBB = 1 set / 250 (NOT mutated to TIMO!)
+  assert.equal(offSummary.byCompetition.find((c) => c.exam === "BBB")?.sets, 1);
+  assert.equal(onSummary.byCompetition.find((c) => c.exam === "BBB")?.sets, 1);
+  assert.equal(onSummary.byCompetition.find((c) => c.exam === "TIMO"), undefined);
+  // Zero-sale paper appears ONLY when showZeroSales=true
+  assert.equal(offSummary.byPaper.find((r) => r.paperId === "paper-zero"), undefined);
+  assert.equal(onSummary.byPaper.find((r) => r.paperId === "paper-zero")?.sets, 0);
+  assert.equal(onSummary.byCompetition.find((c) => c.exam === "HKISO")?.sets, 0);
+
+  // 5 & 6: Same Paper ID bought twice:
+  //   - buyer-1 & buyer-1b: same metadata, different price (250 vs 300) -> merged into 2 sets, 550, hasMultiplePrices=true
+  //   - buyer-2: same Paper ID AFTER metadata edited to (TIMO-FINAL-2026, TIMO, FINAL, 2026, 350) -> separate snapshot row with unique rowKey!
+  //   - buyer-3: DIFFERENT Paper ID ("paper-2") with IDENTICAL title "BBB-2025" -> NEVER merged with paper-1!
+  const appPriceChanged = makeApp("buyer-1b", {
+    id: "paper-1",
+    title: "BBB-2025",
+    competitionId: "bbb",
+    competitionShort: "BBB",
+    paperRoundType: "HEAT",
+    paperYear: 2025,
+    quantity: 1,
+    unitPrice: 300,
+    totalPrice: 300,
+  });
+  const appAfterEdit = makeApp("buyer-2", {
+    id: "paper-1",
+    title: "TIMO-FINAL-2026",
+    competitionId: "timo",
+    competitionShort: "TIMO",
+    paperRoundType: "FINAL",
+    paperYear: 2026,
+    quantity: 1,
+    unitPrice: 350,
+    totalPrice: 350,
+  });
+  const appSameTitleOtherId = makeApp("buyer-3", {
+    id: "paper-2",
+    title: "BBB-2025",
+    competitionId: "bbb",
+    competitionShort: "BBB",
+    paperRoundType: "HEAT",
+    paperYear: 2025,
+    quantity: 1,
+    unitPrice: 250,
+    totalPrice: 250,
+  });
+
+  const multiRecords = buildPastPaperPurchaseRecords(
+    [appBeforeEdit, appPriceChanged, appAfterEdit, appSameTitleOtherId],
+    COMPETITIONS,
+  );
+  // 8: Archived paper-2 (not in sellableAfterEdit) keeps historical sales with currentlyOnSale=false
+  const multiSummary = summarizePastPaperReport(multiRecords, {
+    statusFilter: "approved",
+    sellableCatalogPapers: sellableAfterEdit,
+    competitionCatalog: COMPETITIONS,
+    showZeroSales: true,
+  });
+
+  // Unique rowKeys guaranteed (no duplicate React keys!)
+  const rowKeys = multiSummary.byPaper.map((r) => r.rowKey);
+  assert.equal(new Set(rowKeys).size, rowKeys.length);
+
+  const paper1Old = multiSummary.byPaper.find((r) => r.paperId === "paper-1" && r.title === "BBB-2025");
+  const paper1New = multiSummary.byPaper.find((r) => r.paperId === "paper-1" && r.title === "TIMO-FINAL-2026");
+  const paper2Archived = multiSummary.byPaper.find((r) => r.paperId === "paper-2");
+  assert.equal(paper1Old.sets, 2);
+  assert.equal(paper1Old.total, 550);
+  assert.equal(paper1Old.hasMultiplePrices, true);
+  assert.equal(paper1Old.currentlyOnSale, true);
+
+  assert.equal(paper1New.sets, 1);
+  assert.equal(paper1New.total, 350);
+  assert.equal(paper1New.competitionShort, "TIMO");
+  assert.equal(paper1New.paperRound, "FINAL");
+  assert.equal(paper1New.paperYear, "2026");
+
+  assert.equal(paper2Archived.sets, 1);
+  assert.equal(paper2Archived.total, 250);
+  assert.equal(paper2Archived.currentlyOnSale, false);
+});

@@ -6,7 +6,7 @@ import { REGISTRATION_PHONE_ERROR, REGISTRATION_PHONE_MAX_LENGTH, REGISTRATION_P
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useConfirm } from "../../ConfirmDialog.jsx";
-import { filterSelectablePastPapers } from "../../../shared/pastPapers.js";
+import { filterSelectablePastPapers, groupSellablePastPapers } from "../../../shared/pastPapers.js";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { readWorkbook } from "../../excel.js";
 import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWorkbook.js";
@@ -23,7 +23,7 @@ import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm } from "./CertificatePhotoForm.jsx";
 import { schoolDraftPhotoUrl, stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
 
-export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, draftKey, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, pastPaperSaleSettings = [], paymentAccounts, competitions, centerPosterVersion = null, backendEnabled = false }) {
+export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draftNotice, draftKey, notify, step, setStep, competitionFees, examCatalog, competitionCatalog = [], examYear, centerCatalog, pastPaperCatalog, pastPaperSaleSettings = [], sellablePastPapers = null, paymentAccounts, competitions, centerPosterVersion = null, backendEnabled = false }) {
   const confirmAction = useConfirm();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
@@ -35,15 +35,24 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const [excelImportMessage, setExcelImportMessage] = useState("");
   const [expandedApplicantIds, setExpandedApplicantIds] = useState(() => new Set());
   const activeExamYear = examYear || getActiveExamYear(examCatalog, "HEAT");
-  const selectablePastPaperCatalog = filterSelectablePastPapers(pastPaperCatalog, {
-    saleSettings: pastPaperSaleSettings,
-    year: activeExamYear,
-    roundType: "HEAT",
-  });
-  const pastPaperGroups = groupPastPaperCatalog(selectablePastPaperCatalog, { competitionCatalog });
+  const papersReady = sellablePastPapers ? sellablePastPapers.ready : true;
+  const papersLoading = sellablePastPapers ? sellablePastPapers.loading : false;
+  const papersFailed = sellablePastPapers ? sellablePastPapers.failed : false;
+  const papersError = sellablePastPapers?.error || "";
+  const selectablePastPaperCatalog = sellablePastPapers
+    ? (sellablePastPapers.ready ? sellablePastPapers.papers : [])
+    : filterSelectablePastPapers(pastPaperCatalog, {
+      saleSettings: pastPaperSaleSettings,
+      year: activeExamYear,
+      roundType: "HEAT",
+    });
+  const pastPaperGroups = papersReady
+    ? groupSellablePastPapers(selectablePastPaperCatalog, competitionCatalog)
+    : [];
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, "heat");
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
-  const skipPapers = allPastPapers.length === 0;
+  // NEVER skip the past-paper step while loading or when the sellable API failed!
+  const skipPapers = papersReady && allPastPapers.length === 0;
   const review = useApplicationReview(step, setStep, { skipPapers });
 
   useEffect(() => {
@@ -54,6 +63,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   const sellablePaperIdKey = allPastPapers.map((p) => p.id).join("|");
   useEffect(() => {
+    if (!papersReady) return;
     const allowedIds = new Set(allPastPapers.map((p) => p.id));
     setBatch((current) => {
       const changed = current.applicants.some((applicant) =>
@@ -68,7 +78,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         })),
       };
     });
-  }, [sellablePaperIdKey, setBatch]);
+  }, [papersReady, sellablePaperIdKey, setBatch]);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const activeApplicant = batch.applicants.find((applicant) => applicant.id === batch.activeId) || batch.applicants[0];
   const activeIndex = Math.max(0, batch.applicants.findIndex((applicant) => applicant.id === activeApplicant.id));
@@ -313,6 +323,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       }
       if (!validateApplicants(examIssue, APPLICATION_STEPS.competition)) return;
     }
+    if (step === APPLICATION_STEPS.papers && !papersReady) {
+      return;
+    }
     if (!paymentStep) {
       setFormError("");
       setErrorSection("");
@@ -407,6 +420,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 : current.applicants,
             };
           });
+          sellablePastPapers?.reload?.();
         }
         setFormError(outcome.error);
         setErrorSection("payment");
@@ -502,9 +516,15 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             <section className="school-import-panel grid min-w-0 gap-3 rounded-xl border border-ocec-border bg-ocec-background p-3 sm:p-4" aria-labelledby="school-excel-heading">
               <div className="school-import-copy flex min-w-0 items-start gap-3"><span className="school-import-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name="file" /></span><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold text-ocec-brand" id="school-excel-heading">นำเข้ารายชื่อจาก Excel</strong><small className="text-xs leading-relaxed text-ocec-muted">ใช้ชีตเดียว · 1 แถวต่อผู้เข้าสอบ · เลือกรายการสอบ ระดับชั้น รูปแบบสอบ ศูนย์สอบ และอีเมลเข้าสอบออนไลน์แยกตามรายการในแถวเดียวกัน</small></div></div>
               <div className="school-import-actions grid grid-cols-1 items-stretch gap-2 sm:grid-cols-2">
-                <Button variant="outline" icon="download" onClick={() => downloadSchoolTemplate({ centerCatalog: activeCenterCatalog, competitions, pastPaperCatalog: selectablePastPaperCatalog }, `ocec-school-registration-${activeExamYear}.xlsx`)}>ดาวน์โหลด Template Excel</Button>
-                <label htmlFor="school-batch-excel-upload" className="button button-outline school-excel-upload-button"><Icon name="upload" size={17} /><span>{excelPreview ? "เปลี่ยนไฟล์ Excel" : "เลือกไฟล์ Excel"}</span><input id="school-batch-excel-upload" type="file" accept=".xlsx" onChange={(event) => { stageSchoolWorkbook(event.target.files?.[0]); event.target.value = ""; }} /></label>
+                <Button variant="outline" icon="download" disabled={!papersReady} onClick={() => downloadSchoolTemplate({ centerCatalog: activeCenterCatalog, competitions, pastPaperCatalog: selectablePastPaperCatalog }, `ocec-school-registration-${activeExamYear}.xlsx`)}>ดาวน์โหลด Template Excel</Button>
+                <label htmlFor="school-batch-excel-upload" className={`button button-outline school-excel-upload-button${!papersReady ? " pointer-events-none opacity-60" : ""}`}><Icon name="upload" size={17} /><span>{excelPreview ? "เปลี่ยนไฟล์ Excel" : "เลือกไฟล์ Excel"}</span><input id="school-batch-excel-upload" type="file" accept=".xlsx" disabled={!papersReady} onChange={(event) => { stageSchoolWorkbook(event.target.files?.[0]); event.target.value = ""; }} /></label>
               </div>
+              {papersFailed ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700" role="alert">
+                  <span>โหลดรายการข้อสอบเก่าสำหรับเทมเพลตไม่สำเร็จ: {papersError}</span>
+                  <Button type="button" variant="outline" className="min-h-8 px-2.5 text-xs" onClick={() => sellablePastPapers?.reload?.()}>ลองโหลดอีกครั้ง</Button>
+                </div>
+              ) : null}
               {excelImportMessage ? <p className={`school-excel-message${excelPreview?.issues.length ? " school-excel-message-error" : ""}`} role="status">{excelImportMessage}</p> : null}
               {excelPreview ? <div className="school-excel-preview"><div className="school-excel-preview-head"><strong>ตัวอย่างข้อมูลจาก {excelPreview.fileName}</strong><span>{excelPreview.applicants.length} คน · {excelPreview.issues.length} จุดที่ต้องแก้</span></div>
                 {excelPreview.applicants.length ? <div className="school-excel-preview-names">{excelPreview.applicants.slice(0, 4).map((applicant, index) => <span key={`${applicant.rowId}-${index}`}>{applicant.rowId} · {applicant.candidate || `${applicant.firstName} ${applicant.lastName}`}</span>)}{excelPreview.applicants.length > 4 ? <small>และอีก {excelPreview.applicants.length - 4} คน</small> : null}</div> : null}
@@ -594,12 +614,30 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           {step === APPLICATION_STEPS.papers && !skipPapers ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby={`school-zone-papers-${activeApplicant.id}`}>
             <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-papers-${activeApplicant.id}`}>Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกข้อสอบเก่าให้ผู้เข้าสอบคนนี้ได้อย่างอิสระ (สามารถเลือกซื้อข้ามรายการสอบได้)</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวมคนนี้ {totalLabel(activeTotals.papersTotal)}</span></div>
-            {applicantPicker}
-            <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => {
-              const meta = [paper.paperRoundType, paper.paperYear].filter(Boolean).join(" · ");
-              return <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={activeApplicant.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong>{(meta || paper.detail) ? <small className="break-words text-xs leading-snug text-ocec-muted">{[meta, paper.detail].filter(Boolean).join(" · ")}</small> : null}</span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{Number(paper.price || 0).toLocaleString()}</b></label>;
-            })}</div></fieldset>)}</div>
-            <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed">สามารถซื้อข้อสอบเก่าได้ทุกหมวดที่เปิดขายในรอบนี้ แม้ผู้เข้าสอบไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า</p><p className="my-1 text-xs leading-relaxed">เจ้าหน้าที่ส่งข้อมูลเข้าใช้งานทางอีเมลภายใน 3–5 วันหลังสมัคร หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</p></div>
+            {papersLoading ? (
+              <div className="grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-5 text-center text-sm text-ocec-muted" role="status" data-past-papers-loading>
+                <strong>กำลังโหลดรายการข้อสอบเก่าที่เปิดขาย…</strong>
+                <small>กรุณารอสักครู่ ระบบกำลังตรวจสอบรายการข้อสอบเก่าของรอบนี้</small>
+              </div>
+            ) : papersFailed ? (
+              <div className="grid justify-items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert" data-past-papers-error>
+                <div>
+                  <strong className="block font-semibold">ไม่สามารถโหลดรายการข้อสอบเก่าได้</strong>
+                  <p className="m-0 mt-1 text-xs leading-relaxed">{papersError}</p>
+                  <small className="mt-1 block text-xs text-red-700">ข้อมูลผู้สมัครทุกคนที่กรอกไว้จะไม่สูญหาย กรุณาลองโหลดใหม่อีกครั้ง</small>
+                </div>
+                <Button type="button" variant="outline" icon="sync" onClick={() => sellablePastPapers?.reload?.()}>ลองโหลดข้อสอบเก่าอีกครั้ง</Button>
+              </div>
+            ) : (
+              <>
+                {applicantPicker}
+                <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => {
+                  const meta = [paper.paperRoundType, paper.paperYear].filter(Boolean).join(" · ");
+                  return <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={activeApplicant.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong>{(meta || paper.detail) ? <small className="break-words text-xs leading-snug text-ocec-muted">{[meta, paper.detail].filter(Boolean).join(" · ")}</small> : null}</span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{Number(paper.price || 0).toLocaleString()}</b></label>;
+                })}</div></fieldset>)}</div>
+                <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed">สามารถซื้อข้อสอบเก่าได้ทุกหมวดที่เปิดขายในรอบนี้ แม้ผู้เข้าสอบไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า</p><p className="my-1 text-xs leading-relaxed">เจ้าหน้าที่ส่งข้อมูลเข้าใช้งานทางอีเมลภายใน 3–5 วันหลังสมัคร หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</p></div>
+              </>
+            )}
           </section>
           ) : null}
 
@@ -817,7 +855,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             } : undefined}
             last={step === APPLICATION_STEPS.payment}
             submitLabel={`ส่งใบสมัคร ${batch.applicants.length} คน`}
-            disabled={slipUploading || photoUploading}
+            disabled={slipUploading || photoUploading || (step === APPLICATION_STEPS.papers && !papersReady)}
             submitting={isSubmitting}
             editing={review.editing}
           >

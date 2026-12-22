@@ -200,10 +200,24 @@ export function isPastPaperActiveInCatalog(paper) {
 }
 
 /**
+ * Authoritative shared guardrail: a past paper is eligible to be placed on sale or purchased
+ * ONLY when it is active, not archived, not flagged needs_review, and has complete valid
+ * structured metadata (competitionId, paperRoundType in HEAT/FINAL, 4-digit Gregorian paperYear).
+ */
+export function isPastPaperCompleteForSale(paper) {
+  if (!isPastPaperActiveInCatalog(paper)) return false;
+  if (paper.needsReview === true || paper.needs_review === true) return false;
+  const competitionId = getPastPaperCompetitionId(paper);
+  const paperRoundType = normalizePaperRoundType(paper.paperRoundType ?? paper.paper_round_type);
+  const paperYear = normalizePaperYear(paper.paperYear ?? paper.paper_year);
+  return Boolean(competitionId && paperRoundType && paperYear);
+}
+
+/**
  * Check whether a single past paper is sellable under the central explicit allowlist.
  */
 export function isPastPaperSelectable(paper, options = {}) {
-  if (!isPastPaperActiveInCatalog(paper)) return false;
+  if (!isPastPaperCompleteForSale(paper)) return false;
   const setting = resolvePastPaperSaleSetting(options.saleSettings ?? options.pastPaperSaleSettings ?? [], {
     year: options.year,
     roundType: options.roundType || "HEAT",
@@ -213,8 +227,8 @@ export function isPastPaperSelectable(paper, options = {}) {
 }
 
 /**
- * Return ONLY active, non-archived catalog papers that are explicitly enabled in saleSettings
- * for the given (year, roundType).
+ * Return ONLY active, non-archived, complete (non-needs_review) catalog papers that are
+ * explicitly enabled in saleSettings for the given (year, roundType).
  */
 export function filterSelectablePastPapers(pastPaperCatalog = [], options = {}) {
   const setting = resolvePastPaperSaleSetting(options.saleSettings ?? options.pastPaperSaleSettings ?? [], {
@@ -223,7 +237,7 @@ export function filterSelectablePastPapers(pastPaperCatalog = [], options = {}) 
   });
   if (!setting.configured || !setting.paperIds.length) return [];
   const allowed = new Set(setting.paperIds);
-  return (pastPaperCatalog || []).filter((paper) => isPastPaperActiveInCatalog(paper) && allowed.has(paper.id));
+  return (pastPaperCatalog || []).filter((paper) => isPastPaperCompleteForSale(paper) && allowed.has(paper.id));
 }
 
 export function comparePastPapersNewestFirst(left, right) {

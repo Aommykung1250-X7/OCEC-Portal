@@ -11,7 +11,7 @@ import { paymentSlipDisplayName } from './paymentSlipFiles.js';
 import { nextPaymentSlipFileName } from './paymentSlipSequence.js';
 import { FINAL_ONSITE_CENTER } from '../shared/finalPackages.js';
 import { computeRoundLifecycle, getSourceRoundTypeFor } from '../shared/roundLifecycle.js';
-import { normalizeSaleAcademicYear, parsePriceToSatang } from '../shared/pastPapers.js';
+import { isPastPaperCompleteForSale, normalizeSaleAcademicYear, parsePriceToSatang } from '../shared/pastPapers.js';
 import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
@@ -498,6 +498,14 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     throw invalid('ข้อสอบเก่าบางรายการถูกปิดใช้งานหรือยกเลิกแล้ว กรุณาตรวจสอบรายการข้อสอบเก่าอีกครั้ง', 400, {
       code: 'PAST_PAPER_NOT_FOR_SALE',
     });
+  }
+  const incompletePapers = papers.rows.filter((paper) => !isPastPaperCompleteForSale(paper));
+  if (incompletePapers.length > 0) {
+    throw invalid(
+      'ข้อสอบเก่าบางรายการยังไม่พร้อมเปิดขาย (รอตรวจสอบข้อมูลในคลัง) กรุณาตรวจสอบรายการและยอดชำระอีกครั้ง',
+      400,
+      { code: 'PAST_PAPER_NOT_FOR_SALE', invalidPastPaperIds: incompletePapers.map((paper) => paper.id) },
+    );
   }
   if (papers.rows.length > 0) {
     const rawYear = resolved[0]?.round?.year || '';

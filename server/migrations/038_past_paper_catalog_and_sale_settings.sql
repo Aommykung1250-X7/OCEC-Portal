@@ -124,8 +124,17 @@ SET paper_year = CASE
 WHERE paper_year IS NULL;
 
 UPDATE past_papers
-SET needs_review = (competition_id IS NULL OR paper_round_type IS NULL OR paper_year IS NULL)
-WHERE archived = false;
+SET needs_review = true
+WHERE archived = false
+  AND (
+    competition_id IS NULL
+    OR btrim(competition_id) = ''
+    OR paper_round_type IS NULL
+    OR paper_round_type NOT IN ('HEAT', 'FINAL')
+    OR paper_year IS NULL
+    OR paper_year < 1900
+    OR paper_year > 2399
+  );
 
 -- 2. Backfill historical purchase snapshots on application_past_papers without altering existing amounts or snapshots.
 UPDATE application_past_papers app_pp
@@ -154,18 +163,24 @@ LEFT JOIN competitions c ON c.id = pp.competition_id
 WHERE app_pp.past_paper_id = pp.id;
 
 -- 3. Backfill central past_paper_sale_settings from existing active exam_rounds conservatively.
--- Only runs for (academic_year, registration_round_type) pairs that do not yet have a central setting,
--- making repeated migration runs completely idempotent.
+-- - Keeps HEAT, FINAL, and explicitly configured FINAL_X strictly separate (NEVER merges FINAL_X into FINAL).
+-- - Leaves unconfigured FINAL_X without its own row so runtime policy falls back to same-year FINAL.
+-- - NEVER auto-enables incomplete or needs_review=true past papers and NEVER assumes unknown round types are HEAT.
+-- - Idempotent across repeated migration runs.
 WITH round_scopes AS (
   SELECT DISTINCT
     CASE
       WHEN r.year ~ '^[0-9]{4}$' AND r.year::integer >= 2400 THEN (r.year::integer - 543)::text
       ELSE r.year
     END AS academic_year,
-    CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE r.round_type END AS registration_round_type
+    r.round_type AS registration_round_type
   FROM exam_rounds r
   WHERE r.active = true
     AND r.year ~ '^[0-9]{4}$'
+    AND (
+      r.round_type IN ('HEAT', 'FINAL')
+      OR (r.round_type = 'FINAL_X' AND r.past_papers_configured = true)
+    )
 ),
 inserted_settings AS (
   INSERT INTO past_paper_sale_settings (academic_year, registration_round_type)
@@ -177,30 +192,49 @@ inserted_settings AS (
 INSERT INTO past_paper_sale_items (sale_setting_id, past_paper_id)
 SELECT DISTINCT s.id, pp.id
 FROM inserted_settings s
-JOIN past_papers pp ON pp.active = true AND pp.archived = false
+JOIN past_papers pp
+  ON pp.active = true
+ AND pp.archived = false
+ AND pp.needs_review = false
+ AND pp.competition_id IS NOT NULL
+ AND btrim(pp.competition_id) <> ''
+ AND pp.paper_round_type IN ('HEAT', 'FINAL')
+ AND pp.paper_year BETWEEN 1900 AND 2399
 WHERE (
-  -- If an exam round for this competition in this (year, round) explicitly configured past papers,
-  -- include ONLY explicitly selected (and non-excluded) papers.
+  -- If an active exam round of the EXACT matching round_type explicitly configured past papers,
+  -- include ONLY explicitly selected (and non-excluded) complete papers.
   EXISTS (
     SELECT 1
     FROM exam_rounds r
     WHERE r.active = true
       AND (CASE WHEN r.year ~ '^[0-9]{4}$' AND r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END) = s.academic_year
-      AND (CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE r.round_type END) = s.registration_round_type
+      AND r.round_type = s.registration_round_type
       AND r.past_papers_configured = true
       AND r.selected_past_paper_ids IS NOT NULL
       AND r.selected_past_paper_ids ? pp.id
       AND NOT (COALESCE(r.excluded_past_paper_ids, '[]'::jsonb) ? pp.id)
   )
   OR (
-    -- If this paper's competition has NO configured exam round for this (year, round),
-    -- preserve legacy sellability for active non-excluded papers (matching prior behavior where unconfigured rounds sold active papers).
-    NOT EXISTS (
+    -- Unconfigured legacy fallback applies ONLY to HEAT and FINAL (NEVER FINAL_X),
+    -- ONLY when this paper's competition actually has an active UNCONFIGURED exam_round in (year, round),
+    -- and ONLY for papers whose explicit paper_round_type strictly matches s.registration_round_type.
+    s.registration_round_type IN ('HEAT', 'FINAL')
+    AND pp.paper_round_type = s.registration_round_type
+    AND EXISTS (
       SELECT 1
       FROM exam_rounds r
       WHERE r.active = true
         AND (CASE WHEN r.year ~ '^[0-9]{4}$' AND r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END) = s.academic_year
-        AND (CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE r.round_type END) = s.registration_round_type
+        AND r.round_type = s.registration_round_type
+        AND r.competition_id = pp.competition_id
+        AND r.past_papers_configured = false
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM exam_rounds r
+      WHERE r.active = true
+        AND (CASE WHEN r.year ~ '^[0-9]{4}$' AND r.year::integer >= 2400 THEN (r.year::integer - 543)::text ELSE r.year END) = s.academic_year
+        AND r.round_type = s.registration_round_type
         AND r.competition_id = pp.competition_id
         AND r.past_papers_configured = true
     )
@@ -213,11 +247,6 @@ WHERE (
           (c.selected_past_paper_ids IS NOT NULL AND NOT (c.selected_past_paper_ids ? pp.id))
           OR (COALESCE(c.excluded_past_paper_ids, '[]'::jsonb) ? pp.id)
         )
-    )
-    -- Only migrate unconfigured legacy papers into HEAT if any active HEAT round exists, and only if paper is not explicitly FINAL.
-    AND (
-      (s.registration_round_type = 'HEAT' AND COALESCE(pp.paper_round_type, 'HEAT') = 'HEAT')
-      OR (s.registration_round_type = 'FINAL' AND pp.paper_round_type = 'FINAL')
     )
   )
 )

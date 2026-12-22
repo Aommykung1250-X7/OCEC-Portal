@@ -26,8 +26,10 @@ import { formatFinalPrice, getAvailableFinalPackageOptions, getFinalPackageOptio
 import { useRegistrationDraft } from "./useRegistrationDraft.js";
 import { RegistrationDraftNotice } from "./RegistrationDraftNotice.jsx";
 import { stageSchoolDraftPhoto } from "../../stagedFileSubmission.js";
+import { useSellablePastPapers } from "./useSellablePastPapers.js";
+import { groupSellablePastPapers } from "../../../shared/pastPapers.js";
 
-export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, pastPaperSaleSettings = [], paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
+export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRoundIds, tempLinkContext = null, onSubmit, competitionFees, examCatalog, competitionCatalog, centerCatalog, pastPaperCatalog, pastPaperSaleSettings = [], catalogRevision = 1, paymentAccounts, centerPosterVersion = null, finalShirtImages = {}, backendEnabled = false, draftOwnerId, notify, registrationSource = "", canRegister = true, onRegistrationSignIn }) {
   const isFinal = kind === "Final";
   const hasTempLink = Boolean(tempLinkContext?.token && tempLinkContext?.roundId);
   const selectedRound = (examCatalog || []).find((exam) => allowedRoundIds?.includes(exam.id) || (hasTempLink && exam.id === tempLinkContext.roundId));
@@ -65,14 +67,20 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const competitions = isFinal && prefill?.competitions?.length
     ? openCompetitions.filter((competition) => prefill.competitions.some((selected) => selected.id === competition.id))
     : openCompetitions;
-  const pastPaperGroups = groupPastPaperCatalog(pastPaperCatalog, {
-    saleSettings: pastPaperSaleSettings,
-    competitionCatalog,
+  const sellablePastPapers = useSellablePastPapers({
     year: examYear,
     roundType: examRoundType,
+    backendEnabled,
+    catalogRevision,
+    fallbackCatalog: pastPaperCatalog,
+    fallbackSaleSettings: pastPaperSaleSettings,
   });
+  const pastPaperGroups = sellablePastPapers.ready
+    ? groupSellablePastPapers(sellablePastPapers.papers, competitionCatalog)
+    : [];
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
-  const skipPapers = allPastPapers.length === 0;
+  // NEVER skip the past-paper step while loading or when the sellable API failed!
+  const skipPapers = sellablePastPapers.ready && allPastPapers.length === 0;
   const paymentFormGroup = isFinal ? "final" : "heat";
   const formPaymentAccounts = filterPaymentAccountsForGroup(paymentAccounts, paymentFormGroup);
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
@@ -206,12 +214,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   }, [skipPapers, step]);
   const sellablePaperIdKey = allPastPapers.map((p) => p.id).join("|");
   useEffect(() => {
+    if (!sellablePastPapers.ready) return;
     const allowedIds = new Set(allPastPapers.map((p) => p.id));
     setForm((current) => {
       const nextIds = (current.pastPaperIds || []).filter((id) => allowedIds.has(id));
       return nextIds.length === (current.pastPaperIds || []).length ? current : { ...current, pastPaperIds: nextIds };
     });
-  }, [sellablePaperIdKey]);
+  }, [sellablePastPapers.ready, sellablePaperIdKey]);
   const formatForCompetition = (competitionId, state = form) => normalizeExamFormat(state.formats?.[competitionId], normalizeExamFormat(state.format));
   const examEmailForCompetition = (competitionId, state = form) => getCompetitionExamEmailValue(state.examEmailsByCompetition, competitionId, state.examEmail);
   const centerForCompetition = (competitionId, state = form) => state.centersByCompetition?.[competitionId] || (state.center && state.competitionIds?.length === 1 ? state.center : "");
@@ -360,6 +369,9 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       }
       setSelectionError("");
     }
+    if (step === APPLICATION_STEPS.papers && !sellablePastPapers.ready) {
+      return;
+    }
     if (step !== APPLICATION_STEPS.payment) {
       review.advance();
       return;
@@ -416,6 +428,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             const invalidSet = new Set(outcome.invalidPastPaperIds);
             setForm((current) => ({ ...current, pastPaperIds: current.pastPaperIds.filter((id) => !invalidSet.has(id)) }));
           }
+          sellablePastPapers.reload();
         }
         setPaymentError(outcome.error);
       }
@@ -441,7 +454,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     </section>;
   }
   if (!showSourceStep && !needsSignIn && applicationSource === "school") {
-    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} paymentAccounts={paymentAccounts} competitions={competitions} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
+    return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} sellablePastPapers={sellablePastPapers} paymentAccounts={paymentAccounts} competitions={competitions} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
   }
   return (
     <div className="page-stack">
@@ -581,11 +594,29 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
           {step === APPLICATION_STEPS.papers && !skipPapers ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-papers">
             <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-papers">Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า</span></strong><small className="text-sm leading-relaxed text-ocec-muted">สามารถเลือกซื้อข้อสอบเก่าได้ทุกหมวดที่เปิดขาย แม้ไม่ได้สมัครสอบรายการนั้น ระบบจะส่งข้อมูลสำหรับเข้าใช้งานทางอีเมล</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวม ฿{pastPapersTotal.toLocaleString()}</span></div>
-            <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => {
-              const meta = [paper.paperRoundType, paper.paperYear].filter(Boolean).join(" · ");
-              return <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong>{(meta || paper.detail) ? <small className="break-words text-xs leading-snug text-ocec-muted">{[meta, paper.detail].filter(Boolean).join(" · ")}</small> : null}</span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{Number(paper.price || 0).toLocaleString()}</b></label>;
-            })}</div></fieldset>)}</div>
-            <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">📚 ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed">เข้าใช้งานผ่าน <a className="font-semibold text-ocec-brand underline underline-offset-2" href="https://www.learnocecth.com/" target="_blank" rel="noreferrer">Learn OCEC Thailand</a> เจ้าหน้าที่จะส่งข้อมูลทางอีเมลภายใน 3–5 วันหลังยื่นใบสมัคร</p><small className="mt-1 block text-xs leading-relaxed text-ocec-muted">สามารถซื้อข้อสอบเก่าได้ทุกหมวดที่เปิดขายในรอบนี้ แม้ไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า · หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</small></div>
+            {sellablePastPapers.loading ? (
+              <div className="grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-5 text-center text-sm text-ocec-muted" role="status" data-past-papers-loading>
+                <strong>กำลังโหลดรายการข้อสอบเก่าที่เปิดขาย…</strong>
+                <small>กรุณารอสักครู่ ระบบกำลังตรวจสอบรายการข้อสอบเก่าของรอบนี้</small>
+              </div>
+            ) : sellablePastPapers.failed ? (
+              <div className="grid justify-items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert" data-past-papers-error>
+                <div>
+                  <strong className="block font-semibold">ไม่สามารถโหลดรายการข้อสอบเก่าได้</strong>
+                  <p className="m-0 mt-1 text-xs leading-relaxed">{sellablePastPapers.error}</p>
+                  <small className="mt-1 block text-xs text-red-700">ข้อมูลที่ท่านกรอกไว้ในขั้นตอนก่อนหน้าจะไม่สูญหาย กรุณาลองโหลดใหม่อีกครั้ง</small>
+                </div>
+                <Button type="button" variant="outline" icon="sync" onClick={sellablePastPapers.reload}>ลองโหลดข้อสอบเก่าอีกครั้ง</Button>
+              </div>
+            ) : (
+              <>
+                <div className="past-paper-grid grid min-w-0 grid-cols-1 items-start gap-2 md:grid-cols-2 xl:grid-cols-3">{pastPaperGroups.map((group) => <fieldset className="past-paper-group m-0 min-w-0 rounded-xl border border-ocec-border bg-white p-3" key={group.id}><legend className="max-w-full px-1 text-xs font-semibold text-ocec-brand">{group.title}</legend><div className="grid gap-1">{group.items.map((paper) => {
+                  const meta = [paper.paperRoundType, paper.paperYear].filter(Boolean).join(" · ");
+                  return <label key={paper.id} className="past-paper-option flex min-w-0 min-h-11 cursor-pointer items-start gap-2 border-b border-slate-200 py-3 last:border-b-0"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.pastPaperIds.includes(paper.id)} onChange={() => togglePastPaper(paper.id)} /><span className="past-paper-copy grid min-w-0 flex-1 gap-1"><strong className="break-words text-xs font-semibold leading-snug text-ocec-ink">{paper.title}</strong>{(meta || paper.detail) ? <small className="break-words text-xs leading-snug text-ocec-muted">{[meta, paper.detail].filter(Boolean).join(" · ")}</small> : null}</span><b className="shrink-0 whitespace-nowrap text-xs font-bold text-ocec-brand">฿{Number(paper.price || 0).toLocaleString()}</b></label>;
+                })}</div></fieldset>)}</div>
+                <div className="past-paper-info mt-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><strong className="text-sm font-semibold text-ocec-brand">📚 ข้อมูลข้อสอบเก่า</strong><p className="my-1 text-xs leading-relaxed">เข้าใช้งานผ่าน <a className="font-semibold text-ocec-brand underline underline-offset-2" href="https://www.learnocecth.com/" target="_blank" rel="noreferrer">Learn OCEC Thailand</a> เจ้าหน้าที่จะส่งข้อมูลทางอีเมลภายใน 3–5 วันหลังยื่นใบสมัคร</p><small className="mt-1 block text-xs leading-relaxed text-ocec-muted">สามารถซื้อข้อสอบเก่าได้ทุกหมวดที่เปิดขายในรอบนี้ แม้ไม่ได้สมัครสอบรายการนั้น เพื่อทบทวนหรือเตรียมสอบล่วงหน้า · หากไม่พบอีเมล โปรดตรวจสอบโฟลเดอร์ Junk หรือ Spam</small></div>
+              </>
+            )}
           </section>
           ) : null}
           {step === APPLICATION_STEPS.payment ? (
@@ -671,7 +702,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
           <ApplicationStepActions onBack={step > firstStep && !review.editing ? () => {
             if (step === APPLICATION_STEPS.payment) update("confirmDetails", false);
             review.back(firstStep);
-          } : undefined} last={step === APPLICATION_STEPS.payment} editing={review.editing} disabled={slipUploading || photoUploading} submitting={isSubmitting}>
+          } : undefined} last={step === APPLICATION_STEPS.payment} editing={review.editing} disabled={slipUploading || photoUploading || (step === APPLICATION_STEPS.papers && !sellablePastPapers.ready)} submitting={isSubmitting}>
             {step === APPLICATION_STEPS.competition ? <ApplicationStepTotal label={`เลือก ${selectedCompetitions.length} รายการ · ค่าสอบ`} amount={registrationFee} /> : null}
             {step === APPLICATION_STEPS.papers ? <ApplicationStepTotal label="ยอดรวม" amount={totalPayment} /> : null}
           </ApplicationStepActions>

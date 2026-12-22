@@ -572,4 +572,337 @@ if (!testUrl) {
     assert.equal(ambigRow.paper_year, null);
     assert.equal(ambigRow.needs_review, true);
   });
+
+  test('Issue 1 (P1): Migration 038 & Forward Migration 039 keep FINAL and FINAL_X strictly separate, honor empty FINAL_X, preserve fallback when FINAL_X unconfigured, protect admin-edited FINAL, and stay idempotent', async () => {
+    const db = getPool();
+    const m038Sql = await readFile(new URL('../server/migrations/038_past_paper_catalog_and_sale_settings.sql', import.meta.url), 'utf8');
+    const m039Sql = await readFile(new URL('../server/migrations/039_past_paper_guardrails_and_reconciliation.sql', import.meta.url), 'utf8');
+
+    const paperA = `fx-paper-a-${runId}`;
+    const paperB = `fx-paper-b-${runId}`;
+    await db.query(
+      `INSERT INTO past_papers(id, competition_id, paper_round_type, paper_year, group_name, title, detail, price_satang, active, archived, needs_review)
+       VALUES
+         ($1, 'bbb', 'FINAL', 2026, 'Big Bay Bei Past Papers', $1, '', 35000, true, false, false),
+         ($2, 'bbb', 'FINAL', 2026, 'Big Bay Bei Past Papers', $2, '', 35000, true, false, false)`,
+      [paperA, paperB],
+    );
+
+    // Case 1 & 4: Year 2031 — FINAL configured with [paperA], FINAL_X configured with [paperB]
+    await db.query(
+      `INSERT INTO exam_rounds(id, competition_id, title, year, round_type, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids)
+       VALUES
+         ($1, 'bbb', 'BBB Final 2031', '2031', 'FINAL', true, true, jsonb_build_array($3::text), '[]'::jsonb),
+         ($2, 'bbb', 'BBB Final X 2031', '2031', 'FINAL_X', true, true, jsonb_build_array($4::text), '[]'::jsonb)`,
+      [`bbb-final-2031-${runId}`, `bbb-finalx-2031-${runId}`, paperA, paperB],
+    );
+
+    // Case 2: Year 2032 — FINAL configured with [paperA], FINAL_X explicitly configured EMPTY []
+    await db.query(
+      `INSERT INTO exam_rounds(id, competition_id, title, year, round_type, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids)
+       VALUES
+         ($1, 'bbb', 'BBB Final 2032', '2032', 'FINAL', true, true, jsonb_build_array($3::text), '[]'::jsonb),
+         ($2, 'bbb', 'BBB Final X 2032', '2032', 'FINAL_X', true, true, '[]'::jsonb, jsonb_build_array($3::text))`,
+      [`bbb-final-2032-${runId}`, `bbb-finalx-2032-${runId}`, paperA],
+    );
+
+    // Case 3: Year 2033 — FINAL configured with [paperA], FINAL_X NOT configured (must fall back to same-year FINAL)
+    await db.query(
+      `INSERT INTO exam_rounds(id, competition_id, title, year, round_type, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids)
+       VALUES
+         ($1, 'bbb', 'BBB Final 2033', '2033', 'FINAL', true, true, jsonb_build_array($3::text), '[]'::jsonb),
+         ($2, 'bbb', 'BBB Final X 2033', '2033', 'FINAL_X', true, false, NULL, '[]'::jsonb)`,
+      [`bbb-final-2033-${runId}`, `bbb-finalx-2033-${runId}`, paperA],
+    );
+
+    // Run 038 twice + 039 twice (idempotency check)
+    await db.query(m038Sql);
+    await db.query(m038Sql);
+    await db.query(m039Sql);
+    await db.query(m039Sql);
+
+    const sellable = async (year, roundType) => {
+      const res = await app.inject({ method: 'GET', url: `/api/past-papers/sellable?year=${year}&roundType=${roundType}` });
+      assert.equal(res.statusCode, 200, res.body);
+      return res.json().papers.map((p) => p.id);
+    };
+
+    // Case 1 & 4: 2031 FINAL has ONLY paperA; 2031 FINAL_X has ONLY paperB
+    assert.deepEqual(await sellable('2031', 'FINAL'), [paperA]);
+    assert.deepEqual(await sellable('2031', 'FINAL_X'), [paperB]);
+
+    // Case 2: 2032 FINAL has paperA; 2032 FINAL_X explicitly empty -> MUST NOT sell paperA!
+    assert.deepEqual(await sellable('2032', 'FINAL'), [paperA]);
+    assert.deepEqual(await sellable('2032', 'FINAL_X'), []);
+
+    // Case 3: 2033 FINAL has paperA; 2033 FINAL_X unconfigured -> falls back to same-year FINAL (paperA)
+    assert.deepEqual(await sellable('2033', 'FINAL'), [paperA]);
+    assert.deepEqual(await sellable('2033', 'FINAL_X'), [paperA]);
+
+    // Case 5 (Post-old-038 forward reconciliation via 039):
+    // Simulate a DB that ALREADY ran the buggy old 038 for year 2034 (unmodified by admin) and year 2035 (modified by admin):
+    await db.query(
+      `INSERT INTO exam_rounds(id, competition_id, title, year, round_type, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids)
+       VALUES
+         ($1, 'bbb', 'BBB Final 2034', '2034', 'FINAL', true, true, jsonb_build_array($5::text), '[]'::jsonb),
+         ($2, 'bbb', 'BBB Final X 2034', '2034', 'FINAL_X', true, true, jsonb_build_array($6::text), '[]'::jsonb),
+         ($3, 'bbb', 'BBB Final 2035', '2035', 'FINAL', true, true, jsonb_build_array($5::text), '[]'::jsonb),
+         ($4, 'bbb', 'BBB Final X 2035', '2035', 'FINAL_X', true, true, jsonb_build_array($6::text), '[]'::jsonb)`,
+      [`bbb-final-2034-${runId}`, `bbb-finalx-2034-${runId}`, `bbb-final-2035-${runId}`, `bbb-finalx-2035-${runId}`, paperA, paperB],
+    );
+    // Simulate buggy old-038 state: FINAL has both paperA & paperB, no FINAL_X row exists yet
+    const s2034 = (await db.query("INSERT INTO past_paper_sale_settings(academic_year, registration_round_type, updated_by) VALUES('2034', 'FINAL', NULL) RETURNING id")).rows[0].id;
+    await db.query('INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1,$2),($1,$3)', [s2034, paperA, paperB]);
+    const s2035 = (await db.query("INSERT INTO past_paper_sale_settings(academic_year, registration_round_type, updated_by) VALUES('2035', 'FINAL', $1) RETURNING id", [adminId])).rows[0].id;
+    await db.query('INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1,$2),($1,$3)', [s2035, paperA, paperB]);
+
+    // Run 039 twice
+    await db.query(m039Sql);
+    await db.query(m039Sql);
+
+    // 2034 (untouched by admin): 039 safely separated FINAL -> [paperA] and FINAL_X -> [paperB]
+    assert.deepEqual(await sellable('2034', 'FINAL'), [paperA]);
+    assert.deepEqual(await sellable('2034', 'FINAL_X'), [paperB]);
+
+    // 2035 (edited by admin): 039 created FINAL_X -> [paperB], PRESERVED admin's FINAL -> [paperA, paperB], and logged review item!
+    assert.deepEqual((await sellable('2035', 'FINAL')).sort(), [paperA, paperB].sort());
+    assert.deepEqual(await sellable('2035', 'FINAL_X'), [paperB]);
+    const review2035 = await db.query(
+      "SELECT reason, action_taken FROM past_paper_migration_review_items WHERE academic_year='2035' AND registration_round_type='FINAL' AND past_paper_id=$1",
+      [paperB],
+    );
+    assert.equal(review2035.rowCount, 1);
+    assert.equal(review2035.rows[0].action_taken, 'flagged_for_manual_review');
+  });
+
+  test('Issue 2 (P1): Incomplete or needs_review past papers are never auto-enabled, blocked in Admin API, Public API, Submit validation, and cleaned by Migration 039; fixing metadata clears needs_review without auto-selling', async () => {
+    const db = getPool();
+    const m038Sql = await readFile(new URL('../server/migrations/038_past_paper_catalog_and_sale_settings.sql', import.meta.url), 'utf8');
+    const m039Sql = await readFile(new URL('../server/migrations/039_past_paper_guardrails_and_reconciliation.sql', import.meta.url), 'utf8');
+
+    // Create 4 incomplete / needs_review papers covering every case (1-4)
+    const pNoComp = `nr-nocomp-${runId}`;
+    const pNoYear = `nr-noyear-${runId}`;
+    const pNoRound = `nr-noround-${runId}`;
+    const pFlagged = `nr-flagged-${runId}`;
+    await db.query(
+      `INSERT INTO past_papers(id, competition_id, paper_round_type, paper_year, group_name, title, detail, price_satang, active, archived, needs_review)
+       VALUES
+         ($1, NULL, 'HEAT', 2026, 'Other', 'No Competition Pack', '', 25000, true, false, true),
+         ($2, 'bbb', 'HEAT', NULL, 'BBB', 'No Year Pack', '', 25000, true, false, true),
+         ($3, 'bbb', NULL, 2026, 'BBB', 'No Round Pack', '', 25000, true, false, true),
+         ($4, 'bbb', 'HEAT', 2026, 'BBB', 'Explicitly Flagged Pack', '', 25000, true, false, true)`,
+      [pNoComp, pNoYear, pNoRound, pFlagged],
+    );
+
+    // Create open 2036 HEAT round for BBB
+    let rev = await currentRev();
+    const yrRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/exams/yearly',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: { competitionId: 'bbb', year: '2036', expectedRevision: rev },
+    });
+    assert.equal(yrRes.statusCode, 201, yrRes.body);
+    rev = yrRes.json().revision;
+    const openRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/exams/bbb-heat-2036',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: {
+        action: 'open_now',
+        openDate: '2026-01-01',
+        closeDate: '2036-12-31',
+        examDate: '2036-09-01',
+        centerIds: ['center-554'],
+        gradeOptions: ['PRIMARY 1'],
+        prices: { paperBased: 500, onlineExam: 500 },
+      },
+    });
+    assert.equal(openRes.statusCode, 200, openRes.body);
+    rev = openRes.json().revision;
+
+    // Running 038 MUST NOT auto-add any incomplete/needs_review paper (especially pNoRound!) into 2036 HEAT
+    await db.query(m038Sql);
+    const sellableAfter038 = (await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2036&roundType=HEAT' })).json().papers.map((p) => p.id);
+    for (const badId of [pNoComp, pNoYear, pNoRound, pFlagged]) {
+      assert.ok(!sellableAfter038.includes(badId), `038 must not auto-enable ${badId}`);
+    }
+
+    // Admin Sale Settings API MUST reject attempting to enable any incomplete / needs_review paper
+    for (const badId of [pNoComp, pNoYear, pNoRound, pFlagged]) {
+      const saveBad = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/past-paper-sales',
+        headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+        payload: { academicYear: '2036', registrationRoundType: 'HEAT', paperIds: [badId] },
+      });
+      assert.equal(saveBad.statusCode, 400, `Expected 400 for ${badId}, got ${saveBad.statusCode}: ${saveBad.body}`);
+      assert.equal(saveBad.json().code, 'PAST_PAPER_NOT_FOR_SALE');
+    }
+
+    // Case 5: Force incomplete papers directly into past_paper_sale_items (simulating legacy/corrupted allowlist)
+    const setting2036 = (await db.query(
+      "INSERT INTO past_paper_sale_settings(academic_year, registration_round_type) VALUES('2036', 'HEAT') ON CONFLICT (academic_year, registration_round_type) DO UPDATE SET updated_at=now() RETURNING id",
+    )).rows[0].id;
+    for (const badId of [pNoComp, pNoYear, pNoRound, pFlagged]) {
+      await db.query('INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [setting2036, badId]);
+    }
+    // Even before 039 cleans them, Public Sellable API and Backend Submit Validation MUST block all 4!
+    const sellableWhileCorrupt = (await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2036&roundType=HEAT' })).json().papers.map((p) => p.id);
+    for (const badId of [pNoComp, pNoYear, pNoRound, pFlagged]) {
+      assert.ok(!sellableWhileCorrupt.includes(badId));
+      await assert.rejects(
+        () => createIndividualDraft({
+          applicant: {
+            firstNameEn: `Block${runId}`, lastNameEn: 'NeedsReview', dateOfBirth: '2017-01-01',
+            schoolName: 'School AA', contactEmail: `nr-${runId}@example.test`, contactPhone: '0811112222',
+          },
+          items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
+          pastPaperIds: [badId],
+        }, ownerId),
+        (err) => err.statusCode === 400 && err.code === 'PAST_PAPER_NOT_FOR_SALE',
+      );
+    }
+
+    // Running Forward Migration 039 removes incomplete papers from past_paper_sale_items & logs them
+    await db.query(m039Sql);
+    const remainingBad = await db.query(
+      'SELECT past_paper_id FROM past_paper_sale_items WHERE sale_setting_id=$1 AND past_paper_id = ANY($2::text[])',
+      [setting2036, [pNoComp, pNoYear, pNoRound]],
+    );
+    assert.equal(remainingBad.rowCount, 0);
+
+    // Case 6: Admin edits pNoRound with complete valid 5 fields -> clears needs_review=false, STILL NOT auto-enabled for sale!
+    rev = await currentRev();
+    const fixRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/past-papers/${encodeURIComponent(pNoRound)}`,
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: {
+        competitionId: 'bbb',
+        paperRoundType: 'HEAT',
+        paperYear: 2026,
+        title: `Fixed Round Pack ${runId}`,
+        price: 250,
+      },
+    });
+    assert.equal(fixRes.statusCode, 200, fixRes.body);
+    assert.equal(fixRes.json().paper.needsReview, false);
+    rev = fixRes.json().revision;
+
+    // Must STILL NOT be sellable or purchasable until admin explicitly enables it
+    const sellableBeforeEnable = (await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2036&roundType=HEAT' })).json().papers.map((p) => p.id);
+    assert.ok(!sellableBeforeEnable.includes(pNoRound));
+    await assert.rejects(
+      () => createIndividualDraft({
+        applicant: {
+          firstNameEn: `FixedNotEnabled${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+          schoolName: 'School AA', contactEmail: `fne-${runId}@example.test`, contactPhone: '0811112223',
+        },
+        items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
+        pastPaperIds: [pNoRound],
+      }, ownerId),
+      (err) => err.statusCode === 400 && err.code === 'PAST_PAPER_NOT_FOR_SALE',
+    );
+
+    // Case 7: Admin explicitly enables the fixed paper -> NOW sellable and purchasable!
+    const enableFixedRes = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/past-paper-sales',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: { academicYear: '2036', registrationRoundType: 'HEAT', paperIds: [pNoRound] },
+    });
+    assert.equal(enableFixedRes.statusCode, 200, enableFixedRes.body);
+    const sellableAfterEnable = (await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2036&roundType=HEAT' })).json().papers.map((p) => p.id);
+    assert.deepEqual(sellableAfterEnable, [pNoRound]);
+    const okDraft = await createIndividualDraft({
+      applicant: {
+        firstNameEn: `FixedEnabled${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+        schoolName: 'School AA', contactEmail: `fe-${runId}@example.test`, contactPhone: '0811112224',
+      },
+      items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
+      pastPaperIds: [pNoRound],
+    }, ownerId);
+    assert.ok(okDraft.id);
+  });
+
+  test('Issue 4 (P2): Public /api/catalog strips full past-paper catalog and admin metadata, /api/past-papers/sellable scopes strictly by (year, round) including intentional cross-round sales, and /api/admin/catalog requires admin auth', async () => {
+    let rev = await currentRev();
+    // Create an unsellable paper + a HEAT-only paper + a FINAL-only paper
+    const createPaper = async (payload) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/admin/past-papers',
+        headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+        payload,
+      });
+      assert.equal(res.statusCode, 201, res.body);
+      rev = res.json().revision;
+      return res.json().paper.id;
+    };
+    const unsellableId = await createPaper({ competitionId: 'timo', paperRoundType: 'HEAT', paperYear: 2025, title: `Unsellable Secret ${runId}`, price: 250 });
+    const heatPaperId = await createPaper({ competitionId: 'bbb', paperRoundType: 'HEAT', paperYear: 2026, title: `Public Heat Only ${runId}`, price: 250 });
+    const finalPaperId = await createPaper({ competitionId: 'bbb', paperRoundType: 'FINAL', paperYear: 2026, title: `Public Final Only ${runId}`, price: 350 });
+
+    // Enable heatPaperId + intentional cross-round finalPaperId in 2037/HEAT, and ONLY finalPaperId in 2037/FINAL
+    let saveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/past-paper-sales',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: { academicYear: '2037', registrationRoundType: 'HEAT', paperIds: [heatPaperId, finalPaperId] },
+    });
+    assert.equal(saveRes.statusCode, 200, saveRes.body);
+    rev = saveRes.json().revision;
+    saveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/past-paper-sales',
+      headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+      payload: { academicYear: '2037', registrationRoundType: 'FINAL', paperIds: [finalPaperId] },
+    });
+    assert.equal(saveRes.statusCode, 200, saveRes.body);
+
+    // 1 & 2: GET /api/catalog MUST NOT leak pastPapers, pastPaperSaleSettings, or updatedBy!
+    const publicCatalogRes = await app.inject({ method: 'GET', url: '/api/catalog' });
+    assert.equal(publicCatalogRes.statusCode, 200);
+    const publicCatalog = publicCatalogRes.json();
+    assert.equal(Object.hasOwn(publicCatalog, 'pastPapers'), false);
+    assert.equal(Object.hasOwn(publicCatalog, 'pastPaperSaleSettings'), false);
+    assert.ok(!publicCatalogRes.body.includes(unsellableId));
+    assert.ok(!publicCatalogRes.body.includes('updatedBy'));
+    assert.ok(!publicCatalogRes.body.includes('selectedPastPaperIds'));
+
+    // 3, 4, 5, 6: GET /api/past-papers/sellable returns ONLY sellable DTOs per (year, round) & supports cross-round sales
+    const heatSellableRes = await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2037&roundType=HEAT' });
+    assert.equal(heatSellableRes.statusCode, 200);
+    const heatSellable = heatSellableRes.json();
+    assert.deepEqual(heatSellable.papers.map((p) => p.id).sort(), [heatPaperId, finalPaperId].sort());
+    assert.ok(!heatSellable.papers.some((p) => p.id === unsellableId));
+    // Clean DTO without internal admin fields
+    assert.equal(Object.hasOwn(heatSellable.papers[0], 'needsReview'), false);
+    assert.equal(Object.hasOwn(heatSellable.papers[0], 'archived'), false);
+    assert.equal(Object.hasOwn(heatSellable.papers[0], 'updatedBy'), false);
+
+    const finalSellableRes = await app.inject({ method: 'GET', url: '/api/past-papers/sellable?year=2037&roundType=FINAL' });
+    assert.equal(finalSellableRes.statusCode, 200);
+    assert.deepEqual(finalSellableRes.json().papers.map((p) => p.id), [finalPaperId]);
+    assert.ok(!finalSellableRes.json().papers.some((p) => p.id === heatPaperId));
+
+    // 7: Admin calling GET /api/admin/catalog sees full catalog including unsellableId & pastPaperSaleSettings
+    const adminCatalogRes = await app.inject({ method: 'GET', url: '/api/admin/catalog', headers: { cookie: adminCookie } });
+    assert.equal(adminCatalogRes.statusCode, 200);
+    const adminCatalog = adminCatalogRes.json();
+    assert.ok(adminCatalog.pastPapers.some((p) => p.id === unsellableId));
+    assert.ok(Array.isArray(adminCatalog.pastPaperSaleSettings) && adminCatalog.pastPaperSaleSettings.length > 0);
+
+    // 8: Anonymous (401) and non-admin user (403) cannot access GET /api/admin/catalog
+    const anonAdminRes = await app.inject({ method: 'GET', url: '/api/admin/catalog' });
+    assert.equal(anonAdminRes.statusCode, 401);
+
+    const userToken = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
+    const userDigest = createHash('sha256').update(userToken).digest('hex');
+    await getPool().query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')", [userDigest, ownerId]);
+    const nonAdminRes = await app.inject({ method: 'GET', url: '/api/admin/catalog', headers: { cookie: `ocec_session=${userToken}` } });
+    assert.equal(nonAdminRes.statusCode, 403);
+  });
 }
