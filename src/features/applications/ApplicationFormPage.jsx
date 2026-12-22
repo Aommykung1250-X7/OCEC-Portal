@@ -9,6 +9,7 @@ import { formatThaiDate, getExamRoundType, isCivilDate } from "../../examUtils.j
 import { getFormCompetitions } from "../../applicationCatalog.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
+import { RegistrationFormSkeleton } from "../../components/ui/Skeleton.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
@@ -404,11 +405,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
 
   const showSourceStep = step === APPLICATION_STEPS.source;
   const needsSignIn = !showSourceStep && !canRegister;
-  if (draft.loading || draft.loadFailed) {
+  if (draft.loading) {
+    return <RegistrationFormSkeleton label="กำลังตรวจสอบฉบับร่าง…" />;
+  }
+  if (draft.loadFailed) {
     return <section className="surface empty-state">
-      {draft.loading
-        ? <strong role="status">กำลังตรวจสอบฉบับร่าง…</strong>
-        : <><strong role="alert">โหลดฉบับร่างไม่สำเร็จ</strong><Button onClick={draft.retryLoad}>ลองอีกครั้ง</Button></>}
+      <strong role="alert">โหลดฉบับร่างไม่สำเร็จ</strong>
+      <Button onClick={draft.retryLoad}>ลองอีกครั้ง</Button>
     </section>;
   }
   if (!showSourceStep && !needsSignIn && applicationSource === "school") {

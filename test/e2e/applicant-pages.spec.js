@@ -26,7 +26,7 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/');
   const desktopNav = page.getByRole('navigation', { name: 'เมนูหน้าเว็บ' });
-  await expect(desktopNav.getByRole('button')).toHaveText(EXPECTED_NAV_LABELS);
+  await expect(desktopNav.getByRole('button')).toHaveText([...EXPECTED_NAV_LABELS, 'เอกสาร']);
   await expect(desktopNav.getByRole('button', { name: 'ใบสมัคร', exact: true })).toHaveCount(0);
   await expect(desktopNav.getByRole('button', { name: 'ตรวจสอบ/แก้ไข' })).toHaveCount(0);
   await expect(desktopNav.getByRole('button', { name: 'หน้าแรก' })).toHaveAttribute('aria-current', 'page');
@@ -60,7 +60,7 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await page.goto('/');
   await page.getByRole('button', { name: 'เปิดเมนู' }).click();
   const tabletNav = page.getByRole('navigation', { name: 'เมนูแท็บเล็ต' });
-  await expect(tabletNav.getByRole('button')).toHaveText(EXPECTED_NAV_LABELS);
+  await expect(tabletNav.getByRole('button')).toHaveText([...EXPECTED_NAV_LABELS, 'ดาวน์โหลดเกียรติบัตร']);
   await tabletNav.getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
   await expect(page).toHaveURL(/\/status$/);
   await page.getByRole('button', { name: 'เปิดเมนู' }).click();
@@ -75,7 +75,7 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   const mobileNav = page.getByRole('navigation', { name: 'เมนูหลักมือถือ' });
-  await expect(mobileNav.getByRole('button')).toHaveText(EXPECTED_NAV_LABELS);
+  await expect(mobileNav.locator('.pc-mobile-nav-label')).toHaveText(EXPECTED_NAV_LABELS);
   await expect(mobileNav.getByRole('button', { name: 'ใบสมัคร', exact: true })).toHaveCount(0);
 
   await mobileNav.getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
@@ -100,6 +100,7 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/');
   await page.locator('.pc-account-trigger').click();
+  await expect(page.locator('main')).not.toContainText('ใบสมัครของฉันล่าสุด');
   const accountMenu = page.locator('#account-menu-panel');
   await expect(accountMenu).toBeVisible();
   await accountMenu.getByRole('button', { name: 'ใบสมัครของฉัน' }).click();
@@ -589,4 +590,102 @@ test('login popup uses Pearl & Cobalt palette, preserves Google sign-in, and han
   await trigger.click();
   await dialog.getByRole('button', { name: 'เข้าสู่ระบบด้วย Google' }).click();
   await expect(page.locator('.pc-account-trigger')).toBeVisible();
+});
+
+test('document controls fit all breakpoints and short landscape drawers scroll internally', async ({ page, context }) => {
+  const url = 'https://ocec-competition-check.lingzkipz.workers.dev/';
+  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: 'test exam card' }));
+  for (const [width, height] of [[1280, 800], [1025, 780], [1024, 780], [844, 390], [812, 375], [701, 780], [700, 780], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const tablet = width > 700 && width <= 1024;
+    const trigger = page.getByRole('button', { name: tablet ? 'เปิดเมนู' : width <= 700 ? 'เปิดเมนูเอกสาร' : 'เอกสาร', exact: true });
+    await trigger.click();
+    const menu = page.getByRole(tablet ? 'navigation' : 'menu', { name: tablet ? 'เมนูแท็บเล็ต' : 'เอกสารและดาวน์โหลด' });
+    const link = menu.locator('a');
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    const cert = menu.getByText('ดาวน์โหลดเกียรติบัตร', { exact: true });
+    if (height < 400) {
+      const drawer = page.locator('#pc-tablet-drawer');
+      await expect.poll(() => drawer.evaluate(el => el.clientHeight)).toBeGreaterThan(200);
+      // Locator.hover() can scroll the document before the wheel event.
+      await page.mouse.move(width / 2, height / 2);
+      const beforeScroll = await page.evaluate(() => window.scrollY);
+      await page.mouse.wheel(0, 330);
+      await expect.poll(() => drawer.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await expect(cert).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => window.scrollY)).toBe(beforeScroll);
+    }
+    await cert.click();
+    await expect(page).toHaveURL('/');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await trigger.click();
+    if (height >= 640) {
+      await page.mouse.click(3, 470);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await trigger.click();
+    }
+    const opened = context.waitForEvent('page');
+    await link.click();
+    const tab = await opened;
+    await expect(tab).toHaveURL(url);
+    await tab.close();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
+test('OCEC-12 account pages distinguish a failed request from an empty list and retry in place', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+  let unavailable = true;
+  await page.route('**/api/applications/mine', route => route.fulfill(unavailable
+    ? { status: 503, json: { error: 'Unavailable' } }
+    : { json: { applications: [] } }));
+  for (const [path, expected] of [
+    ['/applications', 'ยังไม่มีใบสมัครในบัญชีนี้'],
+    ['/applications/abc', 'ไม่พบใบสมัครที่เลือก'],
+    ['/applications/school/abc', 'ไม่พบข้อมูลชุดใบสมัคร'],
+    ['/applications/abc/edit', 'แก้ไขข้อมูลใบสมัคร'],
+  ]) {
+    unavailable = true;
+    await page.goto(path);
+    await expect(page.getByText('ไม่สามารถโหลดข้อมูลใบสมัครได้')).toBeVisible();
+    await expect(page.locator('main')).not.toContainText(expected);
+    unavailable = false;
+    await page.getByRole('button', { name: 'ลองอีกครั้ง', exact: true }).click();
+    await expect(page.locator('main')).toContainText(expected);
+    await expect(page).toHaveURL(path);
+  }
+});
+
+test('OCEC-01 Final deep link never mounts the access gate during a slow check or a retryable error', async ({ page }) => {
+  const fixture = await createSchoolFinalFixture();
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+  await makeHeatSelfOwned(fixture.heatApplicationId);
+  await page.addInitScript(() => {
+    window.gateSeen = false;
+    new MutationObserver(() => {
+      if (document.querySelector('#final-access-title')) window.gateSeen = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let unavailable = true;
+  await page.route('**/api/applications/final-eligibility', async route => {
+    if (!unavailable) return route.continue();
+    await held;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  await page.goto('/apply/final?item=' + fixture.heatApplicationItemId + '&round=' + fixture.roundId);
+  await expect(page.getByText('กำลังตรวจสอบสิทธิ์สมัครรอบ Final…')).toBeAttached();
+  release();
+  await expect(page.getByText('ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้')).toBeVisible();
+  unavailable = false;
+  await page.getByRole('button', { name: 'ลองอีกครั้ง', exact: true }).click();
+  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
+  expect(await page.evaluate(() => window.gateSeen)).toBe(false);
 });

@@ -59,7 +59,7 @@ html:has(.public-landing-home, .public-portal-page) { scroll-behavior: auto; }
   .pc-brand { min-height: 44px; }
   .pc-brand-secondary { font: 800 21px/1 Manrope, sans-serif; letter-spacing: -.04em; }
   .pc-brand-divider { height: 24px; }
-  .pc-desktop-nav { gap: clamp(22px, 3vw, 48px); height: 56px; }
+  .pc-desktop-nav { gap: clamp(18px, 2.5vw, 42px); height: 56px; }
   .pc-nav-item { font-size: 16px; font-weight: 600; color: var(--pc-ink); }
   .pc-nav-item:is([aria-current], :hover) { color: var(--action); }
   .pc-desktop-nav-indicator { height: 3px; bottom: 1px; border-radius: 4px; }
@@ -120,6 +120,9 @@ html:has(.public-landing-home, .public-portal-page) { scroll-behavior: auto; }
     inset: auto 0 0;
     font-family: Manrope, "Noto Sans Thai", sans-serif;
     --pc-cobalt: #1556dc;
+    --pc-ink: #102653;
+    --pc-muted: #526586;
+    --pc-border: #dce5f3;
     background: white;
     padding-bottom: env(safe-area-inset-bottom);
   }
@@ -128,8 +131,20 @@ html:has(.public-landing-home, .public-portal-page) { scroll-behavior: auto; }
     height: 64px;
     box-shadow: 0 -5px 24px #0c33740c;
   }
-  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-bubble-slot { display: none; }
+  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-bubble-slot,
+  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-pill-slot { display: none; }
+  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active::after {
+    content: "";
+    position: absolute;
+    bottom: 5px;
+    left: 50%;
+    width: 18px;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--pc-cobalt);
+    transform: translateX(-50%);
+  }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active .pc-mobile-nav-icon { color: var(--pc-cobalt); transform: none; }
-  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-label { font-size: clamp(10px, 2.9vw, 12px); }
+  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-label { font-size: clamp(10px, 2.85vw, 12px); }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active .pc-mobile-nav-label { transform: none; }
 }

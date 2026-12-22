@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CircleCheck, Clock3, AlertCircle, UserRound } from 'lucide-react';
+import { ReceiptCardSkeleton } from '../../components/ui/Skeleton.jsx';
 
-export function RegistrationReceiptPage({ id, authProfile, onSignIn, onOpen }) {
+export function RegistrationReceiptPage({ id, authProfile, authChecked = true, onSignIn, onOpen }) {
   const [receipt, setReceipt] = useState(null);
   const [problem, setProblem] = useState('');
 
@@ -32,6 +33,10 @@ export function RegistrationReceiptPage({ id, authProfile, onSignIn, onOpen }) {
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [authProfile, id]);
+
+  if (!authChecked || (authProfile && !receipt && !problem)) {
+    return <ReceiptCardSkeleton id={id} />;
+  }
 
   const complete = receipt?.status === 'completed';
   const failed = receipt?.status === 'failed';

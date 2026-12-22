@@ -1,7 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown, ExternalLink, Menu, X } from "lucide-react";
 import { BrandMark, Icon, ProfileAvatar } from "../ui/index.jsx";
+import { HeaderAuthSkeleton } from "../ui/Skeleton.jsx";
 import { AuthDialog } from "./AuthDialog.jsx";
+
+const EXTERNAL_DOCUMENT_LINKS = [
+  {
+    key: "exam-card",
+    label: "บัตรประจำตัวเข้าสอบ",
+    description: "ดาวน์โหลดบัตรประจำตัวเข้าห้องสอบ",
+    href: "https://ocec-competition-check.lingzkipz.workers.dev/",
+    icon: "file",
+  },
+  {
+    key: "certificate",
+    label: "ดาวน์โหลดเกียรติบัตร",
+    description: "ดาวน์โหลดเกียรติบัตรออนไลน์",
+    href: "",
+    icon: "award",
+  },
+];
 
 // Persist last active mobile tab index across route transitions so the floating cobalt bubble glides smoothly even if the header remounts.
 let lastMobileTabIndex = 0;
@@ -27,6 +46,7 @@ export function PublicPortalHeader({
   navigate,
   setPersona,
   authProfile,
+  authChecked = true,
   onSignIn,
   onSignOut,
   demoProfile,
@@ -36,10 +56,13 @@ export function PublicPortalHeader({
 }) {
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [docsMenuOpen, setDocsMenuOpen] = useState(false);
   const [tabletMenuOpen, setTabletMenuOpen] = useState(false);
   const [mobileNavHidden, setMobileNavHidden] = useState(false);
 
   const accountRootRef = useRef(null);
+  const desktopDocsRef = useRef(null);
+  const mobileDocsRef = useRef(null);
   const dialogRef = useRef(null);
   const loginTriggerRef = useRef(null);
   const desktopNavRef = useRef(null);
@@ -125,7 +148,7 @@ export function PublicPortalHeader({
         return;
       }
 
-      if (!window.matchMedia(MOBILE_NAV_MEDIA).matches || loginDialogOpen || accountMenuOpen) {
+      if (!window.matchMedia(MOBILE_NAV_MEDIA).matches || loginDialogOpen || accountMenuOpen || docsMenuOpen) {
         state.lastY = currentY;
         state.accumulatedDelta = 0;
         setMobileNavHidden(false);
@@ -211,7 +234,7 @@ export function PublicPortalHeader({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("popstate", onPopstate);
     };
-  }, [routeKey, loginDialogOpen, accountMenuOpen]);
+  }, [routeKey, loginDialogOpen, accountMenuOpen, docsMenuOpen]);
 
   useEffect(() => {
     setLoginDialogOpen(requiresRegistrationLogin);
@@ -219,6 +242,7 @@ export function PublicPortalHeader({
 
   useEffect(() => {
     setTabletMenuOpen(false);
+    setDocsMenuOpen(false);
   }, [page]);
 
   useLayoutEffect(() => {
@@ -243,18 +267,35 @@ export function PublicPortalHeader({
   }, [activeTabIndex, page]);
 
   useEffect(() => {
-    if (!accountMenuOpen && !tabletMenuOpen) return undefined;
+    if (!accountMenuOpen && !tabletMenuOpen && !docsMenuOpen) return undefined;
     const closeOnOutsidePress = (event) => {
       if (accountMenuOpen && !accountRootRef.current?.contains(event.target)) {
         setAccountMenuOpen(false);
+      }
+      if (
+        docsMenuOpen
+        && !desktopDocsRef.current?.contains(event.target)
+        && !mobileDocsRef.current?.contains(event.target)
+      ) {
+        setDocsMenuOpen(false);
       }
       if (tabletMenuOpen && !event.target.closest?.(".pc-header")) {
         setTabletMenuOpen(false);
       }
     };
+    const closeOnEscape = (event) => {
+      if (event.key !== "Escape") return;
+      setAccountMenuOpen(false);
+      setDocsMenuOpen(false);
+      setTabletMenuOpen(false);
+    };
     document.addEventListener("pointerdown", closeOnOutsidePress);
-    return () => document.removeEventListener("pointerdown", closeOnOutsidePress);
-  }, [accountMenuOpen, tabletMenuOpen]);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [accountMenuOpen, tabletMenuOpen, docsMenuOpen]);
 
   useEffect(() => {
     if (!loginDialogOpen) return undefined;
@@ -307,6 +348,7 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
+        setDocsMenuOpen(false);
         lastMobileTabIndex = 0;
         if (page === "home") {
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -322,6 +364,7 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
+        setDocsMenuOpen(false);
         lastMobileTabIndex = 1;
         navigate("results");
       },
@@ -333,6 +376,7 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
+        setDocsMenuOpen(false);
         lastMobileTabIndex = 2;
         navigate("check-status");
       },
@@ -344,11 +388,55 @@ export function PublicPortalHeader({
       onClick: () => {
         setLoginDialogOpen(false);
         setAccountMenuOpen(false);
+        setDocsMenuOpen(false);
         lastMobileTabIndex = 3;
         navigate("edit-method", "");
       },
     },
   ];
+
+  const renderDocumentPopoverItems = () => EXTERNAL_DOCUMENT_LINKS.map((item) => {
+    const content = (
+      <>
+        <span className="pc-docs-item-icon" aria-hidden="true">
+          <Icon name={item.icon} size={16} />
+        </span>
+        <span className="pc-docs-item-copy">
+          <strong>{item.label}</strong>
+          <small>{item.description}</small>
+        </span>
+        <ExternalLink size={14} className="pc-docs-external-icon" aria-hidden="true" />
+      </>
+    );
+
+    if (item.href) {
+      return (
+        <a
+          key={item.key}
+          role="menuitem"
+          className="pc-docs-menu-item"
+          href={item.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setDocsMenuOpen(false)}
+        >
+          {content}
+        </a>
+      );
+    }
+
+    return (
+      <button
+        key={item.key}
+        type="button"
+        role="menuitem"
+        className="pc-docs-menu-item"
+        onClick={(event) => event.preventDefault()}
+      >
+        {content}
+      </button>
+    );
+  });
 
   const hasActiveMobileTab = activeTabIndex >= 0;
 
@@ -391,6 +479,35 @@ export function PublicPortalHeader({
             </button>
           );
         })}
+        <div className="pc-mobile-nav-more" ref={mobileDocsRef}>
+          <button
+            type="button"
+            className={`pc-mobile-nav-tab pc-mobile-nav-more-btn${docsMenuOpen ? " is-open" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={docsMenuOpen}
+            aria-controls="pc-docs-menu-mobile"
+            aria-label={docsMenuOpen ? "ปิดเมนูเอกสาร" : "เปิดเมนูเอกสาร"}
+            onClick={() => {
+              setMobileNavHidden(false);
+              setDocsMenuOpen((open) => !open);
+              setAccountMenuOpen(false);
+            }}
+          >
+            <span className="pc-mobile-nav-icon">
+              {docsMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+            </span>
+          </button>
+          {docsMenuOpen ? (
+            <div
+              className="pc-docs-menu pc-docs-menu-up"
+              id="pc-docs-menu-mobile"
+              role="menu"
+              aria-label="เอกสารและดาวน์โหลด"
+            >
+              {renderDocumentPopoverItems()}
+            </div>
+          ) : null}
+        </div>
       </div>
     </nav>
   );
@@ -426,6 +543,27 @@ export function PublicPortalHeader({
                 {item.label}
               </button>
             ))}
+            <div className="pc-nav-dropdown" ref={desktopDocsRef}>
+              <button
+                type="button"
+                className={`pc-nav-item pc-nav-dropdown-trigger${docsMenuOpen ? " is-open" : ""}`}
+                aria-haspopup="menu"
+                aria-expanded={docsMenuOpen}
+                aria-controls="pc-docs-menu-desktop"
+                onClick={() => {
+                  setDocsMenuOpen((open) => !open);
+                  setAccountMenuOpen(false);
+                }}
+              >
+                <span>เอกสาร</span>
+                <ChevronDown size={15} className={`pc-nav-chevron${docsMenuOpen ? " is-open" : ""}`} aria-hidden="true" />
+              </button>
+              {docsMenuOpen ? (
+                <div className="pc-docs-menu" id="pc-docs-menu-desktop" role="menu" aria-label="เอกสารและดาวน์โหลด">
+                  {renderDocumentPopoverItems()}
+                </div>
+              ) : null}
+            </div>
             <span
               className="pc-desktop-nav-indicator"
               aria-hidden="true"
@@ -438,7 +576,9 @@ export function PublicPortalHeader({
           </nav>
 
           <div className="pc-header-actions" ref={accountRootRef}>
-            {authProfile ? (
+            {backendEnabled && !authChecked ? (
+              <HeaderAuthSkeleton />
+            ) : authProfile ? (
               <>
                 <button
                   className="pc-account-trigger"
@@ -447,7 +587,10 @@ export function PublicPortalHeader({
                   aria-expanded={accountMenuOpen}
                   aria-controls="account-menu-panel"
                   aria-label={`บัญชีผู้ใช้ ${authProfile.name} ${authProfile.email}`}
-                  onClick={() => setAccountMenuOpen((open) => !open)}
+                  onClick={() => {
+                    setAccountMenuOpen((open) => !open);
+                    setDocsMenuOpen(false);
+                  }}
                 >
                   <ProfileAvatar className="pc-account-avatar" src={authProfile.picture} alt={`รูปโปรไฟล์ ${authProfile.name}`} />
                   <span className="pc-account-copy">
@@ -521,6 +664,7 @@ export function PublicPortalHeader({
               onClick={() => {
                 setTabletMenuOpen((open) => !open);
                 setAccountMenuOpen(false);
+                setDocsMenuOpen(false);
               }}
             >
               <Icon name={tabletMenuOpen ? "close" : "menu"} size={20} />
@@ -553,6 +697,41 @@ export function PublicPortalHeader({
                   </span>
                   <Icon name="chevron" size={14} />
                 </button>
+              ))}
+              <div className="pc-tablet-nav-divider" role="separator" />
+              <p className="pc-tablet-nav-section-label">เอกสารและดาวน์โหลด</p>
+              {EXTERNAL_DOCUMENT_LINKS.map((item) => (
+                item.href ? (
+                  <a
+                    key={item.key}
+                    className="pc-tablet-nav-link"
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={tabletMenuOpen ? 0 : -1}
+                    onClick={() => setTabletMenuOpen(false)}
+                  >
+                    <span className="pc-tablet-nav-link-main">
+                      <Icon name={item.icon} size={17} />
+                      <span>{item.label}</span>
+                    </span>
+                    <ExternalLink size={15} className="pc-docs-external-icon" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="pc-tablet-nav-link"
+                    tabIndex={tabletMenuOpen ? 0 : -1}
+                    onClick={(event) => event.preventDefault()}
+                  >
+                    <span className="pc-tablet-nav-link-main">
+                      <Icon name={item.icon} size={17} />
+                      <span>{item.label}</span>
+                    </span>
+                    <ExternalLink size={15} className="pc-docs-external-icon" aria-hidden="true" />
+                  </button>
+                )
               ))}
             </nav>
           </div>

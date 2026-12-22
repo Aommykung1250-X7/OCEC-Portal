@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/ui/index.jsx";
+import { FeaturedRoundSkeleton, HomeRoundsSkeleton } from "../../components/ui/Skeleton.jsx";
 import { IconAttribution } from "../../components/public/PublicPortalFooter.jsx";
 import { getExamRoundType } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../applications/applicationUtils.js";
@@ -81,7 +82,7 @@ function FeaturedRound({ exam, competition, onStartApplication, navigate }) {
   );
 }
 
-export function HomeHero({ featuredExam, featuredCompetition, navigate, onStartApplication, onLookup }) {
+export function HomeHero({ featuredExam, featuredCompetition, catalogLoaded = true, navigate, onStartApplication, onLookup }) {
   const year = formatGregorianCompetitionYear(featuredExam?.year) || getBangkokTodayISO().slice(0, 4);
   return (
     <>
@@ -113,7 +114,11 @@ export function HomeHero({ featuredExam, featuredCompetition, navigate, onStartA
         </div>
       </section>
       <div className="wrap">
-        <FeaturedRound exam={featuredExam} competition={featuredCompetition} onStartApplication={onStartApplication} navigate={navigate} />
+        {!catalogLoaded ? (
+          <FeaturedRoundSkeleton />
+        ) : (
+          <FeaturedRound exam={featuredExam} competition={featuredCompetition} onStartApplication={onStartApplication} navigate={navigate} />
+        )}
       </div>
     </>
   );
@@ -179,6 +184,7 @@ export function ExamRounds({
   today = getBangkokTodayISO(),
   examCatalog = [],
   competitionCatalog = [],
+  catalogLoaded = true,
   openExams: legacyOpenExams,
   resultPublished,
   navigate,
@@ -308,7 +314,9 @@ export function ExamRounds({
           ) : null}
         </div>
 
-        {visibleCards.length ? (
+        {!catalogLoaded ? (
+          <HomeRoundsSkeleton />
+        ) : visibleCards.length ? (
           <div className="home-rounds-track" ref={carouselRef} aria-label="รายการสอบที่เปิดรับ">
             {visibleCards.map(({ key, exam, competition }) => (
               <RoundCard

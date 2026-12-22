@@ -14,6 +14,7 @@ export function PublicPortalLayout({
   navigate,
   setPersona,
   authProfile,
+  authChecked = true,
   onSignIn,
   onSignOut,
   demoProfile,
@@ -49,6 +50,7 @@ export function PublicPortalLayout({
         navigate={navigate}
         setPersona={setPersona}
         authProfile={authProfile}
+        authChecked={authChecked}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         demoProfile={demoProfile}

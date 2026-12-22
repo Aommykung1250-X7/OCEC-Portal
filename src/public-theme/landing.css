@@ -210,7 +210,6 @@
 .public-landing-home .home-final-link-copy small { color: #dbeaff; font-size: 14px; }
 .public-landing-home .home-final-link-arrow { color: white; }
 .public-landing-home .home-final-link:hover { background: #193878; }
-.public-landing-home .home-applications { padding: 24px; background: #f7faff; border-radius: var(--radius); }
 
 /* Application guide and support */
 .flight-guide { position: relative; background: #e6f4ff; padding-block: 64px; scroll-margin-top: var(--head); }
@@ -349,7 +348,6 @@
   .flight-feature-name strong { font-size: 17px; }
   .flight-feature-dates { grid-area: 3/1; margin-top: 8px; }
   .flight-feature svg { grid-area: 3/2; }
-  .public-landing-home .home-applications { padding: 14px; }
   .public-landing-home .home-rounds { padding-block: 44px; }
   .public-landing-home .home-rounds-header h2 { font-size: clamp(23px, 6.2vw, 30px); }
   .public-landing-home .home-rounds-header p { font-size: 15px; }

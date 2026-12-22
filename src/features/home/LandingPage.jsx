@@ -6,6 +6,7 @@ export function LandingPage({
   resultPublished,
   examCatalog = [],
   competitionCatalog = [],
+  catalogLoaded = true,
   today,
 }) {
   const openExams = examCatalog.filter((exam) => exam.isOpen);
@@ -22,6 +23,7 @@ export function LandingPage({
       <HomeHero
         featuredExam={featuredExam}
         featuredCompetition={featuredCompetition}
+        catalogLoaded={catalogLoaded}
         onStartApplication={onStartApplication}
         onLookup={() => navigate("check-status")}
         navigate={navigate}
@@ -30,6 +32,7 @@ export function LandingPage({
         today={today}
         examCatalog={examCatalog}
         competitionCatalog={competitionCatalog}
+        catalogLoaded={catalogLoaded}
         resultPublished={resultPublished}
         navigate={navigate}
         onStartApplication={onStartApplication}

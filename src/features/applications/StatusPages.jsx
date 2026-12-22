@@ -2,6 +2,7 @@ import { formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../..
 import { getExamRoundType } from "../../examUtils.js";
 import { useEffect, useRef, useState } from "react";
 import { Field, Icon, StatusBadge } from "../../components/ui/index.jsx";
+import { StatusCardsSkeleton } from "../../components/ui/Skeleton.jsx";
 
 function statusExamLabel(application) {
   if (!application.competitions?.length) return application.exam || "ไม่ระบุรายการสอบ";
@@ -162,11 +163,7 @@ export function StatusLookupPage({ applications, navigate, backendEnabled }) {
         </section>
 
         {busy ? (
-          <section className="pc-results-status-card" role="status" aria-live="polite">
-            <span className="pc-results-pending-icon"><Icon name="sync" size={22} /></span>
-            <h2>กำลังตรวจสอบสถานะใบสมัคร…</h2>
-            <p>กำลังค้นหาใบสมัครที่ตรงกับ “<strong>{submittedQuery}</strong>”</p>
-          </section>
+          <StatusCardsSkeleton query={submittedQuery} />
         ) : error ? (
           <section className="pc-results-empty-card pc-results-error-card lookup-results" role="alert">
             <div className="empty-inline pc-service-empty-body">

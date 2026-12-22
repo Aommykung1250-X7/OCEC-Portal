@@ -17,6 +17,14 @@ import { useConfirm } from "./ConfirmDialog.jsx";
 import { NotFoundPage } from "./SystemPages.jsx";
 import { ADMIN_PORTAL_PATH, isAdminPortalPath, pageLabels, routeFromLocation, routeUrlFor } from "./routes.js";
 import { BrandMark, Button, CivilDateInput, Field, Icon, PageHeading, StatusBadge } from "./components/ui/index.jsx";
+import {
+  ApplicationDetailSkeleton,
+  ApplicationsListSkeleton,
+  EditApplicationSkeleton,
+  RegistrationFormSkeleton,
+  SchoolGroupSkeleton,
+  SlipReplacementSkeleton,
+} from "./components/ui/Skeleton.jsx";
 import { getExamRoundType, isCivilDate } from "./examUtils.js";
 import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
@@ -232,7 +240,7 @@ function SlipReplacementPage() {
   return <div className="page-stack narrow-page">
     <PageHeading eyebrow="ลิงก์ปลอดภัย" title="ส่งหลักฐานการชำระเงินฉบับใหม่" description="โปรดอัปโหลดหลักฐานฉบับใหม่เพื่อแทนที่ไฟล์เดิม ใบสมัครที่อยู่ระหว่างตรวจสอบจะกลับเข้าสู่คิวตรวจสอบ" />
     <section className="surface upload-card">
-      {linkStatus === "loading" ? <div className="empty-inline"><Icon name="sync" /><span>กำลังตรวจสอบลิงก์…</span></div> : null}
+      {linkStatus === "loading" ? <SlipReplacementSkeleton /> : null}
       {linkStatus === "invalid" ? <div className="notice notice-amber"><Icon name="info" /><div><strong>ไม่สามารถใช้ลิงก์นี้ได้</strong><p>{error || "ลิงก์อาจหมดอายุ ถูกใช้งานแล้ว หรือระบบหลังบ้านยังไม่ได้เปิดใช้งาน"}</p></div></div> : null}
       {linkStatus === "valid" && !uploaded ? <>
         <div className="upload-token"><span className="upload-token-icon"><Icon name="upload" /></span><div><strong>{details?.schoolName ? `ชุดใบสมัครของกลุ่ม ${details.schoolName}` : "หลักฐานการชำระเงินของใบสมัคร"}</strong><small>{details?.applicationCount || 1} ใบสมัครที่อยู่ระหว่างตรวจสอบหลักฐานการชำระเงิน · ลิงก์นี้ใช้ได้ครั้งเดียว</small></div></div>
@@ -1154,6 +1162,16 @@ function RegistrationLoginGate({ kind, onSignIn = null }) {
   );
 }
 
+function PublicLoadError({ message, onRetry }) {
+  return (
+    <section className="pc-results-empty-card surface empty-state" role="alert">
+      <strong>{message}</strong>
+      <p>กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</p>
+      <Button icon="sync" onClick={onRetry}>ลองอีกครั้ง</Button>
+    </section>
+  );
+}
+
 function FinalAccessGate({ navigate }) {
   return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากค้นหาผลสอบด้วยเลขประจำตัวสอบในหน้าผลสอบ จากนั้นกดสมัครรอบถัดไปจากการ์ดผลสอบเพื่อดึงข้อมูลเดิมมาเติมในแบบฟอร์ม</p><Button icon="arrow" onClick={() => navigate("results")}>ไปยังหน้าผลสอบและยืนยันสิทธิ์</Button></section>;
 }
@@ -1202,6 +1220,11 @@ function App() {
   const [toastSequence, setToastSequence] = useState(0);
   const [authProfile, setAuthProfile] = useState(null);
   const [authChecked, setAuthChecked] = useState(!BACKEND_ENABLED);
+  const [catalogLoaded, setCatalogLoaded] = useState(!BACKEND_ENABLED);
+  const [applicationLoad, setApplicationLoad] = useState(null);
+  const [applicationRetry, setApplicationRetry] = useState(0);
+  const [finalCheck, setFinalCheck] = useState(null);
+  const [finalRetry, setFinalRetry] = useState(0);
   const [finalAccess, setFinalAccess] = useState(null);
   const [tempInviteToken, setTempInviteToken] = useState(() => new URLSearchParams(window.location.search).get("invite") || "");
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
@@ -1214,6 +1237,8 @@ function App() {
   const adminCollectionPage = ['admin-list', 'admin-home', 'admin-review', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
   const applicationEndpoint = adminPage ? (adminCollectionPage ? '/api/admin/applications' : '') : '/api/applications/mine';
   const authUserId = authProfile?.id;
+  const loadKey = JSON.stringify([authUserId, applicationEndpoint, applicationRetry]);
+  const loadStatus = applicationLoad?.key === loadKey ? applicationLoad.status : "loading";
 
   const refreshApplicationData = useCallback(async (signal) => {
     if (!BACKEND_ENABLED || !authUserId || !applicationEndpoint) return [];
@@ -1223,23 +1248,32 @@ function App() {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'ไม่สามารถโหลดใบสมัครจากฐานข้อมูลได้');
     }
-    const { applications: savedApplications = [] } = await response.json();
+    const { applications: savedApplications } = await response.json();
+    if (!Array.isArray(savedApplications)) throw new Error("ไม่สามารถโหลดข้อมูลใบสมัครได้");
     if (!signal?.aborted && requestId > applicationDataRequests.current.applied) {
       applicationDataRequests.current.applied = requestId;
       setApplications(savedApplications);
+      setApplicationLoad({ key: loadKey, status: "ready" });
       if (applicationEndpoint === "/api/admin/applications") setAdminUpdatedAt(new Date());
     }
     return savedApplications;
-  }, [authUserId, applicationEndpoint]);
+  }, [authUserId, applicationEndpoint, loadKey]);
 
   useEffect(() => {
-    if (!BACKEND_ENABLED || !authUserId || !applicationEndpoint || (adminPage && !authProfile?.isAdmin)) return undefined;
+    if (!BACKEND_ENABLED) return undefined;
+    if (!authChecked) return undefined;
+    if (!authUserId || !applicationEndpoint || (adminPage && !authProfile?.isAdmin)) {
+      setApplicationLoad(null);
+      return undefined;
+    }
     const controller = new AbortController();
     refreshApplicationData(controller.signal).catch((error) => {
-      if (!controller.signal.aborted) setToast(error.message);
+      if (controller.signal.aborted) return;
+      if (adminPage) setToast(error.message);
+      else setApplicationLoad({ key: loadKey, status: "error" });
     });
     return () => controller.abort();
-  }, [authUserId, authProfile?.isAdmin, adminPage, applicationEndpoint, refreshApplicationData]);
+  }, [authChecked, authUserId, authProfile?.isAdmin, adminPage, applicationEndpoint, refreshApplicationData, loadKey]);
 
   useApplicationReviewUpdates(
     BACKEND_ENABLED && Boolean(authProfile?.isAdmin) && ['admin-home', 'admin-list', 'admin-review'].includes(page),
@@ -1329,9 +1363,11 @@ function App() {
         if (controller.signal.aborted) return;
         applyLoadedCatalog(catalog);
         setAuthProfile(auth.user);
+        setCatalogLoaded(true);
         setAuthChecked(true);
       } catch (error) {
         if (!controller.signal.aborted) {
+          setCatalogLoaded(true);
           setAuthChecked(true);
           setToast('ไม่สามารถเชื่อมต่อข้อมูลจริงได้ กรุณาตรวจสอบ Portal API');
         }
@@ -1582,7 +1618,10 @@ function App() {
     applicationDataRequests.current.applied = applicationDataRequests.current.started;
     setAuthProfile(null);
     setPersona("coordinator");
-    if (BACKEND_ENABLED) setApplications([]);
+    if (BACKEND_ENABLED) {
+      setApplications([]);
+      setApplicationLoad(null);
+    }
     setAdminEditState(null);
     setOwnedResultState(null);
     setPublicEditApplication(null);
@@ -2627,35 +2666,51 @@ function App() {
   const hasFinalRoute = Boolean(finalRouteItem && finalRouteRound);
   const finalRouteVerified = hasFinalRoute && finalAccess?.ownerId === authProfile?.id
     && finalAccess?.prefill?.sourceApplicationItemId === finalRouteItem && finalAccess.allowedRoundIds.includes(finalRouteRound);
+  // Match the result to the current URL and account before the first effect runs.
+  const finalCheckKey = BACKEND_ENABLED && hasFinalRoute && authUserId && examCatalog.length && !tempInviteToken && !finalRouteVerified
+    ? JSON.stringify([authUserId, finalRouteItem, finalRouteRound, finalRetry])
+    : null;
   useEffect(() => {
-    if (!BACKEND_ENABLED || !hasFinalRoute || !authProfile?.id || !examCatalog.length || finalRouteVerified) return;
+    if (!finalCheckKey) {
+      setFinalCheck(null);
+      return undefined;
+    }
     const controller = new AbortController();
     fetch("/api/applications/final-eligibility", { credentials: "same-origin", signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Final eligibility unavailable");
         const { choices } = await response.json();
+        if (controller.signal.aborted) return;
         const choice = choices.find((entry) => entry.sourceApplicationItemId === finalRouteItem && entry.item.roundId === finalRouteRound);
-        if (choice && !controller.signal.aborted) {
-          setFinalAccess(prepareVerifiedFinalAccess(choice));
-        }
+        const access = choice && prepareVerifiedFinalAccess(choice);
+        if (access) setFinalAccess(access);
+        else setFinalCheck({ key: finalCheckKey, status: "ineligible" });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setFinalCheck({ key: finalCheckKey, status: "error" });
+      });
     return () => controller.abort();
-  }, [hasFinalRoute, authProfile?.id, finalRouteItem, finalRouteRound, finalRouteVerified, examCatalog, gradeCatalogEntries, centerCatalog]);
+  }, [finalCheckKey, finalRouteItem, finalRouteRound, examCatalog, gradeCatalogEntries, centerCatalog]);
 
   const content = (() => {
+    const needsAccountData = page === "applications" || page === "school-application-group"
+      || (page === "application-detail" && !adminEditApplication)
+      || (page === "edit-application" && !activeEditableApplication);
+    if (BACKEND_ENABLED && authUserId && needsAccountData && loadStatus === "error") {
+      return <PublicLoadError message="ไม่สามารถโหลดข้อมูลใบสมัครได้" onRetry={() => setApplicationRetry(value => value + 1)} />;
+    }
     switch (page) {
       case "not-found":
         return <NotFoundPage navigate={navigate} />;
       case "admin-login":
         return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
       case "apply-heat": {
-        if (BACKEND_ENABLED && !authChecked) {
-          return <section className="surface empty-state"><strong role="status">กำลังตรวจสอบบัญชี…</strong></section>;
+        if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
+          return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
         }
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
-            return <section className="surface empty-state"><strong>กำลังตรวจสอบลิงก์สมัครสอบ…</strong></section>;
+            return <RegistrationFormSkeleton label="กำลังตรวจสอบลิงก์สมัครสอบ…" />;
           }
           if (tempInviteState.status === "error") {
             return <section className="surface empty-state"><strong>ไม่สามารถเปิดแบบฟอร์มสมัครได้</strong><p>{tempInviteState.error}</p><Button onClick={() => navigate("home")}>กลับหน้าแรก</Button></section>;
@@ -2673,9 +2728,12 @@ function App() {
         return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
+        if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
+          return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
+        }
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
-            return <section className="surface empty-state"><strong>กำลังตรวจสอบลิงก์สมัครสอบ…</strong></section>;
+            return <RegistrationFormSkeleton label="กำลังตรวจสอบลิงก์สมัครสอบ…" />;
           }
           if (tempInviteState.status === "error") {
             return <section className="surface empty-state"><strong>ไม่สามารถเปิดแบบฟอร์มสมัครได้</strong><p>{tempInviteState.error}</p><Button onClick={() => navigate("home")}>กลับหน้าแรก</Button></section>;
@@ -2687,10 +2745,19 @@ function App() {
             return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
+        if (finalCheckKey && finalCheck?.key !== finalCheckKey) {
+          return <RegistrationFormSkeleton label="กำลังตรวจสอบสิทธิ์สมัครรอบ Final…" />;
+        }
+        if (finalCheckKey && finalCheck?.status === "error") {
+          return <PublicLoadError message="ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้" onRetry={() => setFinalRetry(value => value + 1)} />;
+        }
         return authProfile && (BACKEND_ENABLED ? finalRouteVerified : finalAccess?.heatId === activeApplicationId)
           ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
           : <FinalAccessGate navigate={navigate} />;
       case "applications":
+        if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
+          return <ApplicationsListSkeleton />;
+        }
         if (BACKEND_ENABLED && !authProfile) {
           return (
             <div className="pc-results-wrap pc-service-wrap pc-apps-page">
@@ -2698,18 +2765,16 @@ function App() {
                 <header className="pc-results-header">
                   <p className="pc-results-eyebrow">บัญชีของฉัน</p>
                   <h1>ใบสมัครของฉัน</h1>
-                  <p className="pc-results-lead">{authChecked ? "เข้าสู่ระบบด้วยบัญชี Google ที่ใช้สมัครสอบเพื่อเปิดดูรายละเอียดใบสมัคร" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}</p>
+                  <p className="pc-results-lead">เข้าสู่ระบบด้วยบัญชี Google ที่ใช้สมัครสอบเพื่อเปิดดูรายละเอียดใบสมัคร</p>
                 </header>
                 <section className="pc-results-empty-card pc-service-gate-card">
                   <span className="pc-results-empty-icon"><Icon name="user" size={22} /></span>
-                  <strong>{authChecked ? "เข้าสู่ระบบเพื่อดูใบสมัครของคุณ" : "กำลังตรวจสอบการเข้าสู่ระบบ…"}</strong>
-                  <small>{authChecked ? "ใช้บัญชี Google เดียวกับที่ส่งใบสมัครเพื่อตรวจสอบสถานะและรายละเอียดทั้งหมด" : "โปรดรอสักครู่"}</small>
-                  {authChecked ? (
-                    <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={signInWithGoogleDemo}>
-                      <Icon name="user" size={17} />
-                      <span>เข้าสู่ระบบด้วย Google</span>
-                    </button>
-                  ) : null}
+                  <strong>เข้าสู่ระบบเพื่อดูใบสมัครของคุณ</strong>
+                  <small>ใช้บัญชี Google เดียวกับที่ส่งใบสมัครเพื่อตรวจสอบสถานะและรายละเอียดทั้งหมด</small>
+                  <button type="button" className="pc-results-submit-btn pc-service-gate-btn" onClick={signInWithGoogleDemo}>
+                    <Icon name="user" size={17} />
+                    <span>เข้าสู่ระบบด้วย Google</span>
+                  </button>
                 </section>
               </div>
             </div>
@@ -2717,14 +2782,20 @@ function App() {
         }
         return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
       case "school-application-group":
+        if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
+          return <SchoolGroupSkeleton />;
+        }
         return <SchoolApplicationGroupPage applications={visibleApplications} groupKey={activeApplicationId} navigate={navigate} />;
       case "registration-receipt":
-        return <RegistrationReceiptPage key={activeApplicationId} id={activeApplicationId} authProfile={authProfile}
+        return <RegistrationReceiptPage key={activeApplicationId} id={activeApplicationId} authProfile={authProfile} authChecked={authChecked}
           onSignIn={signInWithGoogleDemo} onOpen={async (id) => {
             await refreshApplicationData().catch(() => []);
             navigate("application-detail", id);
           }} />;
       case "application-detail":
+        if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading" && !adminEditApplication))) {
+          return <ApplicationDetailSkeleton />;
+        }
         return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
@@ -2738,6 +2809,9 @@ function App() {
           navigate("edit-application", application.id);
         }} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
       case "edit-application":
+        if (BACKEND_ENABLED && !activeEditableApplication && (!authChecked || (authProfile && loadStatus === "loading"))) {
+          return <EditApplicationSkeleton />;
+        }
         return activeEditableApplication
           ? <EditApplicationPage key={activeApplicationId} application={activeEditableApplication} onSave={saveApplication} navigate={navigate} examCatalog={examCatalog} publicAccess={publicEditApplication?.id === activeApplicationId} publicCredentials={publicEditCredentials} />
           : (
@@ -2775,7 +2849,7 @@ function App() {
             backendEnabled={BACKEND_ENABLED}
             authProfile={authProfile}
             authChecked={authChecked}
-            catalogLoaded={!BACKEND_ENABLED || examCatalog.length > 0}
+            catalogLoaded={catalogLoaded}
             onContinueFinal={continueVerifiedFinal}
             onSignIn={signInWithGoogleDemo}
             demoProfile={demoGoogleProfile}
@@ -2841,6 +2915,7 @@ function App() {
           resultPublished={resultPublished}
           examCatalog={effectiveExamCatalog}
           competitionCatalog={competitionCatalog}
+          catalogLoaded={catalogLoaded}
         />
       )
       : requiresRegistrationLogin
@@ -2852,6 +2927,7 @@ function App() {
         navigate={navigate}
         setPersona={setPersona}
         authProfile={authProfile}
+        authChecked={authChecked}
         onSignIn={previewSignIn ? signInForHomePreview : signInWithGoogleDemo}
         onSignOut={signOut}
         demoProfile={demoGoogleProfile}

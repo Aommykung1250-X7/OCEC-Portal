@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Field, GoogleMark, Icon } from "../../components/ui/index.jsx";
+import { ResultsCardSkeleton } from "../../components/ui/Skeleton.jsx";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import {
@@ -600,7 +601,7 @@ export function PublicResultsPage({
         <form className="pc-results-card pc-results-search-form" onSubmit={handleSearchSubmit} noValidate>
           <div className="pc-results-field">
             <label htmlFor="results-exam-round">รายการสอบ</label>
-            <div className="pc-results-select-wrap">
+            <div className={`pc-results-select-wrap${backendEnabled && publishedTargets === null ? " is-loading" : ""}`}>
               <select id="results-exam-round" value={selectedExamRoundId} onChange={changeExamRound} disabled={Boolean(verifyBusy || bindingGrant || checkingCardKey)} required>
                 <option value="">{roundLoadError || (backendEnabled && publishedTargets === null ? "กำลังโหลดรายการสอบ…" : catalogLoaded && !publishedRounds.length ? "ยังไม่มีรายการที่ประกาศผล" : "เลือกรายการสอบ รอบ และปี")}</option>
                 {publishedRounds.map(([roundId, label]) => <option key={roundId} value={roundId}>{label}</option>)}
@@ -670,11 +671,7 @@ export function PublicResultsPage({
         ) : null}
 
         {searchLoading ? (
-          <section className="pc-results-status-card" role="status" aria-live="polite">
-            <span className="pc-results-pending-icon"><Icon name="sync" size={22} /></span>
-            <h2>กำลังค้นหาผลสอบ...</h2>
-            <p>กำลังตรวจสอบผลสอบสำหรับเลขประจำตัวสอบ <strong className="pc-results-mono">{submittedQuery}</strong></p>
-          </section>
+          <ResultsCardSkeleton query={submittedQuery} />
         ) : searchError ? (
           <section className="pc-results-empty-card pc-results-error-card" role="alert">
             <span className="pc-results-empty-icon is-error"><Icon name="info" size={20} /></span>
