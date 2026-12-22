@@ -188,6 +188,8 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
   await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
   await expect(page).toHaveURL(/\/edit\/verify$/);
   const search = page.getByRole('button', { name: 'ค้นหาใบสมัคร' });
+  const multiExamHint = page.getByText('กรณีสมัครสอบมากกว่า 1 รายการ สามารถเลือกรายการใดรายการหนึ่ง หรือเลือก “ทุกรายการสอบ” เพื่อค้นหาใบสมัครได้', { exact: true });
+  await expect(multiExamHint).toBeVisible();
   await expect(search).toBeDisabled();
   await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(pendingFixture.name);
   await search.click();
@@ -203,6 +205,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
     await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
     await expect(page).toHaveURL(/\/edit\/verify$/);
+    await expect(multiExamHint).toBeVisible();
     await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);
     await expect(page.locator('#edit-rounds option[value="BBB HEAT 2026"]')).toHaveCount(1);
     await page.getByLabel('รายการสอบ', { exact: true }).fill('BBB HEAT 2026');

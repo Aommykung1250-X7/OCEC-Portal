@@ -101,7 +101,6 @@
   @media (max-width: 800px) {
     .pc-results-container::before { width: min(30%, 14svh); }
     .pc-verify-card { margin-top: 16px; }
-    .pc-results-lead { display: none; }
   }
 }
 .pc-results-wrap:has(.pc-verify-card, .user-edit-form, .pc-service-gate-card) {
