@@ -1,3 +1,5 @@
+import { openEditRoundOptions } from '../shared/competitionDisplay.js';
+import { loadPublicCatalog } from './catalog.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
@@ -2277,12 +2279,8 @@ const editRoundLabel = `concat_ws(' ', c.short_name,
   ${editYear})`;
 
 export async function listPublicEditRounds() {
-  const result = await getPool().query(`SELECT r.id, ${editRoundLabel} AS label
-    FROM exam_rounds r JOIN competitions c ON c.id=r.competition_id
-    WHERE EXISTS (SELECT 1 FROM application_items ai JOIN applications a ON a.id=ai.application_id
-      WHERE ai.exam_round_id=r.id AND a.deleted_at IS NULL AND a.status <> 'draft')
-    ORDER BY ${editYear} DESC, label`);
-  return result.rows;
+  const { exams, competitions } = await loadPublicCatalog();
+  return openEditRoundOptions(exams, competitions);
 }
 
 export async function searchPublicEditApplications(candidateName, roundId) {

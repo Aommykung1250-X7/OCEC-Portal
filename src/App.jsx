@@ -2550,7 +2550,7 @@ function App() {
       case "edit-method":
         return <EditMethodPage navigate={navigate} />;
       case "edit-verify":
-        return <EditVerifyPage applications={applications} onVerified={(application, credentials) => {
+        return <EditVerifyPage exams={effectiveExamCatalog} competitions={competitionCatalog} catalogLoaded={catalogLoaded} applications={applications} onVerified={(application, credentials) => {
           setPublicEditApplication(application);
           setPublicEditCredentials(credentials);
           navigate("edit-application", application.id);

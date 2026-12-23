@@ -78,6 +78,21 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await expect(mobileNav.locator('.pc-mobile-nav-label')).toHaveText(EXPECTED_NAV_LABELS);
   await expect(mobileNav.getByRole('button', { name: 'ใบสมัคร', exact: true })).toHaveCount(0);
 
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 375, 430, 700, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const tabs = await mobileNav.locator('.pc-mobile-nav-tab').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      const label = node.querySelector('.pc-mobile-nav-label');
+      return { center: rect.x + rect.width / 2, width: rect.width, text: label?.getBoundingClientRect().width || 0 };
+    }));
+    expect(tabs).toHaveLength(5);
+    for (const [index, tab] of tabs.entries()) {
+      expect(Math.abs(tab.center - tabs[0].center - index * tabs[0].width)).toBeLessThan(1);
+      expect(tab.text).toBeLessThanOrEqual(tab.width);
+    }
+  }
+
   await mobileNav.getByRole('button', { name: 'ตรวจสอบสถานะ' }).click();
   await expect(page).toHaveURL(/\/status$/);
   await expect(page.getByRole('heading', { name: 'ตรวจสอบสถานะใบสมัคร' })).toBeVisible();
@@ -207,8 +222,8 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await expect(page).toHaveURL(/\/edit\/verify$/);
     await expect(multiExamHint).toBeVisible();
     await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);
-    await expect(page.locator('#edit-rounds option[value="BBB HEAT 2026"]')).toHaveCount(1);
-    await page.getByLabel('รายการสอบ', { exact: true }).fill('BBB HEAT 2026');
+    await expect(page.locator('.edit-rounds option[value="bbb-heat-2569"]')).toHaveText('BBB HEAT 2026');
+    await page.getByRole('combobox', { name: 'รายการสอบ' }).selectOption({ label: 'BBB HEAT 2026' });
     await search.click();
     await expect(page.locator('.edit-match')).toContainText('BBB HEAT 2026');
     await page.getByRole('button', { name: 'แก้ไขข้อมูล' }).click();
@@ -234,8 +249,8 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
     await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
     await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);
-    await expect(page.locator('#edit-rounds option[value="BBB HEAT 2026"]')).toHaveCount(1);
-    await page.getByLabel('รายการสอบ', { exact: true }).fill('BBB HEAT 2026');
+    await expect(page.locator('.edit-rounds option[value="bbb-heat-2569"]')).toHaveText('BBB HEAT 2026');
+    await page.getByRole('combobox', { name: 'รายการสอบ' }).selectOption({ label: 'BBB HEAT 2026' });
     await search.click();
     await expect(page.locator('.edit-match')).toContainText('BBB HEAT 2026');
     await page.getByRole('button', { name: 'แก้ไขข้อมูล' }).click();

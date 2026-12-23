@@ -24,3 +24,15 @@ export function formatCompetitionRoundTitle(name, exam) {
   const round = EXAM_ROUND_LABELS[type] || type.replaceAll('_', ' ');
   return [name, round, formatGregorianCompetitionYear(exam.year)].filter(Boolean).join(' ');
 }
+
+export function openEditRoundOptions(exams, competitions) {
+  const names = new Map(competitions.filter(c => c.active !== false).map(c => [c.id, c.short || c.id.toUpperCase()]));
+  return exams
+    .filter(exam => exam.isOpen && exam.active !== false && names.has(exam.competitionId))
+    .sort((a, b) => compareCompetitionYearsDescending(a.year, b.year)
+      || names.get(a.competitionId).localeCompare(names.get(b.competitionId)))
+    .map(exam => ({
+      id: exam.id,
+      label: [names.get(exam.competitionId), getExamRoundType(exam).replaceAll('_', ' '), formatGregorianCompetitionYear(exam.year)].join(' '),
+    }));
+}

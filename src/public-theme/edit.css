@@ -129,7 +129,8 @@
     border-radius: 14px;
     scroll-margin-block: 100px;
   }
-  .pc-service-field input { color: var(--ink); background: white; }
+  .pc-service-field :is(input, select) { color: var(--ink); background-color: white; }
+  .edit-rounds { width: 100%; appearance: auto; }
   .pc-service-field input::placeholder { color: #65748b; }
   .pc-service-field input:disabled { background: #f3f6fa; color: #58687e; }
   .pc-service-field input:focus { border-color: var(--action); box-shadow: 0 0 0 4px #1556dc1a; }

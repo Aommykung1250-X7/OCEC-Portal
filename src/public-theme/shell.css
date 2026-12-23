@@ -145,6 +145,6 @@ html:has(.public-landing-home, .public-portal-page) { scroll-behavior: auto; }
     transform: translateX(-50%);
   }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active .pc-mobile-nav-icon { color: var(--pc-cobalt); transform: none; }
-  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-label { font-size: clamp(10px, 2.85vw, 12px); }
+  body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-label { font-size: clamp(9px, 2.8vw, 12px); }
   body:has(.public-landing-home, .public-portal-page) .pc-mobile-nav-tab.is-active .pc-mobile-nav-label { transform: none; }
 }

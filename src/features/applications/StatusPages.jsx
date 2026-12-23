@@ -1,3 +1,4 @@
+import { openEditRoundOptions } from "../../../shared/competitionDisplay.js";
 import { formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
 import { useEffect, useRef, useState } from "react";
@@ -335,8 +336,8 @@ function previewExams(app) {
     : [{ label: app.exam, grade: app.grade }];
 }
 
-export function EditVerifyPage({ applications, onVerified, navigate, backendEnabled }) {
-  const [rounds, setRounds] = useState([]);
+export function EditVerifyPage({ exams, competitions, catalogLoaded, applications, onVerified, navigate, backendEnabled }) {
+  const rounds = openEditRoundOptions(exams, competitions);
   const [round, setRound] = useState("");
   const [name, setName] = useState("");
   const [results, setResults] = useState(null);
@@ -348,24 +349,14 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    if (backendEnabled) {
-      editRequest("rounds").then(data => setRounds(data.rounds))
-        .catch(() => setError("โหลดรายการสอบไม่ได้ ค้นหาด้วยชื่อได้ทุกรายการสอบ"));
-    } else {
-      setRounds([...new Set(applications.flatMap(previewExams).map(e => e.label))].map(label => ({ id: label, label })));
-    }
     return () => { mounted.current = false; };
-  }, [backendEnabled, applications]);
+  }, []);
 
   const candidateName = name.trim().replace(/\s+/g, " ");
-  const chosenRound = rounds.find(item => item.label.toLowerCase() === round.trim().toLowerCase());
+  const chosenRound = rounds.find(item => item.id === round);
   async function search(event) {
     event.preventDefault();
     if (busy) return;
-    if (round.trim() && round.trim() !== "ทุกรายการสอบ" && !chosenRound) {
-      setError("กรุณาเลือกรายการสอบจากตัวเลือก หรือล้างช่องเพื่อค้นหาทุกรายการสอบ");
-      return;
-    }
     setBusy(true);
     setError("");
     setResults(null);
@@ -418,12 +409,11 @@ export function EditVerifyPage({ applications, onVerified, navigate, backendEnab
           <form className="pc-verify-form" onSubmit={search} onChange={() => { setResults(null); setError(""); }}>
             <div className="pc-edit-field-grid">
               <Field className="pc-service-field" label="รายการสอบ">
-                <input type="search" list="edit-rounds" value={round} disabled={busy} onChange={e => setRound(e.target.value)}
-                  placeholder="ทุกรายการสอบ" autoComplete="off" />
-                <datalist id="edit-rounds">
-                  <option value="ทุกรายการสอบ" />
-                  {rounds.map(item => <option value={item.label} key={item.id} />)}
-                </datalist>
+                <select className="edit-rounds" value={chosenRound?.id || ""} disabled={busy || !catalogLoaded}
+                  onChange={e => setRound(e.target.value)}>
+                  <option value="">{catalogLoaded ? "ทุกรายการสอบ" : "กำลังโหลดรายการสอบ…"}</option>
+                  {rounds.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
+                </select>
               </Field>
               <Field className="pc-service-field" label="ชื่อ-นามสกุลภาษาอังกฤษ" required>
                 <input value={name} onChange={e => setName(e.target.value)} disabled={busy} required maxLength={255}

@@ -1264,11 +1264,12 @@ if (!testUrl) {
       input.pastPaperIds = [];
       const application = await createIndividualDraft(input, ownerId);
       await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [application.id]);
-      await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=ANY($1::text[])', [roundIds]);
-
       const name = input.applicant.firstNameEn.toUpperCase() + '   Candidate';
       const rounds = await listPublicEditRounds();
       assert.ok(roundIds.every(id => rounds.some(r => r.id === id)));
+      await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=ANY($1::text[])', [roundIds]);
+      const closedOptions = await listPublicEditRounds();
+      assert.ok(!closedOptions.some(r => roundIds.includes(r.id)));
       for (const filter of [...roundIds, '']) {
         const results = await searchPublicEditApplications(name, filter);
         assert.equal(results.length, 1);
