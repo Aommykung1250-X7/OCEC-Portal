@@ -1,3 +1,4 @@
+import { nameFixture } from '../nameFixture.js';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
@@ -58,7 +59,7 @@ async function registrationSetup(request, roundId, schoolName) {
     centerId: catalog.centers.find(({ code }) => code === '554').id,
     format: 'paper',
   }];
-  const suffix = randomUUID().slice(0, 8);
+  const suffix = nameFixture(randomUUID().slice(0, 8));
   function candidate(firstName) {
     return {
       applicant: {

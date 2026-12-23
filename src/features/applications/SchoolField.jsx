@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { ApplicationField } from "./FormFields.jsx";
 
-export function SchoolField({ value, onChange }) {
+export function SchoolField({ error, value, onChange }) {
   const id = useId();
   const list = useRef(null);
   const [open, setOpen] = useState(false);
@@ -43,7 +43,7 @@ export function SchoolField({ value, onChange }) {
   }
 
   return (
-    <ApplicationField label="School Name / โรงเรียน" required
+    <ApplicationField error={error} label="School Name / โรงเรียน" required
       hint="พิมพ์ชื่อโรงเรียนเพื่อค้นหา หากไม่พบ ให้เลือก Other แล้วกรอกชื่อภาษาอังกฤษในช่องถัดไป">
       <div className="school-picker relative min-w-0">
         <input role="combobox" required autoComplete="off" placeholder="พิมพ์เพื่อค้นหาโรงเรียน"

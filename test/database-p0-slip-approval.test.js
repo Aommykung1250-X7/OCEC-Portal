@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -42,7 +43,7 @@ if (!testUrl) {
 
   function applicantInput(tag) {
     return {
-      firstNameEn: `Slip${suffix}${tag}`,
+      firstNameEn: nameFixture(`Slip${suffix}${tag}`),
       lastNameEn: 'Tester',
       dateOfBirth: '2017-01-01',
       schoolName: `Slip School ${suffix}`,

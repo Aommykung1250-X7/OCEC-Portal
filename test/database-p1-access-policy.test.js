@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -71,7 +72,7 @@ if (!testUrl) {
 
     // 1) Draft isolation & shared contact_email never grants access
     const draftApp = await createIndividualDraft({
-      applicant: { firstNameEn: `Draft${runId}`, middleNameEn: '', lastNameEn: 'Child', dateOfBirth: '2017-01-01', schoolName: 'Owner School', contactEmail: sharedEmail, contactPhone: '0811112222' },
+      applicant: { firstNameEn: nameFixture(`Draft${runId}`), middleNameEn: '', lastNameEn: 'Child', dateOfBirth: '2017-01-01', schoolName: 'Owner School', contactEmail: sharedEmail, contactPhone: '0811112222' },
       items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }],
       pastPaperIds: [],
     }, ownerUser.id);
@@ -114,17 +115,17 @@ if (!testUrl) {
         source: 'manual',
         applicants: [
           {
-            applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'SelfClaim', dateOfBirth: '2016-06-06', schoolName: 'School Alpha', contactEmail: schoolCoordB.email, contactPhone: '0895556666' },
+            applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'SelfClaim', dateOfBirth: '2016-06-06', schoolName: 'School Alpha', contactEmail: schoolCoordB.email, contactPhone: '0895556666' },
             items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }],
             pastPaperIds: [],
           },
           {
-            applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'TeacherProxy', dateOfBirth: '2016-07-07', schoolName: 'School Alpha', contactEmail: `stu2-${runId}@example.test`, contactPhone: '0895556666' },
+            applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'TeacherProxy', dateOfBirth: '2016-07-07', schoolName: 'School Alpha', contactEmail: `stu2-${runId}@example.test`, contactPhone: '0895556666' },
             items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }],
             pastPaperIds: [],
           },
           {
-            applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'ExpiredGrant', dateOfBirth: '2016-08-08', schoolName: 'School Alpha', contactEmail: studentExpired.email, contactPhone: '0895556666' },
+            applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'ExpiredGrant', dateOfBirth: '2016-08-08', schoolName: 'School Alpha', contactEmail: studentExpired.email, contactPhone: '0895556666' },
             items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }],
             pastPaperIds: [],
           },
@@ -149,11 +150,11 @@ if (!testUrl) {
       await assert.rejects(downloadCertificatePhoto(schoolItem1Id, schoolCoordB.id, schoolCoordB.email, false), { statusCode: 403 });
 
       // 4) BR-04 / BR-14 public edit access still works via name + phoneLast4
-      const publicEdit = await getPublicApplicationForEdit(`Alpha${runId} SelfClaim`, '6666');
+      const publicEdit = await getPublicApplicationForEdit(`${nameFixture(`Alpha${runId}`)} SelfClaim`, '6666');
       assert.equal(publicEdit.id, schoolApp1Id);
 
       // 5) Starting Final verification (live bound grant, NOT yet submitted Final) MUST NOT open Heat view or Heat photo management!
-      const grantToken = await createFinalVerificationGrant({ candidateName: `Alpha${runId} SelfClaim`, finalRoundId, phoneLast4: '6666' });
+      const grantToken = await createFinalVerificationGrant({ candidateName: `${nameFixture(`Alpha${runId}`)} SelfClaim`, finalRoundId, phoneLast4: '6666' });
       const grantId = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(grantToken)])).rows[0].id;
       await bindFinalGrantToUser(grantId, studentSelf.id);
 
@@ -170,7 +171,7 @@ if (!testUrl) {
 
       // 6) Student submits Final via BR-04/BR-14 -> Final belongs to studentSelf (student owns & manages Final view/photo/shirt), Heat remains owned by schoolCoordA
       const studentFinal = await submitIndividualApplication({
-        applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'SelfClaim', dateOfBirth: '2016-06-06', schoolName: 'School Alpha', contactEmail: schoolCoordB.email, contactPhone: '0895556666' },
+        applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'SelfClaim', dateOfBirth: '2016-06-06', schoolName: 'School Alpha', contactEmail: schoolCoordB.email, contactPhone: '0895556666' },
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'M', guests: [] }],
         pastPaperIds: [],
         sourceHeatApplicationId: schoolApp1Id,
@@ -188,7 +189,7 @@ if (!testUrl) {
       assert.ok(!(await listMyApplications(schoolCoordA.id)).some((a) => a.id === studentFinal.id));
 
       // 7) Expired Final grant cannot list Final eligibility, cannot submit Final, and cannot access Heat view/photo!
-      const expiredToken = await createFinalVerificationGrant({ candidateName: `Alpha${runId} ExpiredGrant`, finalRoundId, phoneLast4: '6666' });
+      const expiredToken = await createFinalVerificationGrant({ candidateName: `${nameFixture(`Alpha${runId}`)} ExpiredGrant`, finalRoundId, phoneLast4: '6666' });
       const expiredGrantId = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(expiredToken)])).rows[0].id;
       await bindFinalGrantToUser(expiredGrantId, studentExpired.id);
       await db.query("UPDATE final_verification_grants SET expires_at = now() - interval '1 minute' WHERE id=$1", [expiredGrantId]);
@@ -197,7 +198,7 @@ if (!testUrl) {
       assert.ok(!(await listMyApplications(studentExpired.id, studentExpired.email)).some((a) => a.id === schoolApp3Id));
       await assert.rejects(uploadCertificatePhoto(schoolApp3Id, photoPayload, studentExpired.id, studentExpired.email, false), { statusCode: 403 });
       await assert.rejects(submitIndividualApplication({
-        applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'ExpiredGrant', dateOfBirth: '2016-08-08', schoolName: 'School Alpha', contactEmail: studentExpired.email, contactPhone: '0895556666' },
+        applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'ExpiredGrant', dateOfBirth: '2016-08-08', schoolName: 'School Alpha', contactEmail: studentExpired.email, contactPhone: '0895556666' },
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
         sourceHeatApplicationId: schoolApp3Id,
@@ -207,11 +208,11 @@ if (!testUrl) {
       }, studentExpired.id, expiredToken), { statusCode: 403 });
 
       // 8) Teacher proxy claim -> Final belongs to teacher (schoolCoordA), Heat stays with teacher
-      const teacherGrantToken = await createFinalVerificationGrant({ candidateName: `Alpha${runId} TeacherProxy`, finalRoundId, phoneLast4: '6666' });
+      const teacherGrantToken = await createFinalVerificationGrant({ candidateName: `${nameFixture(`Alpha${runId}`)} TeacherProxy`, finalRoundId, phoneLast4: '6666' });
       const teacherGrantId = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(teacherGrantToken)])).rows[0].id;
       await bindFinalGrantToUser(teacherGrantId, schoolCoordA.id);
       const teacherFinal = await submitIndividualApplication({
-        applicant: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'TeacherProxy', dateOfBirth: '2016-07-07', schoolName: 'School Alpha', contactEmail: `stu2-${runId}@example.test`, contactPhone: '0895556666' },
+        applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'TeacherProxy', dateOfBirth: '2016-07-07', schoolName: 'School Alpha', contactEmail: `stu2-${runId}@example.test`, contactPhone: '0895556666' },
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
         sourceHeatApplicationId: schoolApp2Id,

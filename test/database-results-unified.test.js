@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -83,7 +84,7 @@ if (!databaseUrl) {
     }
 
     const baseApplicant = {
-      firstNameEn: `LeadZero${run}`,
+      firstNameEn: nameFixture(`LeadZero${run}`),
       middleNameEn: '',
       lastNameEn: 'Candidate',
       dateOfBirth: '2017-01-01',
@@ -108,7 +109,7 @@ if (!databaseUrl) {
     await db.query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1', [appHkisoHeat.id, examNo]);
 
     // 4) Ineligible award (MERIT AWARD) in BBB Heat
-    const ineligibleApplicant = { ...baseApplicant, firstNameEn: `Merit${run}` };
+    const ineligibleApplicant = { ...baseApplicant, firstNameEn: nameFixture(`Merit${run}`) };
     const appMerit = await createIndividualDraft({ applicant: ineligibleApplicant, items: [{ roundId: bbbHeatId, gradeId: p1, format: 'paper', centerId }], pastPaperIds: [] }, ownerId);
     await db.query("UPDATE applications SET status='approved' WHERE id=$1", [appMerit.id]);
     await db.query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1', [appMerit.id, ineligibleNo]);
@@ -240,12 +241,12 @@ if (!databaseUrl) {
     await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$4),($2,$4),($3,$4)', [heatRoundId, finalRoundId, finalXRoundId, centerId]);
 
     const selfApplicant = {
-      firstNameEn: `SelfGrade${run}`, middleNameEn: '', lastNameEn: 'Student',
+      firstNameEn: nameFixture(`SelfGrade${run}`), middleNameEn: '', lastNameEn: 'Student',
       dateOfBirth: '2017-01-01', schoolName: 'Self Grade School',
       contactEmail: `sg-${run}@example.test`, contactPhone: '0811114321',
     };
     const schoolApplicant = {
-      firstNameEn: `SchoolGrade${run}`, middleNameEn: '', lastNameEn: 'Student',
+      firstNameEn: nameFixture(`SchoolGrade${run}`), middleNameEn: '', lastNameEn: 'Student',
       dateOfBirth: '2017-02-02', schoolName: 'School Grade Academy',
       contactEmail: `schg-${run}@example.test`, contactPhone: '0822228765',
     };

@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -93,7 +94,7 @@ if (!isolatedUrl) {
   function candidate(tag, certificatePhoto) {
     return {
       applicant: {
-        firstNameEn: 'QA', lastNameEn: tag, dateOfBirth: '2016-01-01', schoolName: 'QA Example School',
+        firstNameEn: 'QA', lastNameEn: nameFixture(tag), dateOfBirth: '2016-01-01', schoolName: 'QA Example School',
         contactEmail: `${tag}@example.test`, contactPhone: '0812345678',
       },
       items: [{ roundId, gradeId, centerId, format: 'paper' }],
@@ -179,6 +180,20 @@ if (!isolatedUrl) {
     if (app) await app.close();
     if (bucketDir) await rm(bucketDir, { recursive: true, force: true });
     await getPool().end();
+  });
+
+  test('invalid English names are rejected before submission and queue admission', async () => {
+    const slip = await stage('slip', tinyPng);
+    const person = candidate('invalid');
+    person.applicant.middleNameEn = 'John123';
+    for (const suffix of ['', '/queue']) {
+      const individual = await submit({ ...person, slip }, randomUUID(), '/api/applications/submit' + suffix);
+      const group = await submit({ applicants: [candidate('valid'), person], source: 'manual', slip }, randomUUID(), '/api/school-batches/submit' + suffix);
+      for (const response of [individual, group]) {
+        assert.equal(response.statusCode, 400, response.body);
+        assert.match(response.body, /ชื่อกลางเป็นภาษาอังกฤษเท่านั้น/);
+      }
+    }
   });
 
   test('OCEC-06/13: submit and preview during Drive outage, replay safely, replace slip, and recover', async () => {

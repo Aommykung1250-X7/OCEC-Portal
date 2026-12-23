@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -189,7 +190,7 @@ if (!process.env.TEST_DATABASE_URL) {
       await installMockGoogleWorkspace();
 
       // 1) Self Heat application -> eligible for BBB Final
-      const selfApplicant = { firstNameEn: `SelfFx${suffix}`, lastNameEn: 'Runner', dateOfBirth: '2017-01-01', schoolName: 'Self School', contactEmail: `self-${suffix}@example.test`, contactPhone: '0811112222' };
+      const selfApplicant = { firstNameEn: nameFixture(`SelfFx${suffix}`), lastNameEn: 'Runner', dateOfBirth: '2017-01-01', schoolName: 'Self School', contactEmail: `self-${suffix}@example.test`, contactPhone: '0811112222' };
       const selfHeat = await submitIndividualApplication({
         applicant: selfApplicant,
         items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }],
@@ -201,7 +202,7 @@ if (!process.env.TEST_DATABASE_URL) {
       await db.query("UPDATE application_items SET exam_number=$2 WHERE application_id=$1", [selfHeat.id, `HSELF${suffix}`]);
 
       // 2) School Heat application -> eligible for BBB Final via school grant
-      const schoolApplicant = { firstNameEn: `SchoolFx${suffix}`, lastNameEn: 'Runner', dateOfBirth: '2017-02-02', schoolName: 'Batch School', contactEmail: `school-${suffix}@example.test`, contactPhone: '0822223333' };
+      const schoolApplicant = { firstNameEn: nameFixture(`SchoolFx${suffix}`), lastNameEn: 'Runner', dateOfBirth: '2017-02-02', schoolName: 'Batch School', contactEmail: `school-${suffix}@example.test`, contactPhone: '0822223333' };
       const schoolDraft = await createSchoolDraft({
         schoolName: 'Batch School',
         source: 'manual',

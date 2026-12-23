@@ -41,7 +41,7 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await fields.getByRole('radio',{name:/Full Student/}).check();
   for(let i=1;i<=2;i++){
     await fields.getByRole('button',{name:'เพิ่ม Guest',exact:true}).click();
-    await fields.getByLabel(`ชื่อภาษาอังกฤษ Guest ${i}`,{exact:true}).fill(`Parent${i}`);
+    await fields.getByLabel(`ชื่อภาษาอังกฤษ Guest ${i}`,{exact:true}).fill(i === 1 ? 'ParentA' : 'ParentB');
     await fields.getByLabel(`นามสกุลภาษาอังกฤษ Guest ${i}`,{exact:true}).fill('Smith');
     await fields.getByLabel(`ไซซ์เสื้อ Guest ${i}`,{exact:true}).selectOption('XL');
   }
@@ -63,8 +63,8 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
     await page.getByRole('button', { name: 'ดูรายละเอียดใบสมัคร', exact: true }).click();
   }
   await expect(page.getByRole('heading',{name:'รายละเอียดใบสมัคร',exact:true})).toBeVisible();
-  await expect(page.locator('.final-booking-summary')).toContainText('Parent1 Smith');
-  await expect(page.locator('.final-booking-summary')).toContainText('Parent2 Smith');
+  await expect(page.locator('.final-booking-summary')).toContainText('ParentA Smith');
+  await expect(page.locator('.final-booking-summary')).toContainText('ParentB Smith');
   await expect(page.locator('.certificate-photo-preview')).toContainText(`${fixture.firstName}_Student.png`);
   await expect(page.locator('.certificate-photo-remove')).toHaveCount(0);
   await page.reload();
@@ -80,8 +80,8 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   const exam = page.locator('.review-exam-row');
   const guestCount = exam.locator('dt').filter({ hasText: /^ผู้ติดตาม$/ }).locator('+ dd');
   await expect(guestCount).toHaveText('2 คน');
-  await expect(exam).toContainText('Parent1 Smith');
-  await expect(exam).toContainText('Parent2 Smith');
+  await expect(exam).toContainText('ParentA Smith');
+  await expect(exam).toContainText('ParentB Smith');
   await expect(exam).toContainText('฿16,900');
   await page.goto(`/portal-admin/applications/${applicationId}/edit`);
   await editor.getByRole('button',{name:'ลบ Guest 1',exact:true}).click();

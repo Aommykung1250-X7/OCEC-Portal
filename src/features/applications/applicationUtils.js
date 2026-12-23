@@ -168,6 +168,7 @@ export function getApplicantEditValues(application) {
   const phone = studentInformation.phone || application?.phone || (application?.phoneLast4 ? `08X-XXX-${application.phoneLast4}` : "");
   return {
     firstName: nameParts.firstName || studentInformation.firstName || candidateParts[0] || "",
+    middleName: nameParts.middleName || studentInformation.middleName || "",
     lastName: nameParts.lastName || studentInformation.lastName || candidateParts.slice(1).join(" "),
     thaiFirstName: studentInformation.thaiFirstName || "",
     thaiLastName: studentInformation.thaiLastName || "",

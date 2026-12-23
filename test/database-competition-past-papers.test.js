@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -303,7 +304,7 @@ if (!testUrl) {
     await assert.rejects(
       () => createIndividualDraft({
         applicant: {
-          firstNameEn: `PriceCheck${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+          firstNameEn: nameFixture(`PriceCheck${runId}`), lastNameEn: 'Test', dateOfBirth: '2017-01-01',
           schoolName: 'School AA', contactEmail: `pc-${runId}@example.test`, contactPhone: '0812345670',
         },
         items: [{ roundId: 'bbb-heat-2027', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
@@ -317,7 +318,7 @@ if (!testUrl) {
     await assert.rejects(
       () => createIndividualDraft({
         applicant: {
-          firstNameEn: `DupPP${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+          firstNameEn: nameFixture(`DupPP${runId}`), lastNameEn: 'Test', dateOfBirth: '2017-01-01',
           schoolName: 'School AA', contactEmail: `dup-${runId}@example.test`, contactPhone: '0812345670',
         },
         items: [{ roundId: 'bbb-heat-2027', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
@@ -333,7 +334,7 @@ if (!testUrl) {
       applicants: [
         {
           applicant: {
-            firstNameEn: `StudentA${runId}`, lastNameEn: 'Alpha', dateOfBirth: '2017-02-02',
+            firstNameEn: nameFixture(`StudentA${runId}`), lastNameEn: 'Alpha', dateOfBirth: '2017-02-02',
             schoolName: 'School AA', contactEmail: `a-${runId}@example.test`, contactPhone: '0811111111',
           },
           items: [
@@ -345,7 +346,7 @@ if (!testUrl) {
         },
         {
           applicant: {
-            firstNameEn: `StudentB${runId}`, lastNameEn: 'Beta', dateOfBirth: '2016-03-03',
+            firstNameEn: nameFixture(`StudentB${runId}`), lastNameEn: 'Beta', dateOfBirth: '2016-03-03',
             schoolName: 'School BB', contactEmail: `b-${runId}@example.test`, contactPhone: '0822222222',
           },
           items: [
@@ -462,7 +463,7 @@ if (!testUrl) {
     await assert.rejects(
       () => createIndividualDraft({
         applicant: {
-          firstNameEn: `LateBuyer${runId}`, lastNameEn: 'Denied', dateOfBirth: '2017-04-04',
+          firstNameEn: nameFixture(`LateBuyer${runId}`), lastNameEn: 'Denied', dateOfBirth: '2017-04-04',
           schoolName: 'School AA', contactEmail: `late-${runId}@example.test`, contactPhone: '0833333333',
         },
         items: [{ roundId: 'bbb-heat-2027', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
@@ -492,7 +493,7 @@ if (!testUrl) {
 
     // Editing applicant B's profile preserves purchased archived HKICO-2025 & renamed BBB-2026 snapshots
     await updateOwnedApplicationProfile(appB.id, {
-      firstNameEn: `StudentB${runId}`,
+      firstNameEn: nameFixture(`StudentB${runId}`),
       middleNameEn: '',
       lastNameEn: 'BetaUpdated',
       firstNameTh: '',
@@ -755,7 +756,7 @@ if (!testUrl) {
       await assert.rejects(
         () => createIndividualDraft({
           applicant: {
-            firstNameEn: `Block${runId}`, lastNameEn: 'NeedsReview', dateOfBirth: '2017-01-01',
+            firstNameEn: nameFixture(`Block${runId}`), lastNameEn: 'NeedsReview', dateOfBirth: '2017-01-01',
             schoolName: 'School AA', contactEmail: `nr-${runId}@example.test`, contactPhone: '0811112222',
           },
           items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
@@ -797,7 +798,7 @@ if (!testUrl) {
     await assert.rejects(
       () => createIndividualDraft({
         applicant: {
-          firstNameEn: `FixedNotEnabled${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+          firstNameEn: nameFixture(`FixedNotEnabled${runId}`), lastNameEn: 'Test', dateOfBirth: '2017-01-01',
           schoolName: 'School AA', contactEmail: `fne-${runId}@example.test`, contactPhone: '0811112223',
         },
         items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],
@@ -818,7 +819,7 @@ if (!testUrl) {
     assert.deepEqual(sellableAfterEnable, [pNoRound]);
     const okDraft = await createIndividualDraft({
       applicant: {
-        firstNameEn: `FixedEnabled${runId}`, lastNameEn: 'Test', dateOfBirth: '2017-01-01',
+        firstNameEn: nameFixture(`FixedEnabled${runId}`), lastNameEn: 'Test', dateOfBirth: '2017-01-01',
         schoolName: 'School AA', contactEmail: `fe-${runId}@example.test`, contactPhone: '0811112224',
       },
       items: [{ roundId: 'bbb-heat-2036', gradeId: grade1Id, format: 'paper', centerId: 'center-554' }],

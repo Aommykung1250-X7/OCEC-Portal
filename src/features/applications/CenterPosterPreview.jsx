@@ -12,7 +12,8 @@ export function CenterPosterPreview({ version, backendEnabled = false }) {
   return (
     <aside className="center-poster-preview mb-4 grid min-w-0 gap-3 rounded-2xl border border-ocec-border bg-ocec-background p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-4" aria-label="ข้อมูลสถานที่สอบ Paper-Based">
       <div className="grid min-w-0 gap-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-4">
-        <img className="mx-auto max-h-64 w-auto max-w-full rounded-lg object-contain sm:mx-0 sm:max-h-48" src={source} alt={posterAlt} loading="lazy" />
+        {/* Reserve the thumbnail before it loads so an open center picker stays in place. */}
+        <img className="mx-auto aspect-[17/24] h-auto w-[136px] max-w-full rounded-lg object-contain sm:mx-0" src={source} alt={posterAlt} loading="lazy" />
         <div className="grid gap-1 text-center sm:text-left">
           <strong className="text-sm font-bold text-ocec-brand">แผนที่ศูนย์สอบ Paper-Based</strong>
           <p className="m-0 text-xs leading-relaxed text-ocec-muted">โปรดตรวจสอบที่ตั้งศูนย์สอบทั่วประเทศก่อนเลือกศูนย์สอบสำหรับรายการสอบ</p>

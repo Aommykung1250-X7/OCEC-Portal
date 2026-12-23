@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -342,8 +343,8 @@ if (!testUrl) {
       return { appId: draft.id, item1: itemRows.find((r) => r.exam_round_id === round1).id, item2: itemRows.find((r) => r.exam_round_id === round2)?.id };
     };
 
-    const appA = await makeApprovedApp(`Alpha${runId}`, true);
-    const appB = await makeApprovedApp(`Bravo${runId}`, true);
+    const appA = await makeApprovedApp(nameFixture(`Alpha${runId}`), true);
+    const appB = await makeApprovedApp(nameFixture(`Bravo${runId}`), true);
     const appC = await makeApprovedApp(`Charlie${runId}`);
 
     globalThis.fetch = mock.fetchMock;
@@ -362,7 +363,7 @@ if (!testUrl) {
 
       // Admin removes round1 item from appA -> enqueues sheets.clear_row with target & expectedRowIdentity
       await updateAdminApplication(appA.appId, {
-        profile: { firstNameEn: `Alpha${runId}`, middleNameEn: '', lastNameEn: 'Tester', schoolName: 'Sheet School', contactEmail: `alpha${runId.toLowerCase()}-${runId}@example.test`, contactPhone: '0812345678', address: {} },
+        profile: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'Tester', schoolName: 'Sheet School', contactEmail: `alpha${runId.toLowerCase()}-${runId}@example.test`, contactPhone: '0812345678', address: {} },
         items: [{ applicationItemId: appA.item2, roundId: round2, gradeId, format: 'paper', centerId }],
       }, adminId);
 
@@ -371,7 +372,7 @@ if (!testUrl) {
       assert.equal(clearJob.payload.spreadsheetId, mock.state.spreadsheetId);
       assert.equal(clearJob.payload.sheetId, mock.state.sheetId);
       assert.equal(clearJob.payload.sheetTitle, mock.state.sheetTitle);
-      assert.equal(clearJob.payload.expectedRowIdentity.firstNameEn, `Alpha${runId}`);
+      assert.equal(clearJob.payload.expectedRowIdentity.firstNameEn, nameFixture(`Alpha${runId}`));
       assert.equal(clearJob.payload.expectedRowIdentity.competition, 'BBB');
       assert.equal(clearJob.payload.expectedRowIdentity.grade, 'PRIMARY 1');
 
@@ -396,9 +397,9 @@ if (!testUrl) {
       assert.match(sortSwapJob.last_error, /^MANUAL_REVIEW_REQUIRED:/);
       assert.match(sortSwapJob.last_error, /possible Sort range row swap/);
       assert.equal(mock.state.writeRequests.length, 0, 'Sort range swap must send ZERO writes to Google');
-      assert.equal(mock.state.rows[0][2], `Bravo${runId}`);
+      assert.equal(mock.state.rows[0][2], nameFixture(`Bravo${runId}`));
       assert.deepEqual(mock.state.rows[0].slice(APPLICATION_HEADERS.length), ['Bravo Staff Note', 'Officer 2']);
-      assert.equal(mock.state.rows[1][2], `Alpha${runId}`);
+      assert.equal(mock.state.rows[1][2], nameFixture(`Alpha${runId}`));
       assert.deepEqual(mock.state.rows[1].slice(APPLICATION_HEADERS.length), ['Alpha Staff Note', 'Officer 1']);
       assert.equal(mock.state.rows[2][2], `Charlie${runId}`);
       assert.deepEqual(mock.state.rows[2].slice(APPLICATION_HEADERS.length), ['Charlie Staff Note', 'Officer 3']);
@@ -422,7 +423,7 @@ if (!testUrl) {
       assert.match(movedDataEmptyMetaRowJob.last_error, /^MANUAL_REVIEW_REQUIRED:/);
       assert.match(movedDataEmptyMetaRowJob.last_error, /without a prior clear record/);
       assert.equal(mock.state.writeRequests.length, 0);
-      assert.equal(mock.state.rows[1][2], `Alpha${runId}`);
+      assert.equal(mock.state.rows[1][2], nameFixture(`Alpha${runId}`));
       mock.state.rows = savedRowsBeforeMove;
 
       // 3) Same tab title, different sheetId (777 with legacy headers) -> read-only target check catches it -> MANUAL_REVIEW_REQUIRED, ZERO writes!
@@ -572,7 +573,7 @@ if (!testUrl) {
       assert.deepEqual(mock.state.rows[0].slice(APPLICATION_HEADERS.length), ['Top Staff Note', 'Staff X']);
       assert.equal(mock.state.rows[1][2], `Charlie${runId}`);
       assert.deepEqual(mock.state.rows[1].slice(APPLICATION_HEADERS.length), ['Charlie Staff Note', 'Officer 3']);
-      assert.equal(mock.state.rows[2][2], `Bravo${runId}`);
+      assert.equal(mock.state.rows[2][2], nameFixture(`Bravo${runId}`));
       assert.deepEqual(mock.state.rows[2].slice(APPLICATION_HEADERS.length), ['Bravo Staff Note', 'Officer 2']);
       // Row 5 (Alpha's moved row) has ONLY A:Y cleared while Alpha's staff columns Z:AA are preserved!
       assert.deepEqual(mock.state.rows[3].slice(0, APPLICATION_HEADERS.length), Array(APPLICATION_HEADERS.length).fill(''));
@@ -603,14 +604,14 @@ if (!testUrl) {
       assert.equal(rerunJob.status, 'completed', rerunJob.last_error || '');
       assert.equal(mock.state.writeRequests.length, writesBeforeIdempotent, 'idempotent re-run must send ZERO Google writes');
       assert.equal(mock.state.rows[1][2], `Charlie${runId}`);
-      assert.equal(mock.state.rows[2][2], `Bravo${runId}`);
+      assert.equal(mock.state.rows[2][2], nameFixture(`Bravo${runId}`));
       assert.deepEqual(mock.state.rows[3].slice(APPLICATION_HEADERS.length), ['Alpha Staff Note', 'Officer 1']);
 
       // 12) Direct swap test: Admin removes round1 from Bravo (currently Row 4), and between read and write
       //     Charlie (Row 3) swaps DIRECTLY into Bravo's old Row 4 while Bravo moves to Row 3 ->
       //     ONLY Bravo's moved Row 3 A:Y is cleared; Charlie (now sitting in Bravo's old Row 4!) stays 100% intact!
       await updateAdminApplication(appB.appId, {
-        profile: { firstNameEn: `Bravo${runId}`, middleNameEn: '', lastNameEn: 'Tester', schoolName: 'Sheet School', contactEmail: `bravo${runId.toLowerCase()}-${runId}@example.test`, contactPhone: '0812345678', address: {} },
+        profile: { firstNameEn: nameFixture(`Bravo${runId}`), middleNameEn: '', lastNameEn: 'Tester', schoolName: 'Sheet School', contactEmail: `bravo${runId.toLowerCase()}-${runId}@example.test`, contactPhone: '0812345678', address: {} },
         items: [{ applicationItemId: appB.item2, roundId: round2, gradeId, format: 'paper', centerId }],
       }, adminId);
       const clearBravoJob = (await db.query("SELECT id FROM integration_jobs WHERE kind='sheets.clear_row' AND status='pending' ORDER BY id DESC LIMIT 1")).rows[0];

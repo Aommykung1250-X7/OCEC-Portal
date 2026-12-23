@@ -21,6 +21,7 @@ export function CertificatePhotoForm({
   uploadOnSelect = false,
   onBusyChange,
   previewUrl = "",
+  errors = {},
 }) {
   const uploadHintId = useId();
   const [error, setError] = useState('');
@@ -112,7 +113,8 @@ export function CertificatePhotoForm({
             <input
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
               aria-label="รูปสำหรับเกียรติบัตร"
-              aria-describedby={value ? undefined : uploadHintId}
+              aria-invalid={errors.photo ? true : undefined}
+              aria-describedby={errors.photo ? "error-photo" : value ? undefined : uploadHintId}
               type="file"
               accept="image/png,image/jpeg,image/webp"
               required={required && !value}
@@ -133,6 +135,7 @@ export function CertificatePhotoForm({
 
       {error ? <p className="m-0 text-sm text-red-700" role="alert">{error}</p> : null}
 
+      {errors.photo && <p id="error-photo" className="registration-error" role="alert">{errors.photo}</p>}
       {isFinal && shirtItems.length > 0 && typeof onChangeShirtSize === 'function' ? (
         <div className="grid min-w-0 gap-3 border-t border-ocec-border pt-3">
           <div className="grid gap-2 sm:grid-cols-2">
@@ -145,6 +148,8 @@ export function CertificatePhotoForm({
                   aria-label={`ไซซ์เสื้อผู้สมัคร ${item.label}`}
                   className={inputClass}
                   required
+                  aria-invalid={errors["shirt"+item.id] ? true : undefined}
+                  aria-describedby={errors["shirt"+item.id] ? "shirt-"+item.id : undefined}
                   value={item.shirtSize || ''}
                   onChange={(event) => onChangeShirtSize(item.id, event.target.value)}
                 >
@@ -153,6 +158,7 @@ export function CertificatePhotoForm({
                     <option key={size} value={size}>{size}</option>
                   ))}
                 </select>
+                {errors["shirt"+item.id] && <span id={"shirt-"+item.id} className="registration-error" role="alert">{errors["shirt"+item.id]}</span>}
               </label>
             ))}
           </div>

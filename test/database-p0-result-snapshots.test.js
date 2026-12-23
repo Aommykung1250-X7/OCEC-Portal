@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
@@ -57,7 +58,7 @@ if (!testUrl) {
 
     const appDraft = await createIndividualDraft({
       applicant: {
-        firstNameEn: `Original${suffix}`,
+        firstNameEn: nameFixture(`Original${suffix}`),
         middleNameEn: '',
         lastNameEn: 'Student',
         firstNameTh: 'เดิม',
@@ -77,7 +78,7 @@ if (!testUrl) {
       candidateNo: `554${suffix.slice(0, 4)}`,
       grade: `SnapGrade ${suffix}`,
       schoolName: 'Original Published School',
-      candidateName: `Original${suffix} Student`,
+      candidateName: `${nameFixture(`Original${suffix}`)} Student`,
       award: 'GOLD AWARD',
     }], adminId);
     const published = await publishResultBatch(roundId, adminId);
@@ -86,7 +87,7 @@ if (!testUrl) {
 
     // Mutate applicant profile through the normal owner edit path
     await updateOwnedApplicationProfile(appDraft.id, {
-      firstNameEn: `Edited${suffix}`,
+      firstNameEn: nameFixture(`Edited${suffix}`),
       middleNameEn: '',
       lastNameEn: 'Renamed',
       firstNameTh: 'ใหม่',
@@ -106,7 +107,7 @@ if (!testUrl) {
     // Published public result and filters must keep the published snapshot verbatim
     const publicRows = await listPublishedResults({ competitionId: compId });
     assert.equal(publicRows.length, 1);
-    assert.equal(publicRows[0].candidateName, `Original${suffix} Student`);
+    assert.equal(publicRows[0].candidateName, `${nameFixture(`Original${suffix}`)} Student`);
     assert.equal(publicRows[0].candidateNameTh, 'เดิม นักเรียน');
     assert.equal(publicRows[0].schoolName, 'Original Published School');
     assert.equal(publicRows[0].grade, `SnapGrade ${suffix}`);
@@ -117,9 +118,9 @@ if (!testUrl) {
     assert.equal(publicRows[0].year, '2569');
 
     // Searching by edited name/school must NOT match the old snapshot; searching by original snapshot MUST match
-    assert.equal((await listPublishedResults({ q: `Edited${suffix}` })).length, 0);
+    assert.equal((await listPublishedResults({ q: nameFixture(`Edited${suffix}`) })).length, 0);
     assert.equal((await listPublishedResults({ q: 'Changed Later School' })).length, 0);
-    assert.equal((await listPublishedResults({ q: `Original${suffix}` })).length, 1);
+    assert.equal((await listPublishedResults({ q: nameFixture(`Original${suffix}`) })).length, 1);
 
     const filters = await listPublishedResultFilters();
     const target = filters.targets.find((entry) => entry.targetId === roundId);
@@ -141,7 +142,7 @@ if (!testUrl) {
 
     const draftApp = await createIndividualDraft({
       applicant: {
-        firstNameEn: `Race${suffix}`,
+        firstNameEn: nameFixture(`Race${suffix}`),
         lastNameEn: 'Student',
         dateOfBirth: '2017-01-01',
         schoolName: 'Race School',
@@ -158,7 +159,7 @@ if (!testUrl) {
       candidateNo: `RC${suffix}`,
       grade: 'PRIMARY 1',
       schoolName: 'Race School',
-      candidateName: `Race${suffix} Student`,
+      candidateName: `${nameFixture(`Race${suffix}`)} Student`,
       award: '1ST AWARD',
     }];
     await importResultRows(roundId, 'initial.xlsx', rows, adminId);
@@ -197,12 +198,12 @@ if (!testUrl) {
     await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [roundId, centerId]);
 
     const appWithImport = await createIndividualDraft({
-      applicant: { firstNameEn: `BfImp${suffix}`, lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Import School', contactEmail: `bf1-${suffix}@example.test`, contactPhone: '0812345678' },
+      applicant: { firstNameEn: nameFixture(`BfImp${suffix}`), lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Import School', contactEmail: `bf1-${suffix}@example.test`, contactPhone: '0812345678' },
       items: [{ roundId, gradeId, format: 'paper', centerId }],
       pastPaperIds: [],
     }, ownerId);
     const appLegacy = await createIndividualDraft({
-      applicant: { firstNameEn: `BfLeg${suffix}`, lastNameEn: 'Student', dateOfBirth: '2017-01-02', schoolName: 'Legacy School', contactEmail: `bf2-${suffix}@example.test`, contactPhone: '0812345678' },
+      applicant: { firstNameEn: nameFixture(`BfLeg${suffix}`), lastNameEn: 'Student', dateOfBirth: '2017-01-02', schoolName: 'Legacy School', contactEmail: `bf2-${suffix}@example.test`, contactPhone: '0812345678' },
       items: [{ roundId, gradeId, format: 'paper', centerId }],
       pastPaperIds: [],
     }, ownerId);
@@ -210,7 +211,7 @@ if (!testUrl) {
     const itemLeg = (await db.query("UPDATE application_items SET exam_number=$2 WHERE application_id=$1 RETURNING id", [appLegacy.id, `BFL${suffix}`])).rows[0].id;
     const batch = (await db.query("INSERT INTO result_import_batches(exam_round_id,file_name,status,published_at) VALUES($1,'bf.xlsx','published',now()) RETURNING id", [roundId])).rows[0].id;
     await db.query(`INSERT INTO result_import_rows(batch_id,row_number,candidate_no,grade,school_name,candidate_name,award,application_item_id,match_status)
-      VALUES($1,2,$2,'PRIMARY 1','Imported Historical School',$3,'GOLD AWARD',$4,'matched')`, [batch, `BFI${suffix}`, `BfImp${suffix} Historical`, itemImp]);
+      VALUES($1,2,$2,'PRIMARY 1','Imported Historical School',$3,'GOLD AWARD',$4,'matched')`, [batch, `BFI${suffix}`, `${nameFixture(`BfImp${suffix}`)} Historical`, itemImp]);
     await db.query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at) VALUES($1,'GOLD AWARD',true,now()),($2,'SILVER AWARD',true,now())", [itemImp, itemLeg]);
 
     const sql = await readFile(new URL('../server/migrations/024_result_publication_snapshots.sql', import.meta.url), 'utf8');
@@ -218,7 +219,7 @@ if (!testUrl) {
 
     const impResult = (await db.query('SELECT snapshot_school_name,snapshot_candidate_name,snapshot_needs_review,published_batch_id FROM results WHERE application_item_id=$1', [itemImp])).rows[0];
     assert.equal(impResult.snapshot_school_name, 'Imported Historical School');
-    assert.equal(impResult.snapshot_candidate_name, `BfImp${suffix} Historical`);
+    assert.equal(impResult.snapshot_candidate_name, `${nameFixture(`BfImp${suffix}`)} Historical`);
     assert.equal(impResult.snapshot_needs_review, false);
     assert.equal(impResult.published_batch_id, batch);
 
@@ -402,8 +403,8 @@ if (!testUrl) {
       await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [id, centerId]);
     }
 
-    const applicantA = { firstNameEn: `Alpha${suffix}`, lastNameEn: 'Approved', dateOfBirth: '2017-01-01', schoolName: 'AB School', contactEmail: `a-${suffix}@example.test`, contactPhone: '0811111111' };
-    const applicantB = { firstNameEn: `Beta${suffix}`, lastNameEn: 'SupersededOnly', dateOfBirth: '2017-02-02', schoolName: 'AB School', contactEmail: `b-${suffix}@example.test`, contactPhone: '0822222222' };
+    const applicantA = { firstNameEn: nameFixture(`Alpha${suffix}`), lastNameEn: 'Approved', dateOfBirth: '2017-01-01', schoolName: 'AB School', contactEmail: `a-${suffix}@example.test`, contactPhone: '0811111111' };
+    const applicantB = { firstNameEn: nameFixture(`Beta${suffix}`), lastNameEn: 'SupersededOnly', dateOfBirth: '2017-02-02', schoolName: 'AB School', contactEmail: `b-${suffix}@example.test`, contactPhone: '0822222222' };
     const appA = await createIndividualDraft({ applicant: applicantA, items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, ownerA);
     const appB = await createIndividualDraft({ applicant: applicantB, items: [{ roundId: heatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, ownerB);
     await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[appA.id, appB.id]]);

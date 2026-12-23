@@ -1,3 +1,4 @@
+import { checkEnglishNames } from './englishNames.js';
 import { FINAL_SHIRT_SIZES } from './finalShirts.js';
 
 export const FINAL_ONSITE_CENTER = { id: 'center-final-overseas', code: '999', name: 'Onsite', active: false };
@@ -152,6 +153,7 @@ export function resolveFinalPackageSelection(round, item) {
     ) {
       throw invalid('กรุณากรอกชื่อ นามสกุลภาษาอังกฤษ และไซซ์เสื้อของ Guest ให้ครบ');
     }
+    checkEnglishNames(guest);
     return { firstNameEn: guest.firstNameEn.trim(), lastNameEn: guest.lastNameEn.trim(), shirtSize: guest.shirtSize };
   });
   const basePrice = prices[option.code];

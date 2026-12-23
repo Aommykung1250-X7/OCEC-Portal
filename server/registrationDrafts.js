@@ -16,7 +16,7 @@ const studentFields = {
     'province', 'postalCode', 'phone', 'format', 'center',
   ].map((field) => [field, fieldText])),
   examEmailsByCompetition: fieldMap, grades: fieldMap, formats: fieldMap, centersByCompetition: fieldMap,
-  competitionIds: fieldList, pastPaperIds: fieldList,
+  declinedPapers: { type: "boolean" }, competitionIds: fieldList, pastPaperIds: fieldList,
 };
 
 export function registrationDraftBody(photoSchema, schoolPhotoSchema = photoSchema) {
@@ -26,6 +26,7 @@ export function registrationDraftBody(photoSchema, schoolPhotoSchema = photoSche
     revision: { type: ['string', 'null'], format: 'uuid' },
     snapshot: {
       ...object({
+        paperPrices: fieldMap,
         step: { type: 'integer', minimum: 0, maximum: 4 },
         applicationSource: { type: 'string', enum: ['', 'self', 'school'] },
         form: object({ ...studentFields, source: { type: 'string', enum: ['self', 'guest'] }, marketingConsent: { type: 'boolean' } }),
@@ -39,8 +40,8 @@ export function registrationDraftBody(photoSchema, schoolPhotoSchema = photoSche
         },
         schoolBatch: object({
           groupName: { type: 'string', maxLength: 120 },
-          applicants: { type: 'array', minItems: 1, maxItems: 100, items: { ...object({ ...studentFields, id: fieldText, certificatePhoto: schoolPhoto }), required: ['id'] } },
-          activeId: fieldText, source: { type: 'string', enum: ['manual', 'excel'] }, marketingConsent: { type: 'boolean' },
+          applicants: { type: 'array', minItems: 1, maxItems: 100, items: { ...object({ ...studentFields, resumeStep: { type: "integer", minimum: 1, maximum: 3 }, editing: { type: "boolean" }, id: fieldText, certificatePhoto: schoolPhoto }), required: ['id'] } },
+          checkout: { type: "boolean" }, activeId: fieldText, source: { type: 'string', enum: ['manual', 'excel'] }, marketingConsent: { type: 'boolean' },
         }),
       }),
       required: ['step', 'applicationSource', 'form', 'certificatePhoto', 'finalSelections', 'schoolBatch'],

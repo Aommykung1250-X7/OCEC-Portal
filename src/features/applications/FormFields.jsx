@@ -8,12 +8,13 @@ export function ApplicationField({ label, hint, error, required = false, childre
   return <Field label={label} hint={hint} error={error} required={required} className={`application-field ${labelSize} ${className}`} controlClassName={`${applicationControlClasses} ${controlSize}`}>{children}</Field>;
 }
 
-export function ApplicantProfileFields({ values, onChange, disabled = false, showThaiNames = false }) {
+export function ApplicantProfileFields({ errors = {}, values, onChange, disabled = false, showThaiNames = false }) {
   const field = (key) => (event) => onChange(key, event.target.value);
   return (
     <div className="admin-edit-person-grid">
-      <Field label="ชื่อจริงภาษาอังกฤษ" required><input value={values.firstName} disabled={disabled} autoComplete="given-name" onChange={field("firstName")} /></Field>
-      <Field label="นามสกุลภาษาอังกฤษ" required><input value={values.lastName} disabled={disabled} autoComplete="family-name" onChange={field("lastName")} /></Field>
+      <Field error={errors.firstName} label="ชื่อจริงภาษาอังกฤษ" required><input value={values.firstName} disabled={disabled} autoComplete="given-name" onChange={field("firstName")} /></Field>
+      <Field error={errors.middleName} label="ชื่อกลางภาษาอังกฤษ (ไม่บังคับ)"><input value={values.middleName} disabled={disabled} autoComplete="additional-name" onChange={field("middleName")} /></Field>
+      <Field error={errors.lastName} label="นามสกุลภาษาอังกฤษ" required><input value={values.lastName} disabled={disabled} autoComplete="family-name" onChange={field("lastName")} /></Field>
       {showThaiNames ? <><Field label="ชื่อภาษาไทย" hint={values.thaiFirstName ? undefined : "ไม่พบชื่อภาษาไทยในใบสมัครเดิม โปรดระบุชื่อภาษาไทย"}><input value={values.thaiFirstName} disabled={disabled} onChange={field("thaiFirstName")} placeholder="ชื่อจริงภาษาไทย" /></Field><Field label="นามสกุลภาษาไทย" hint={values.thaiLastName ? undefined : "ไม่พบนามสกุลภาษาไทยในใบสมัครเดิม โปรดระบุนามสกุลภาษาไทย"}><input value={values.thaiLastName} disabled={disabled} onChange={field("thaiLastName")} placeholder="นามสกุลภาษาไทย" /></Field></> : null}
       <Field label="โรงเรียน" required><input value={values.school} disabled={disabled} onChange={field("school")} /></Field>
       <Field label="อีเมลติดต่อผู้เข้าสอบ" required hint="ใช้รับอีเมลสรุปใบสมัครและผลการตรวจสอบหลักฐานการชำระเงิน"><input type="email" value={values.email} disabled={disabled} autoComplete="email" onChange={field("email")} /></Field>

@@ -1,3 +1,4 @@
+import { englishNameErrors } from "../shared/englishNames.js";
 import { SheetDashboard } from './features/admin/SheetDashboard.jsx';
 import { AdminMockPapersPage } from './features/admin/AdminMockPapersPage.jsx';
 import { AdminPastPaperSalesPage } from './features/admin/AdminPastPaperSalesPage.jsx';
@@ -285,6 +286,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
     if (!byCatalog.has(saved.id)) editCompetitions.push({ ...saved, roundId: saved.roundId, examDate: saved.examDate, grades: [...new Set([saved.grade, ...(saved.grade ? [] : DEFAULT_GRADE_CATALOG)])] });
   }
   const [profile, setProfile] = useState(() => getApplicantEditValues(application));
+  const [checkNames, setCheckNames] = useState(false);
   const { firstName, lastName, school, email, phone } = profile;
   const updateProfileField = (key, value) => setProfile((current) => ({ ...current, [key]: value }));
   const [selectedIds, setSelectedIds] = useState(savedCompetitions.map((item) => item.id));
@@ -370,7 +372,9 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
   }
   async function submit(event) {
     event.preventDefault();
-    if (!firstName.trim() || !lastName.trim()) { setError("โปรดกรอกชื่อและนามสกุลภาษาอังกฤษ"); return; }
+    setCheckNames(true);
+    const nameError = Object.values(englishNameErrors(profile))[0];
+    if (nameError) { setError(nameError); return; }
     if (!school.trim()) { setError("โปรดกรอกชื่อโรงเรียน"); return; }
     if (!email.trim()) { setError("โปรดกรอกอีเมลติดต่อของผู้สมัคร"); return; }
     if (!phone.trim()) { setError("โปรดกรอกหมายเลขโทรศัพท์ของผู้สมัคร"); return; }
@@ -421,13 +425,13 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
     const centerNames = [...new Set(updatedCompetitions.map((item) => item.center).filter(Boolean))];
     const centerSummary = centerNames.join(" · ");
     const legacyExamEmail = updatedCompetitions.find((item) => item.format === "Online")?.examEmail || "";
-    const candidate = [firstName, lastName].map((part) => part.trim()).filter(Boolean).join(" ");
+    const candidate = [firstName, profile.middleName || "", lastName].map((part) => part.trim()).filter(Boolean).join(" ");
     setSaving(true);
     setError("");
     try {
       const paymentSlip = additionalSlip && additionalDue > 0 ? await readSlip(additionalSlip) : null;
       await onSave(application.id, {
-        candidate, nameParts: { firstName: firstName.trim(), lastName: lastName.trim() }, school: school.trim(), contactEmail: email.trim(), phone: phone.trim(),
+        candidate, nameParts: { firstName: firstName.trim(), middleName: profile.middleName?.trim() || "", lastName: lastName.trim() }, school: school.trim(), contactEmail: email.trim(), phone: phone.trim(),
         studentInformation: { ...application.studentInformation, ...profile, firstName: firstName.trim(), lastName: lastName.trim(), school: school.trim(), email: email.trim(), phone: phone.trim(), format: legacyFormat, center: centerSummary, examEmail: legacyExamEmail },
         examIds: updatedCompetitions.map((item) => item.id), competitions: updatedCompetitions,
         grade: updatedCompetitions.map((item) => `${item.short}: ${item.grade}`).join(" · "), format: legacyFormat, examEmail: legacyExamEmail,
@@ -435,7 +439,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
         centerSnapshot: updatedCompetitions[0]?.centerSnapshot || null, registrationFee: nextRegistrationFee, totalPayment: amountAfterEdit,
         nonRefundableAdjustment, additionalFee: additionalDue, additionalSlipFileName: additionalSlip?.name || "",
         adminEditPayload: {
-          profile: { firstNameEn: firstName.trim(), lastNameEn: lastName.trim(), firstNameTh: profile.thaiFirstName.trim(), lastNameTh: profile.thaiLastName.trim(), schoolName: school.trim(), contactEmail: email.trim(), contactPhone: phone.trim(),
+          profile: { firstNameEn: firstName.trim(), middleNameEn: profile.middleName?.trim() || "", lastNameEn: lastName.trim(), firstNameTh: profile.thaiFirstName.trim(), lastNameTh: profile.thaiLastName.trim(), schoolName: school.trim(), contactEmail: email.trim(), contactPhone: phone.trim(),
             address: { address1: profile.address1, address2: profile.address2, city: profile.city, province: profile.province, postalCode: profile.postalCode } },
           items: updatedCompetitions.map((item) => ({ applicationItemId: item.applicationItemId, roundId: item.roundId, gradeId: item.gradeId,
             format: item.format === "Online" ? "online" : "paper", centerId: item.centerId, examEmail: item.examEmail,...(item.packageCode?{packageCode:item.packageCode,shirtSize:item.shirtSize,guests:item.guests || []}:{}) })),
@@ -454,7 +458,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
       <PageHeading title="แก้ไขใบสมัคร" description={`${application.candidate} · ${application.exam} · ${application.school}`} action={<Button variant="outline" icon="arrow" onClick={() => navigate("admin-review", application.id)}>กลับไปตรวจใบสมัคร</Button>} />
       <form className="admin-edit-layout" onSubmit={submit}>
         <div className="admin-edit-main">
-          <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><h2>ข้อมูลผู้เข้าสอบ</h2></div><ApplicantProfileFields values={profile} onChange={updateProfileField} showThaiNames /></section>
+          <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><h2>ข้อมูลผู้เข้าสอบ</h2></div><ApplicantProfileFields errors={checkNames ? englishNameErrors(profile) : {}} values={profile} onChange={updateProfileField} showThaiNames /></section>
           <section className="surface admin-edit-section"><div className="admin-edit-section-heading"><div><h2>รายการสอบ รูปแบบ และศูนย์สอบ</h2><p>แก้ระดับชั้นและศูนย์สอบได้ก่อนประกาศผล เปลี่ยนรายการได้ก่อนวันสอบภายในปีและรอบเดียวกัน</p></div></div>
             <div className="admin-edit-competition-list">{editCompetitions.map((competition) => {
               const active = selectedIds.includes(competition.id);
@@ -1943,9 +1947,9 @@ function App() {
           const school = applicant.school || (information.schoolName === "Other" ? information.certificateSchoolName : information.schoolName) || "";
           return {
             applicant: {
-              firstNameEn: information.firstName || applicant.firstName || "",
-              middleNameEn: information.middleName || applicant.middleName || "",
-              lastNameEn: information.lastName || applicant.lastName || "",
+              firstNameEn: (information.firstName || applicant.firstName || "").trim(),
+              middleNameEn: (information.middleName || applicant.middleName || "").trim(),
+              lastNameEn: (information.lastName || applicant.lastName || "").trim(),
               firstNameTh: information.thaiFirstName || applicant.thaiFirstName || "",
               lastNameTh: information.thaiLastName || applicant.thaiLastName || "",
               gender: information.gender || applicant.gender || "",

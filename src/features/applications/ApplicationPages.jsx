@@ -1,3 +1,4 @@
+import { englishNameErrors } from "../../../shared/englishNames.js";
 import { formatGregorianCompetitionYear, getCompetitionDisplayMeta, formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
 import { useState } from "react";
@@ -257,6 +258,11 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
 
 export function EditApplicationPage({ application, onSave, navigate, examCatalog, publicAccess = false, publicCredentials = null }) {
   const [form, setForm] = useState(() => getApplicantEditValues(application));
+  const [attempted, setAttempted] = useState(false);
+  const issues = englishNameErrors(form);
+  if (!form.school.trim()) issues.school = "กรุณากรอกชื่อโรงเรียน";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) issues.email = "กรุณากรอกอีเมลติดต่อให้ถูกต้อง";
+  if (form.phone.replace(/\D/g, "").length < 4) issues.phone = "กรุณากรอกหมายเลขโทรศัพท์อย่างน้อย 4 หลัก";
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -278,18 +284,20 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
   async function submit(event) {
     event.preventDefault();
     if (!editable || saving) return;
-    if (!form.firstName.trim() || !form.lastName.trim()) { setError("กรุณากรอกชื่อและนามสกุลภาษาอังกฤษ"); return; }
-    if (!form.school.trim()) { setError("กรุณากรอกชื่อโรงเรียน"); return; }
-    if (!form.email.trim()) { setError("กรุณากรอกอีเมลติดต่อ"); return; }
-    if (!form.phone.trim()) { setError("กรุณากรอกหมายเลขโทรศัพท์"); return; }
-    const nameParts = { firstName: form.firstName.trim(), lastName: form.lastName.trim() };
+    setAttempted(true);
+    if (Object.keys(issues).length) {
+      const target = event.currentTarget;
+      requestAnimationFrame(() => target.querySelector('[aria-invalid="true"]')?.focus());
+      return;
+    }
+    const nameParts = { firstName: form.firstName.trim(), middleName: form.middleName?.trim() || "", lastName: form.lastName.trim() };
     const studentInformation = { ...application.studentInformation, ...form, ...nameParts, school: form.school.trim(), email: form.email.trim(), phone: form.phone.trim() };
     setSaving(true);
     setError("");
     setSaved(false);
     try {
       const result = await onSave(application.id, {
-        candidate: `${nameParts.firstName} ${nameParts.lastName}`,
+        candidate: [nameParts.firstName, nameParts.middleName, nameParts.lastName].filter(Boolean).join(" "),
         nameParts,
         school: form.school.trim(),
         contactEmail: form.email.trim(),
@@ -375,10 +383,13 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               </div>
             </div>
             <div className="pc-edit-field-grid">
-              <Field className="pc-service-field" label="ชื่อจริงภาษาอังกฤษ" required>
+              <Field error={attempted && issues.firstName} className="pc-service-field" label="ชื่อจริงภาษาอังกฤษ" required>
                 <input value={form.firstName} disabled={inputsDisabled} autoComplete="given-name" onChange={field("firstName")} />
               </Field>
-              <Field className="pc-service-field" label="นามสกุลภาษาอังกฤษ" required>
+              <Field error={attempted && issues.middleName} className="pc-service-field" label="ชื่อกลางภาษาอังกฤษ (ไม่บังคับ)">
+                <input value={form.middleName || ""} disabled={inputsDisabled} autoComplete="additional-name" onChange={field("middleName")} />
+              </Field>
+              <Field error={attempted && issues.lastName} className="pc-service-field" label="นามสกุลภาษาอังกฤษ" required>
                 <input value={form.lastName} disabled={inputsDisabled} autoComplete="family-name" onChange={field("lastName")} />
               </Field>
               <Field
@@ -395,7 +406,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               >
                 <input value={form.thaiLastName} disabled={inputsDisabled} onChange={field("thaiLastName")} placeholder="นามสกุลภาษาไทย" />
               </Field>
-              <Field className="pc-service-field pc-edit-field-full" label="โรงเรียน" required>
+              <Field error={attempted && issues.school} className="pc-service-field pc-edit-field-full" label="โรงเรียน" required>
                 <input value={form.school} disabled={inputsDisabled} onChange={field("school")} />
               </Field>
             </div>
@@ -410,7 +421,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               </div>
             </div>
             <div className="pc-edit-field-grid">
-              <Field
+              <Field error={attempted && issues.email}
                 className="pc-service-field"
                 label="อีเมลติดต่อผู้เข้าสอบ"
                 required
@@ -418,7 +429,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               >
                 <input type="email" value={form.email} disabled={inputsDisabled} autoComplete="email" onChange={field("email")} />
               </Field>
-              <Field className="pc-service-field" label="หมายเลขโทรศัพท์" required>
+              <Field error={attempted && issues.phone} className="pc-service-field" label="หมายเลขโทรศัพท์" required>
                 <input type="tel" inputMode="tel" autoComplete="tel" value={form.phone} disabled={inputsDisabled} onChange={field("phone")} placeholder="0812345678" />
               </Field>
             </div>

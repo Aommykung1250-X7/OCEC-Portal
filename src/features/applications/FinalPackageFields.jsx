@@ -4,6 +4,7 @@ import { FINAL_SHIRT_SIZES } from '../../../shared/finalShirts.js';
 import { Button } from '../../components/ui/index.jsx';
 
 export function FinalPackageFields({
+  errors = {},
   competitionId,
   roundType,
   competitionLabel,
@@ -16,6 +17,13 @@ export function FinalPackageFields({
   includeApplicantShirtSize = false,
 }) {
   const id = useId();
+  function invalid(message, key) {
+    return message ? { "aria-invalid": true, "aria-describedby": id + key } : {};
+  }
+  function hint(message, key) {
+    return message && <span className="registration-error" id={id + key} role="alert">{message}</span>;
+  }
+  const packageError = errors["package"+competitionId];
   const options = getAvailableFinalPackageOptions(competitionId, roundType, packagePrices);
   const guests = value.guests || [];
   const hasGuestOption = isConfiguredFinalPrice(guestPrice);
@@ -54,6 +62,7 @@ export function FinalPackageFields({
                   className="mt-1 shrink-0 accent-ocec-brand"
                   name={`${id}-package`}
                   required={required}
+                  {...invalid(packageError, "package")}
                   value={option.code}
                   checked={value.packageCode === option.code}
                   onChange={() => onChange({
@@ -76,6 +85,7 @@ export function FinalPackageFields({
         </p>
       )}
 
+      {hint(packageError, "package")}
       {includeApplicantShirtSize ? (
         <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-ocec-brand">
           <span>ไซซ์เสื้อผู้สมัคร {competitionLabel}</span>
@@ -117,21 +127,25 @@ export function FinalPackageFields({
                   <span>ชื่อภาษาอังกฤษ Guest {index + 1}</span>
                   <input
                     className={inputClass}
+                    {...invalid(errors[competitionId + "-guest-" + index]?.firstName, index + "firstName")}
                     value={guest.firstNameEn || ''}
                     required
                     maxLength={120}
                     onChange={(event) => updateGuest(index, 'firstNameEn', event.target.value)}
                   />
+                  {hint(errors[competitionId + "-guest-" + index]?.firstName, index + "firstName")}
                 </label>
                 <label className="grid min-w-0 gap-1 text-xs text-ocec-muted">
                   <span>นามสกุลภาษาอังกฤษ Guest {index + 1}</span>
                   <input
                     className={inputClass}
+                    {...invalid(errors[competitionId + "-guest-" + index]?.lastName, index + "lastName")}
                     value={guest.lastNameEn || ''}
                     required
                     maxLength={120}
                     onChange={(event) => updateGuest(index, 'lastNameEn', event.target.value)}
                   />
+                  {hint(errors[competitionId + "-guest-" + index]?.lastName, index + "lastName")}
                 </label>
               </div>
               <label className="grid min-w-0 gap-1 text-xs text-ocec-muted">
@@ -140,12 +154,14 @@ export function FinalPackageFields({
                   aria-label={`ไซซ์เสื้อ Guest ${index + 1}`}
                   className={inputClass}
                   required
-                  value={guest.shirtSize || ''}
+                  {...invalid(errors[competitionId + "-guest-" + index]?.shirtSize, index + "shirtSize")}
+                    value={guest.shirtSize || ''}
                   onChange={(event) => updateGuest(index, 'shirtSize', event.target.value)}
                 >
                   {sizeOptions}
                 </select>
-              </label>
+                {hint(errors[competitionId + "-guest-" + index]?.shirtSize, index + "shirtSize")}
+                </label>
             </div>
           ))}
           <div>

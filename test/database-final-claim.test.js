@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -15,7 +16,7 @@ if (!databaseUrl) {
   test('Final database workflow requires a disposable test database', { skip: 'Use npm run test:db' }, () => {});
 } else {
   app.log.level = 'silent';
-  const name = `Claim${runId} Student`;
+  const name = `${nameFixture(`Claim${runId}`)} Student`;
   const phone = '0812345678';
   const firstRoundId = `bbb-final-claim-${runId}`;
   const secondRoundId = `bbb-final-extra-${runId}`;
@@ -37,7 +38,7 @@ if (!databaseUrl) {
     gradeId = (await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'")).rows[0].id;
     centerId = (await getPool().query("SELECT id FROM exam_centers WHERE code='554'")).rows[0].id;
     const draft = await createSchoolDraft({ schoolName: 'Claim School', source: 'manual', applicants: [{
-      applicant: { firstNameEn: `Claim${runId}`, middleNameEn: '', lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Claim School', contactEmail: `child-${runId}@example.test`, contactPhone: phone },
+      applicant: { firstNameEn: nameFixture(`Claim${runId}`), middleNameEn: '', lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Claim School', contactEmail: `child-${runId}@example.test`, contactPhone: phone },
       items: [{ roundId: 'bbb-heat-2569', gradeId, format: 'paper', centerId }], pastPaperIds: [],
     }] }, coordinatorId, `school-${runId}@example.test`);
     heatApplicationId = draft.applicationIds[0];
@@ -112,7 +113,7 @@ if (!databaseUrl) {
     assert.equal(authorized[0].item.roundId, firstRoundId);
     const candidate = (roundId) => ({
       source: 'final', sourceHeatApplicationId: heatApplicationId,
-      applicant: { firstNameEn: `Claim${runId}`, lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Claim School', contactEmail: `child-${runId}@example.test`, contactPhone: phone },
+      applicant: { firstNameEn: nameFixture(`Claim${runId}`), lastNameEn: 'Student', dateOfBirth: '2017-01-01', schoolName: 'Claim School', contactEmail: `child-${runId}@example.test`, contactPhone: phone },
       items: [{ roundId, gradeId, format: 'paper', centerId }], pastPaperIds: [],
     });
     await assert.rejects(createIndividualDraft(candidate(secondRoundId), verifiedUserId, token), { statusCode: 403 });
@@ -142,7 +143,7 @@ if (!databaseUrl) {
   test('requires exam selection and refuses ambiguous same-name matches', async () => {
     await assert.rejects(createFinalVerificationGrant({ candidateName: name, phoneLast4: '5678' }), { statusCode: 403 });
     const duplicate = await createSchoolDraft({ schoolName: 'Another Claim School', source: 'manual', applicants: [{
-      applicant: { firstNameEn: `Claim${runId}`, lastNameEn: 'Student', dateOfBirth: '2016-01-01', schoolName: 'Another Claim School', contactEmail: `other-child-${runId}@example.test`, contactPhone: phone },
+      applicant: { firstNameEn: nameFixture(`Claim${runId}`), lastNameEn: 'Student', dateOfBirth: '2016-01-01', schoolName: 'Another Claim School', contactEmail: `other-child-${runId}@example.test`, contactPhone: phone },
       items: [{ roundId: 'bbb-heat-2569', gradeId, format: 'paper', centerId }], pastPaperIds: [],
     }] }, coordinatorId, `school-${runId}@example.test`);
     const heatItem = (await getPool().query('SELECT id FROM application_items WHERE application_id=$1', [duplicate.applicationIds[0]])).rows[0].id;
@@ -196,8 +197,8 @@ if (!databaseUrl) {
 
     const sharedParentEmail = `family-${runId}@example.test`;
     const sharedParentPhone = '0897778888';
-    const sibling1 = { firstNameEn: `Alice${runId}`, middleNameEn: '', lastNameEn: 'Family', firstNameTh: 'อลิซ', lastNameTh: 'ครอบครัว', gender: 'Female', dateOfBirth: '2016-03-01', schoolName: 'Family School', contactEmail: sharedParentEmail, contactPhone: sharedParentPhone };
-    const sibling2 = { firstNameEn: `Bob${runId}`, middleNameEn: '', lastNameEn: 'Family', firstNameTh: 'บ็อบ', lastNameTh: 'ครอบครัว', gender: 'Male', dateOfBirth: '2018-07-09', schoolName: 'Family School', contactEmail: sharedParentEmail, contactPhone: sharedParentPhone };
+    const sibling1 = { firstNameEn: nameFixture(`Alice${runId}`), middleNameEn: '', lastNameEn: 'Family', firstNameTh: 'อลิซ', lastNameTh: 'ครอบครัว', gender: 'Female', dateOfBirth: '2016-03-01', schoolName: 'Family School', contactEmail: sharedParentEmail, contactPhone: sharedParentPhone };
+    const sibling2 = { firstNameEn: nameFixture(`Bob${runId}`), middleNameEn: '', lastNameEn: 'Family', firstNameTh: 'บ็อบ', lastNameTh: 'ครอบครัว', gender: 'Male', dateOfBirth: '2018-07-09', schoolName: 'Family School', contactEmail: sharedParentEmail, contactPhone: sharedParentPhone };
 
     const heatSib1 = await createIndividualDraft({ applicant: sibling1, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
     const heatSib2 = await createIndividualDraft({ applicant: sibling2, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
@@ -227,8 +228,8 @@ if (!databaseUrl) {
     // School batch with 2 students sharing the school's phone & email
     const sharedSchoolPhone = '0823334444';
     const sharedSchoolEmail = `teacher-shared-${runId}@example.test`;
-    const stuSelf = { firstNameEn: `Suda${runId}`, middleNameEn: '', lastNameEn: 'Schooler', dateOfBirth: '2016-05-05', schoolName: 'Shared Contact School', contactEmail: sharedSchoolEmail, contactPhone: sharedSchoolPhone };
-    const stuProxy = { firstNameEn: `Somchai${runId}`, middleNameEn: '', lastNameEn: 'Schooler', dateOfBirth: '2016-06-06', schoolName: 'Shared Contact School', contactEmail: sharedSchoolEmail, contactPhone: sharedSchoolPhone };
+    const stuSelf = { firstNameEn: nameFixture(`Suda${runId}`), middleNameEn: '', lastNameEn: 'Schooler', dateOfBirth: '2016-05-05', schoolName: 'Shared Contact School', contactEmail: sharedSchoolEmail, contactPhone: sharedSchoolPhone };
+    const stuProxy = { firstNameEn: nameFixture(`Somchai${runId}`), middleNameEn: '', lastNameEn: 'Schooler', dateOfBirth: '2016-06-06', schoolName: 'Shared Contact School', contactEmail: sharedSchoolEmail, contactPhone: sharedSchoolPhone };
     const schoolBatch = await createSchoolDraft({
       schoolName: 'Shared Contact School',
       source: 'manual',
@@ -348,7 +349,7 @@ if (!databaseUrl) {
       }, teacherId, proxyToken), (error) => [403, 409].includes(error.statusCode));
 
       // 5) Ambiguous public edit (two applications with identical English name + phone last 4) stops with 409 and tells user to contact staff
-      const dupNameApplicant = { firstNameEn: `Twin${runId}`, middleNameEn: '', lastNameEn: 'Same', dateOfBirth: '2016-01-01', schoolName: 'School One', contactEmail: `twin1-${runId}@example.test`, contactPhone: '0859991234' };
+      const dupNameApplicant = { firstNameEn: nameFixture(`Twin${runId}`), middleNameEn: '', lastNameEn: 'Same', dateOfBirth: '2016-01-01', schoolName: 'School One', contactEmail: `twin1-${runId}@example.test`, contactPhone: '0859991234' };
       const dupNameApp1 = await createIndividualDraft({ applicant: dupNameApplicant, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
       const dupNameApp2 = await createIndividualDraft({ applicant: { ...dupNameApplicant, dateOfBirth: '2015-01-01', schoolName: 'School Two' }, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
       await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[dupNameApp1.id, dupNameApp2.id]]);

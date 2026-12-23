@@ -171,10 +171,11 @@ test('school application poster follows the active applicant’s Paper-Based sel
   await selectApplicationSource(page, 'school');
   await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
   await fillApplicationStudent(page, 'Ada');
-  await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
+  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
   await fillApplicationStudent(page, 'Grace');
   await nextApplicationStep(page);
-  await page.getByLabel('เลือกผู้เข้าสอบ').selectOption({ index: 0 });
+  await page.locator('.school-applicant-tab').first().click();
+  await nextApplicationStep(page);
   const poster = page.locator('.center-poster-preview');
   await expect(poster).toHaveCount(0);
 
@@ -182,7 +183,7 @@ test('school application poster follows the active applicant’s Paper-Based sel
   await firstCard.locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
 
-  await page.getByLabel('เลือกผู้เข้าสอบ').selectOption({ index: 1 });
+  await page.locator('.school-applicant-tab').nth(1).click();
   await expect(poster).toHaveCount(0);
   const activeCard = page.locator('.competition-card').first();
   await activeCard.locator('.competition-select input').check();

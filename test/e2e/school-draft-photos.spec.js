@@ -1,8 +1,12 @@
+import { clearMockHeatRegistrationDrafts, closeFixtures } from './fixtures.js';
+import { nameFixture } from '../nameFixture.js';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 
+test.beforeEach(clearMockHeatRegistrationDrafts);
+test.afterAll(closeFixtures);
 test.skip(process.env.PORTAL_STAGED_UPLOADS_ENABLED !== 'true', 'Requires the staged mock bucket');
 
 const key = '/api/registration-drafts/heat%3A2569';
@@ -19,7 +23,7 @@ const login = (page, persona) => page.goto(`/api/auth/google/start?returnTo=${en
 function student(index, certificatePhoto) {
   const email = `ref-draft-${index}@example.test`;
   return {
-    id: `draft-qa-${index}`, firstName: 'Draft', lastName: `Tester${index}`, thaiFirstName: 'ผู้สมัคร', thaiLastName: 'ทดสอบ',
+    id: `draft-qa-${index}`, firstName: 'Draft', lastName: nameFixture(`Tester${index}`), thaiFirstName: 'ผู้สมัคร', thaiLastName: 'ทดสอบ',
     gender: 'Female', dateOfBirth: '2015-06-15', schoolName: 'Bangkok Patana School', email, phone: '0812345678',
     address1: '123 QA Road', city: 'Bangkok', province: 'Bangkok', postalCode: '10110',
     competitionIds: ['hkiso'], grades: { hkiso: 'PRIMARY 2' }, formats: { hkiso: 'Online Exam' },

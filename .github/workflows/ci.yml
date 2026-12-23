@@ -78,8 +78,8 @@ jobs:
           cache: npm
       - name: Clean install
         run: npm ci
-      - name: Install Chromium for Playwright
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium and WebKit for Playwright
+        run: npx playwright install --with-deps chromium webkit
       - name: Run browser smoke tests
         env:
           PORTAL_STAGED_UPLOADS_ENABLED: 'false'
@@ -100,5 +100,6 @@ jobs:
           bucket_dir=$(mktemp -d)
           trap 'rm -rf -- "$bucket_dir"' EXIT
           PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/application-submit.spec.js test/e2e/registration-image.spec.js
-          PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/admin-review-updates.spec.js test/e2e/school-application.spec.js test/e2e/school-draft-photos.spec.js
+          PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/admin-review-updates.spec.js test/e2e/school-application.spec.js test/e2e/school-draft-photos.spec.js test/e2e/center-poster.spec.js
           PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/final-packages.spec.js test/e2e/final-shirts.spec.js
+          E2E_BROWSER_NAME=webkit PORTAL_BUCKET_MOCK_DIR="$bucket_dir" npm run test:e2e -- test/e2e/school-application.spec.js test/e2e/application-submit.spec.js

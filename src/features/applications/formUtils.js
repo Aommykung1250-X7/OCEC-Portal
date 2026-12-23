@@ -79,6 +79,7 @@ export function createSchoolApplicant(id, prefill) {
   return {
     id,
     firstName: "",
+    middleName: "",
     lastName: "",
     thaiFirstName: "",
     thaiLastName: "",

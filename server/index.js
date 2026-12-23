@@ -1,3 +1,4 @@
+import { checkEnglishNames } from "../shared/englishNames.js";
 import { copyOverview } from './sheetChecks.js';
 import { checkApplicationCopies } from './googleWorkspace.js';
 import { registerReports } from "./reports.js";
@@ -777,6 +778,10 @@ export function buildApp({
     app.addHook('onListen', async () => { registrationWorker = startRegistrationWorker(app.log); });
     app.addHook('onClose', async () => { await registrationWorker?.stop(); });
     const queueRegistration = (kind) => async (request, reply) => {
+      for (const candidate of request.body.applicants || [request.body]) {
+        checkEnglishNames(candidate.applicant);
+        for (const item of candidate.items) for (const guest of item.guests || []) checkEnglishNames(guest);
+      }
       const receipt = await enqueueRegistration(kind, request.user, request.headers['idempotency-key'],
         request.body, kind === 'individual' ? finalGrantTokenFromRequest(request) : null);
       registrationWorker?.wake();

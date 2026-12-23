@@ -1,3 +1,4 @@
+import { nameFixture } from './nameFixture.js';
 import { APPLICATION_HEADERS } from '../server/applicationSheetLayout.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -57,7 +58,7 @@ if (!testUrl) {
   function candidate(suffix = 'One', roundId = 'bbb-heat-2569') {
     return {
       applicant: {
-        firstNameEn: `Test${runId}${suffix}`, lastNameEn: 'Candidate', dateOfBirth: '2017-01-01',
+        firstNameEn: nameFixture(`Test${runId}${suffix}`), lastNameEn: 'Candidate', dateOfBirth: '2017-01-01',
         schoolName: 'Test School', contactEmail: `${suffix.toLowerCase()}-${runId}@example.test`,
         contactPhone: '0812345678',
       },
@@ -322,8 +323,8 @@ if (!testUrl) {
         skipped: retryResponse.json().skipped, failed: retryResponse.json().failed },
       { moved: 1, uploaded: 1, skipped: 1, failed: 0 });
       const migratedRows = await getPool().query('SELECT drive_file_id,file_name FROM payment_slips WHERE payment_id=$1 ORDER BY uploaded_at', [payment.rows[0].id]);
-      assert.equal(migratedRows.rows[0].file_name, `Test${runId}DriveMigration Candidate.png`);
-      assert.equal(migratedRows.rows[1].file_name, `Test${runId}DriveMigration Candidate_1.pdf`);
+      assert.equal(migratedRows.rows[0].file_name, `${nameFixture(`Test${runId}DriveMigration`)} Candidate.png`);
+      assert.equal(migratedRows.rows[1].file_name, `${nameFixture(`Test${runId}DriveMigration`)} Candidate_1.pdf`);
       assert.ok(migratedRows.rows.slice(0, 2).every((row) => row.drive_file_id));
       assert.equal(migratedRows.rows[2].drive_file_id, null);
       assert.notEqual(migratedRows.rows[0].drive_file_id, migratedRows.rows[1].drive_file_id);
@@ -854,7 +855,7 @@ if (!testUrl) {
       const currentItem = await getPool().query(`SELECT id,exam_round_id,grade_id,center_id FROM application_items WHERE application_id=$1`, [draft.id]);
       const closedGrade = await getPool().query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2 - Scratch'");
       await assert.rejects(updateAdminApplication(draft.id, {
-        profile: { firstNameEn: `Test${runId}ClosedRound`, lastNameEn: 'Candidate', schoolName: 'Test School',
+        profile: { firstNameEn: nameFixture(`Test${runId}ClosedRound`), lastNameEn: 'Candidate', schoolName: 'Test School',
           contactEmail: `closedround-${runId}@example.test`, contactPhone: '0812345678', address: {} },
         items: [
           { applicationItemId: currentItem.rows[0].id, roundId: currentItem.rows[0].exam_round_id,
@@ -1046,20 +1047,21 @@ if (!testUrl) {
     const input = candidate('Profile');
     const draft = await createIndividualDraft(input, ownerId);
     const profile = {
-      firstNameEn: `Updated${runId}`, middleNameEn: '', lastNameEn: 'Candidate', schoolName: 'Test School',
+      firstNameEn: nameFixture(`Updated${runId}`), middleNameEn: '', lastNameEn: 'Candidate', schoolName: 'Test School',
       contactEmail: `updated-${runId}@example.test`, contactPhone: '0812345678', address: { city: 'Bangkok' },
     };
     await assert.rejects(updateOwnedApplicationProfile(draft.id, profile, ownerId), (error) => error.statusCode === 409);
     await getPool().query("UPDATE applications SET status='approved',approved_at=now() WHERE id=$1", [draft.id]);
     await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'");
     await assert.rejects(updateOwnedApplicationProfile(draft.id, profile, adminId), (error) => error.statusCode === 403);
+    await assert.rejects(updateOwnedApplicationProfile(draft.id, { ...profile, lastNameEn: 'John123' }, ownerId), { statusCode: 400 });
     const updated = await updateOwnedApplicationProfile(draft.id, profile, ownerId);
     assert.equal(updated.status, 'approved');
     const row = await getPool().query(`SELECT a.status,a.version,ap.first_name_en,ap.contact_email,ai.snapshot
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
       JOIN application_items ai ON ai.application_id=a.id WHERE a.id=$1`, [draft.id]);
     assert.equal(row.rows[0].status, 'approved');
-    assert.equal(row.rows[0].first_name_en, `Updated${runId}`);
+    assert.equal(row.rows[0].first_name_en, nameFixture(`Updated${runId}`));
     assert.equal(row.rows[0].contact_email, profile.contactEmail);
     assert.equal(row.rows[0].snapshot.center.code, '554', 'locked exam choice remains unchanged');
     assert.ok(row.rows[0].version > 1);
@@ -1094,6 +1096,7 @@ if (!testUrl) {
     const { accessToken } = await verify('5678');
     const other = await createIndividualDraft(candidate('OtherPublic'), ownerId);
     await assert.rejects(updatePublicApplicationProfile(other.id, profile, { accessToken }), { statusCode: 403 });
+    await assert.rejects(updatePublicApplicationProfile(draft.id, { ...profile, firstNameEn: 'Johnสมชาย' }, { accessToken }), { statusCode: 400 });
     const updated = await updatePublicApplicationProfile(draft.id, profile, { accessToken });
     await getPool().query("UPDATE public_edit_access SET expires_at=now()-interval '1 minute' WHERE application_id=$1", [draft.id]);
     await assert.rejects(updatePublicApplicationProfile(draft.id, profile, { accessToken }), { statusCode: 403 });
@@ -1205,17 +1208,17 @@ if (!testUrl) {
     await getPool().query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [roundId, gradeId]);
     await getPool().query("INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,'center-554')", [roundId]);
     const zed = candidate('NumberA', roundId);
-    zed.applicant.firstNameEn = `Zed${runId}`;
+    zed.applicant.firstNameEn = nameFixture(`Zed${runId}`);
     zed.applicant.lastNameEn = 'Aaron';
     const ada = candidate('NumberB', roundId);
-    ada.applicant.firstNameEn = `Ada${runId}`;
+    ada.applicant.firstNameEn = nameFixture(`Ada${runId}`);
     ada.applicant.lastNameEn = 'Zebra';
     const middleAbel = candidate('NumberC', roundId);
-    middleAbel.applicant.firstNameEn = `Mia${runId}`;
+    middleAbel.applicant.firstNameEn = nameFixture(`Mia${runId}`);
     middleAbel.applicant.middleNameEn = 'Abel';
     middleAbel.applicant.lastNameEn = 'Zebra';
     const middleZoe = candidate('NumberD', roundId);
-    middleZoe.applicant.firstNameEn = `Mia${runId}`;
+    middleZoe.applicant.firstNameEn = nameFixture(`Mia${runId}`);
     middleZoe.applicant.middleNameEn = 'Zoe';
     middleZoe.applicant.lastNameEn = 'Aaron';
     const first = await createIndividualDraft(zed, ownerId);

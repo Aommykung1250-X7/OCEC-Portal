@@ -1,3 +1,4 @@
+import { checkEnglishNames } from "../shared/englishNames.js";
 import { openEditRoundOptions } from '../shared/competitionDisplay.js';
 import { loadPublicCatalog } from './catalog.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -787,6 +788,7 @@ async function createAndUploadPaymentSlip(client, { paymentId, slip, owner, uplo
 }
 
 export async function submitIndividualApplication(candidate, ownerId, finalGrantToken = null, options = {}) {
+  checkEnglishNames(candidate.applicant);
   let uploadedFileId = '';
   const uploadedPhotoIds = [];
   try {
@@ -840,6 +842,7 @@ export async function submitIndividualApplication(candidate, ownerId, finalGrant
 }
 
 export async function submitSchoolBatch(batch, ownerId, coordinatorEmail, requestId, options = {}) {
+  for (const candidate of batch.applicants) checkEnglishNames(candidate.applicant);
   let uploadedFileId = '';
   const uploadedPhotoIds = [];
   try {
@@ -1328,6 +1331,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         phone: String(profileInput.contactPhone ?? application.contact_phone).trim(),
         address: adminAddress(profileInput.address ?? application.address ?? {}),
       };
+      if (profileInput.firstNameEn != null || profileInput.lastNameEn != null || profileInput.middleNameEn != null) checkEnglishNames(nextProfile);
       if (!nextProfile.firstName || !nextProfile.lastName || !nextProfile.school || !nextProfile.email || !nextProfile.phone) throw invalid('โปรดกรอกชื่อ นามสกุล โรงเรียน อีเมล และหมายเลขโทรศัพท์');
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextProfile.email)) throw invalid('รูปแบบอีเมลติดต่อไม่ถูกต้อง');
       if (nextProfile.phone.replace(/\D/g, '').length < 4) throw invalid('หมายเลขโทรศัพท์ต้องมีตัวเลขอย่างน้อย 4 หลัก');
@@ -1674,6 +1678,7 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
       schoolName: String(input.schoolName || '').trim(), contactEmail: String(input.contactEmail || '').trim(), contactPhone: String(input.contactPhone || '').trim(),
       address: Object.fromEntries(Object.entries(input.address || {}).map(([key, value]) => [key, String(value || '').trim()]).filter(([, value]) => value)),
     };
+    checkEnglishNames(next);
     if (!next.firstName || !next.lastName || !next.schoolName || !next.contactEmail || !next.contactPhone) throw invalid('First name, last name, school, contact email, and phone are required');
     if (next.contactPhone.replace(/\D/g, '').length < 4) throw invalid('หมายเลขโทรศัพท์ต้องมีตัวเลขอย่างน้อย 4 หลัก');
     const identity = {

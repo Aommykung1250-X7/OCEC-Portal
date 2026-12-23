@@ -427,3 +427,29 @@
     nav [aria-current] { outline: 2px solid Highlight; }
   }
 }
+
+.registration-form :is([aria-invalid="true"], .file-drop:has([aria-invalid="true"]), .confirm-check:has([aria-invalid="true"]), .gender-fieldset:has([aria-invalid="true"]) .gender-options, .competition-select:has([aria-invalid="true"])) {
+  border: 1px solid #dc2626 !important;
+  background-color: white !important;
+  border-radius: 8px;
+}
+.registration-form [aria-invalid="true"]:focus,
+.registration-form label:has([aria-invalid="true"]:focus) { box-shadow: 0 0 0 4px #fee2e2 !important; }
+.registration-form :is(.field-hint[role="alert"], .registration-error) {
+  color: #b91c1c !important;
+  font-size: 13px;
+}
+.registration-form .registration-error { margin: 4px 0 0; }
+.registration-form .file-drop input[type=file] { display:block; position:absolute; width:1px; height:1px; opacity:0; }
+@media (width < 640px) {
+  .school-batch-form .summary-desktop { display: none !important; }
+}
+@media (width >= 640px) {
+  .school-batch-form .summary-mobile { display: none !important; }
+}
+.school-batch-form .member-edit-actions .button {
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+:is(.pc-edit-form, .admin-edit-person-grid) .field:has([aria-invalid="true"]) .field-hint { color: #b91c1c; }

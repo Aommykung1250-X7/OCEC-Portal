@@ -1,3 +1,4 @@
+import { nameFixture } from '../nameFixture.js';
 import pg from 'pg';
 import { randomBytes } from 'node:crypto';
 import { decryptQueuedEmailText } from '../../server/integrationQueue.js';
@@ -70,7 +71,7 @@ export async function closeFixtures() {
 
 export async function createReviewFixture({ mimeType = 'image/png', source = 'self', roundId = 'bbb-heat-2569', schoolName = 'Review School' } = {}) {
   const suffix = randomBytes(5).toString('hex');
-  const firstName = `Review${suffix}`;
+  const firstName = nameFixture(`Review${suffix}`);
   const owner = await pool.query(`INSERT INTO users(google_sub,email,display_name)
     VALUES($1,$2,'Review Owner') RETURNING id`, [`review-${suffix}`, `review-owner-${suffix}@example.test`]);
   const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,date_of_birth,school_name,contact_email,contact_phone)
@@ -117,7 +118,7 @@ export async function createSchoolFinalFixture({
   finalGrades = ['PRIMARY 1'],
 } = {}) {
   const suffix = randomBytes(5).toString('hex');
-  const firstName = `Browser${suffix}`;
+  const firstName = nameFixture(`Browser${suffix}`);
   const lastName = 'Student';
   const name = `${firstName} ${lastName}`;
   const roundId = `bbb-final-browser-${suffix}`;

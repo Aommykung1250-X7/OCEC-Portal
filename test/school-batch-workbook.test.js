@@ -85,6 +85,8 @@ test('paper school import rejects a center that is not offered for the selected 
 test('Excel school dropdown lists the whole master in order and covers all 100 students', async () => {
   const bytes = Buffer.from(schoolTemplateBytes(catalog));
   const [{ data }] = await readExcelFile(bytes);
+  assert.deepEqual(data[2].slice(10, 13), ['สมัคร BBB', 'ระดับชั้น BBB', 'อีเมลเข้าสอบ BBB']);
+  assert.deepEqual(data[103].slice(10, 13), Array(3).fill('OCEC-EXAM:bbb'));
   const start = data.findIndex(row => row.includes('SCHOOL OPTIONS'));
   assert.ok(start > 0);
   const column = data[start].indexOf('SCHOOL OPTIONS');
@@ -141,9 +143,9 @@ test('Excel template and import use central sellable past papers, allow cross-co
   const bytes = Buffer.from(schoolTemplateBytes(multiCatalog));
   const [{ data }] = await readExcelFile(bytes);
   const templateHeaders = data[2].map((cell) => String(cell || ''));
-  assert.ok(templateHeaders.some((h) => h.includes('[bbb-2026]')));
-  assert.ok(templateHeaders.some((h) => h.includes('[hkico-2025]')));
-  assert.ok(!templateHeaders.some((h) => h.includes('[not-for-sale]')));
+  assert.ok(templateHeaders.some((h) => h.includes('BBB 2026 (250 บาท)')));
+  assert.ok(templateHeaders.some((h) => h.includes('HKICO 2025 (250 บาท)')));
+  assert.ok(!templateHeaders.some((h) => h.includes('Closed Paper')));
 
   // 2. Template with 0 sellable papers generates cleanly without past-paper columns
   const zeroBytes = Buffer.from(schoolTemplateBytes({ ...multiCatalog, pastPaperSaleSettings: [{ academicYear: '2027', registrationRoundType: 'HEAT', paperIds: [] }] }));
@@ -175,4 +177,45 @@ test('Excel template and import use central sellable past papers, allow cross-co
   const csvDup = [dupHeaders, dupRow].map((cells) => cells.join(',')).join('\n');
   const dupRes = await parseSchoolWorkbook(await readWorkbook({ name: 'dup.csv', type: 'text/csv', size: csvDup.length, text: async () => csvDup, arrayBuffer: async () => Buffer.from(csvDup) }), multiCatalog);
   assert.ok(dupRes.issues.some((i) => i.row === 2 && i.cell && /ซ้ำ/.test(i.message)));
+});
+
+test('generated template maps duplicate titles by column, checks prices and infers formats per selected exam', async () => {
+  const config = {
+    ...catalog,
+    competitions: [...catalog.competitions, { id: 'timo', short: 'TIMO', grades: ['G1'] }],
+    pastPaperCatalog: ['first', 'second'].map(id => ({ id, title: 'Example', price: 250, active: true })),
+  };
+  const bytes = Buffer.from(schoolTemplateBytes(config));
+  const [{ data }] = await readExcelFile(bytes);
+  assert.deepEqual(data[2].slice(10, 18), [
+    'สมัคร BBB', 'ระดับชั้น BBB', 'อีเมลเข้าสอบ BBB',
+    'สมัคร TIMO', 'ระดับชั้น TIMO', 'อีเมลเข้าสอบ TIMO',
+    'Example (250 บาท)', 'Example (250 บาท)',
+  ]);
+  for (const col of 'EGKLNOQR') assert.ok(bytes.includes('sqref="' + col + '4:' + col + '103"'));
+  data[7] = [...valid.slice(0, 7), '', valid[7], valid[8], 'สมัคร', 'G1', 'exam@example.test', 'สมัคร', 'G1', '', 'ไม่ซื้อ', 'ซื้อ'];
+  async function parseTemplate() {
+    const csv = data.map(row => row.slice(0, 18).join(',')).join('\n');
+    return parseSchoolWorkbook(await readWorkbook({ name: 'registration.csv', text: async () => csv, arrayBuffer: async () => Buffer.from(csv) }), config);
+  }
+  const result = await parseTemplate();
+  assert.deepEqual(result.issues, []);
+  const [student] = result.applicants;
+  assert.deepEqual(student.formats, { bbb: 'Online', timo: 'Paper-Based' });
+  assert.equal(student.centersByCompetition.timo, '');
+  assert.equal(student.phone, '0812345678');
+  assert.deepEqual(student.pastPaperIds, ['second']);
+  config.pastPaperCatalog[1].price++;
+  data[7][0] = 'Ada1';
+  data[7][12] = 'invalid';
+  const { issues } = await parseTemplate();
+  for (const field of ['ENGLISH FIRST NAME', 'อีเมลเข้าสอบ BBB', 'Example (250 บาท)']) {
+    assert.ok(issues.some(issue => issue.row === 8 && issue.field === field));
+  }
+});
+
+test('legacy workbook reports conflicting online email and paper selection', async () => {
+  const row = [...valid];
+  row[16] = 'wrong@example.test';
+  assert.ok((await parse(row)).issues.some(issue => issue.field === headers[16]));
 });

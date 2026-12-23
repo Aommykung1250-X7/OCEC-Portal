@@ -1,3 +1,4 @@
+import readExcelFile from 'read-excel-file/node';
 import { expect, test } from '@playwright/test';
 import writeExcelFile from 'write-excel-file/node';
 import { fillApplicationStudent, selectSchool, nextApplicationStep, selectApplicationSource } from './application-steps.js';
@@ -36,6 +37,7 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   await apply.click();
   await expect(page.locator('.school-applicant-tab')).toHaveCount(10);
   for (let step = 0; step < 3; step++) await nextApplicationStep(page);
+  await page.getByRole('button', { name: 'ชำระเงิน →' }).click();
   await page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร').setInputFiles({
     name: 'school-slip.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
@@ -82,7 +84,7 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
 test('copy previous school handles listed and custom names without linking students', async ({ page }) => {
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
   const copy = page.getByRole('button', { name: 'ใช้โรงเรียนเดียวกับคนก่อนหน้า' });
-  const add = page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' });
+  const add = page.getByRole('button', { name: 'เพิ่มสมาชิก' });
   const school = page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ });
   const custom = page.getByPlaceholder('พิมพ์ชื่อโรงเรียนที่นี่');
   await expect(school).toBeVisible();
@@ -107,7 +109,7 @@ test('copy previous school handles listed and custom names without linking stude
 test('group address copies only the preceding complete address and remains editable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
-  const add = page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' });
+  const add = page.getByRole('button', { name: 'เพิ่มสมาชิก' });
   const copy = page.getByRole('button', { name: 'ใช้ที่อยู่เดียวกับคนก่อนหน้า' });
   const tabs = page.locator('.school-applicant-tab');
   const fields = page.locator('.address-subzone input');
@@ -141,7 +143,7 @@ test('adding a school applicant keeps the scroll position and deletion confirms 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
   await selectApplicationSource(page, 'school');
-  const addApplicant = page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' });
+  const addApplicant = page.getByRole('button', { name: 'เพิ่มสมาชิก' });
   const tabs = page.locator('.school-applicant-tab');
   await addApplicant.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => window.scrollY);
@@ -182,7 +184,7 @@ test('school application remains usable with long Thai validation text at mobile
   await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
   await page.getByLabel('English First Name').fill('ก'.repeat(120));
   await nextApplicationStep(page);
-  await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
+  await expect(page.getByText('กรุณากรอกนามสกุลภาษาอังกฤษ')).toBeVisible();
 
   for (const [width, headingSize] of [[320, '18px'], [390, '20px'], [1280, '25px']]) {
     await page.setViewportSize({ width, height: 900 });
@@ -197,7 +199,7 @@ test('school application remains usable with long Thai validation text at mobile
     expect(metrics.inputFontSize).toBe('16px');
     expect(metrics.headingFontSize).toBe(headingSize);
     expect(metrics.labelFontSize).toBe('15px');
-    await expect(page.getByRole('alert')).toContainText('กรุณากรอกนามสกุลภาษาอังกฤษ');
+    await expect(page.getByText('กรุณากรอกนามสกุลภาษาอังกฤษ')).toBeVisible();
   }
 });
 
@@ -232,7 +234,7 @@ test('school application keeps applicant changes across steps and submits the re
   const applicantTabs = page.locator('.school-applicant-tab');
   await expect(applicantTabs).toHaveCount(1);
   await fillApplicationStudent(page, 'Ada');
-  await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
+  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
   await expect(applicantTabs).toHaveCount(2);
   await fillApplicationStudent(page, 'Grace');
   await page.getByLabel('Email / อีเมล').fill('grace@example.test');
@@ -241,23 +243,40 @@ test('school application keeps applicant changes across steps and submits the re
   await expect(phone).toHaveValue('0812345678');
   await nextApplicationStep(page);
   await nextApplicationStep(page);
-  await expect(page.getByRole('alert')).toContainText('Ada Applicant: กรุณาเลือกรายการสอบ');
-  const applicantPicker = page.getByLabel('เลือกผู้เข้าสอบ');
-  await expect(applicantPicker.locator('option:checked')).toHaveText('1. Ada Applicant');
-  await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT 2026');
+  await expect(page.getByRole('alert')).toContainText('กรุณาเลือกรายการสอบ');
+  await applicantTabs.first().click();
+  await nextApplicationStep(page);
   for (const index of [0, 1]) {
-    await applicantPicker.selectOption({ index });
+    await applicantTabs.nth(index).click();
     await page.locator('.competition-select input').first().check();
     await page.locator('.competition-grade select').selectOption({ index: 1 });
-    await page.locator('.competition-center-field select').selectOption({ index: 1 });
+    if (index === 0) await page.locator('.competition-center-field select').selectOption({ index: 1 });
+    else {
+      await page.getByText('ใช้รูปแบบการสอบเดียวกับคนก่อนหน้า').click();
+      await page.getByText('ใช้ศูนย์สอบเดียวกับคนก่อนหน้า').click();
+      await expect(page.locator('.competition-center-field select')).not.toHaveValue('');
+    }
+    await nextApplicationStep(page);
   }
-  await nextApplicationStep(page);
-  await applicantPicker.selectOption({ index: 1 });
   await page.locator('.past-paper-option input').check();
+  await page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า').check();
+  await expect(page.locator('.past-paper-option input')).not.toBeChecked();
+  await page.locator('.past-paper-option input').check();
+  await expect(page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า')).not.toBeChecked();
   await nextApplicationStep(page);
   await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByRole('button', { name: 'ชำระเงิน →' })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (process.env.GROUP_SCREENSHOTS) {
+      await page.locator('[data-group-totals-summary]').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.screenshot({ path: 'outputs/group-registration/summary-' + width + '.png', animations: 'disabled' });
+    }
+  }
   await expect(page.locator('.school-breakdown-row').first()).toContainText(/HEAT 2026 · PRIMARY/);
-  await expect(page.getByRole('button', { name: 'คัดลอกเลขบัญชี' }).first()).toBeVisible();
+
+  for (const details of await page.locator('.school-breakdown-row details > summary').all()) await details.click();
   const profiles = page.locator('.applicant-review-details');
   await expect(profiles).toHaveCount(2);
   await expect(profiles.nth(0)).toContainText('Ada Applicant');
@@ -265,42 +284,30 @@ test('school application keeps applicant changes across steps and submits the re
   await expect(profiles.nth(1)).toContainText('Grace Applicant');
   await expect(profiles.nth(1)).toContainText('grace@example.test');
 
-  await page.getByRole('button', { name: 'แก้ไขข้อสอบเก่า', exact: true }).last().click();
-  await expect(page.getByText('ผู้เข้าสอบ 2 จาก 2 คน')).toBeVisible();
+  await page.getByRole('button', { name: 'แก้ไขข้อสอบเก่า', exact: true }).nth(1).click();
+  await expect(applicantTabs.nth(1)).toBeVisible();
   await expect(page.locator('.past-paper-option input')).toBeChecked();
   await page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true }).click();
   await expect(page.locator('[data-group-totals-summary]')).toContainText('฿250');
 
   const returnToReview = page.getByRole('button', { name: 'กลับไปตรวจสอบ', exact: true });
   await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).last().click();
-  await page.getByRole('button', { name: 'เพิ่มผู้เข้าสอบ' }).click();
+  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
   await fillApplicationStudent(page, 'New');
-  await returnToReview.click();
-  await expect(page.getByRole('alert')).toContainText('New Applicant: กรุณาเลือกรายการสอบ');
-  await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
-  await page.getByRole('button', { name: 'ลบใบสมัครของผู้เข้าสอบคนที่ 3' }).click();
-  await page.getByRole('dialog', { name: 'ลบผู้เข้าสอบคนนี้?' }).getByRole('button', { name: 'ลบผู้เข้าสอบ' }).click();
-  await returnToReview.click();
-  await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
-
-  await page.getByRole('button', { name: 'ย้อนกลับ' }).click();
-  await page.getByRole('button', { name: 'ย้อนกลับ' }).click();
-  await page.getByRole('button', { name: 'ย้อนกลับ' }).click();
-  await applicantTabs.nth(0).click();
-  await expect(page.getByLabel('English First Name')).toHaveValue('Ada');
   await applicantTabs.nth(1).click();
+  await returnToReview.click();
+  await expect(page.locator('.school-breakdown-row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'ชำระเงิน →' }).click();
+  await expect(applicantTabs.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('alert')).toContainText('กรุณาเลือกรายการสอบ');
+  await page.getByRole('button', { name: 'ลบใบสมัครของผู้เข้าสอบคนที่ 3' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'ลบผู้เข้าสอบ' }).click();
   await expect(page.getByLabel('English First Name')).toHaveValue('Grace');
   await page.getByRole('button', { name: 'ลบใบสมัครของผู้เข้าสอบคนที่ 2' }).click();
-  await page.getByRole('dialog', { name: 'ลบผู้เข้าสอบคนนี้?' }).getByRole('button', { name: 'ลบผู้เข้าสอบ' }).click();
-
+  await page.getByRole('dialog').getByRole('button', { name: 'ลบผู้เข้าสอบ' }).click();
   await expect(applicantTabs).toHaveCount(1);
-  await expect(page.getByLabel('English First Name')).toHaveValue('Ada');
-  await expect(page.getByRole('status', { name: 'ยอดในขั้นตอนนี้' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /ลบใบสมัครของผู้เข้าสอบ/ })).toHaveCount(0);
-
   await nextApplicationStep(page);
-  await nextApplicationStep(page);
-  await nextApplicationStep(page);
+  await page.getByRole('button', { name: 'ชำระเงิน →' }).click();
   const slip = page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร');
   const receipt = {
     name: 'school-receipt.png',
@@ -377,4 +384,178 @@ test('mobile individual school search keeps Other first and only accepts selecte
   await input.click();
   await options.first().click();
   await expect(page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ')).toBeEnabled();
+});
+
+for (const width of [320, 390, 1280]) {
+  test(`group center picker stays in place when the first poster loads at ${width}px`, async ({ page, browserName }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let releasePoster;
+    const posterReady = new Promise(resolve => { releasePoster = resolve; });
+    await page.route(/\/(api\/center-poster|paper-based-centers-poster\.png)/, async route => {
+      await posterReady;
+      await route.continue();
+    });
+    await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
+    await fillApplicationStudent(page, 'Ada');
+    await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
+    await fillApplicationStudent(page, 'Grace');
+    await nextApplicationStep(page);
+    await page.locator('.competition-select input').first().check();
+    const center = page.locator('.competition-center-field select').first();
+    const image = page.locator('.center-poster-preview > div > img');
+    await page.evaluate(() => document.fonts.ready);
+    await center.click();
+    const position = () => center.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
+    const before = await position();
+    releasePoster();
+    await image.evaluate(img => img.decode());
+    expect(Math.abs(await position() - before)).toBeLessThan(1);
+    await expect(center).toBeFocused();
+    if (browserName === 'chromium') expect(await center.evaluate(el => el.matches(':open'))).toBe(true);
+    await page.keyboard.press('Escape');
+    const [value] = await center.selectOption({ index: 1 });
+    expect(value).toBeTruthy();
+    await expect(center).toHaveValue(value);
+  });
+}
+
+test('downloaded group template imports without address or center and keeps leading zero', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=coordinator');
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ดาวน์โหลด Template Excel' }).click();
+  const download = await downloading;
+  if (process.env.GROUP_SCREENSHOTS) await download.saveAs('outputs/group-registration/template.xlsx');
+  const [{ data }] = await readExcelFile(await download.path());
+  const headers = data[2];
+  expect(headers[9]).toBe('PHONE *');
+  expect(headers.join(' ')).not.toMatch(/\[[^\]]+\]/);
+  expect(headers.join(' ')).not.toMatch(/ADDRESS|EXAM EMAIL|รูปแบบสอบ|ศูนย์สอบ/);
+  const row = ['Ada', 'Walker', 'เอดา', 'วอล์กเกอร์', 'Female', '2015-06-15', 'Other', 'Example School', 'ada@example.test', '0812345678'];
+  const index = headers.findIndex(header => header?.startsWith('สมัคร HKISO'));
+  expect(index).toBeGreaterThan(9);
+  row[index] = 'สมัคร';
+  row[index+1] = 'PRIMARY 2';
+  const paper = headers.findIndex(header => header?.endsWith(' บาท)'));
+  if (paper >= 0) row[paper] = 'ซื้อ';
+  const online = headers.findIndex(header => header?.startsWith('สมัคร BBB'));
+  expect(online).toBeGreaterThan(9);
+  row[online] = 'สมัคร';
+  row[online+1] = 'PRIMARY 2';
+  for (const [i, name] of ['Ada', 'Anne-Marie', 'Mary Jane'].entries()) {
+    row[0] = name;
+    row[7] = 'Example School ' + i;
+    row[8] = 'contact' + i + '@example.test';
+    row[online+2] = 'exam' + i + '@example.test';
+    if (paper >= 0) row[paper] = i === 0 ? 'ซื้อ' : 'ไม่ซื้อ';
+    data[7+i] = Array.from(row, value => value || null);
+  }
+  const buffer = await writeExcelFile(data.map(cells => cells.map(value => value == null ? null : { value })), { sheet: 'Registration' }).toBuffer();
+  await page.locator('#school-batch-excel-upload').setInputFiles({ name: 'example.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer });
+  await expect(page.locator('.school-excel-preview')).toContainText('Paper-Based');
+  await page.getByRole('button', { name: 'ใช้ข้อมูลจาก Excel แทนรายชื่อในแบบฟอร์ม' }).click();
+  await expect(page.getByLabel('Phone Number / หมายเลขโทรศัพท์')).toHaveValue('0812345678');
+  await nextApplicationStep(page);
+  await expect(page.getByLabel('Address Line 1 / ที่อยู่')).toBeFocused();
+  for (const [index, value] of ['12 Example', '', 'City', 'Bangkok', '10110'].entries()) {
+    await page.locator('.address-subzone input').nth(index).fill(value);
+  }
+  await nextApplicationStep(page);
+  await nextApplicationStep(page);
+  await expect(page.locator('.competition-center-field select')).toBeFocused();
+  await expect(page.locator('.competition-center-field select')).toHaveValue('');
+  const tabs = page.locator('.school-applicant-tab');
+  for (let i = 0; i < 3; i++) {
+    if (i) {
+      await tabs.nth(i).click();
+      await page.getByText('ใช้ที่อยู่เดียวกับคนก่อนหน้า').click();
+      await nextApplicationStep(page);
+      await page.getByText('ใช้ศูนย์สอบเดียวกับคนก่อนหน้า').click();
+    } else {
+      await page.locator('.competition-center-field select').selectOption({ index: 1 });
+    }
+    await expect(page.locator('.competition-exam-email input')).toHaveValue('exam' + i + '@example.test');
+    await nextApplicationStep(page);
+    if (i === 1) await page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า').check();
+  }
+  await expect.poll(async () => {
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    return draft?.snapshot.schoolBatch.applicants[1]?.declinedPapers;
+  }).toBe(true);
+  await page.reload();
+  await tabs.nth(1).click();
+  await expect(page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า')).toBeChecked();
+  await tabs.first().click();
+  if (paper >= 0) await expect(page.locator('.past-paper-option input:checked')).toHaveCount(1);
+  await nextApplicationStep(page);
+  await expect(page.locator('.school-breakdown-row')).toHaveCount(3);
+  const total = await page.locator('.payment-total-grand strong').innerText();
+  await page.getByRole('button', { name: 'ชำระเงิน →' }).click();
+  const submit = page.getByRole('button', { name: 'ส่งใบสมัคร 3 คน', exact: true });
+  await submit.click();
+  await expect(page.locator('.registration-slip input')).toBeFocused();
+  await expect(page.locator('#error-confirm')).toBeVisible();
+  await page.locator('.registration-slip input').setInputFiles({
+    name: 'combined.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  });
+  await page.locator('.confirm-check input').first().check();
+  const submitted = page.waitForResponse(response => new URL(response.url()).pathname === '/api/school-batches/submit' + (staged ? '/queue' : ''));
+  await submit.click();
+  const response = await submitted;
+  expect(response.status(), await response.text()).toBe(staged ? 202 : 201);
+  const body = await response.json();
+  if (staged) await expect(page.getByRole('heading', { name: 'ส่งใบสมัครสำเร็จ', exact: true })).toBeVisible();
+  const result = staged ? (await (await page.request.get('/api/registration-queue/' + body.receipt.id)).json()).receipt.result : body;
+  expect(new Set(result.batch.applicationIds).size).toBe(3);
+  expect(Number(result.batch.total)).toBe(Number(total.replace(/[฿,]/g, '')));
+});
+
+for (const source of ['self', 'school']) {
+  test(source + ' validates all empty fields, focuses the first and clears only corrected errors', async ({ page }) => {
+    await page.goto('/api/auth/google/start?returnTo=/apply&testPersona=candidate');
+    await selectApplicationSource(page, source);
+    const first = page.getByLabel('English First Name');
+    await expect(first).not.toHaveAttribute('aria-invalid', 'true');
+    await nextApplicationStep(page);
+    await expect(first).toBeFocused();
+    await first.fill('John123');
+    await expect(first).toHaveAccessibleDescription('กรุณากรอกชื่อเป็นภาษาอังกฤษเท่านั้น');
+    await first.fill('Anne-Marie');
+    await expect(first).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('English Last Name')).toHaveAccessibleDescription('กรุณากรอกนามสกุลภาษาอังกฤษ');
+  });
+}
+
+test('summary resumes after reload, flags changed prices and adds an independent applicant', async ({ page }) => {
+  let price = 250;
+  await page.route('**/api/past-papers/sellable*', route => route.fulfill({ json: {
+    academicYear: '2026', registrationRoundType: 'HEAT', configured: true, revision: price,
+    papers: [{ id: 'school-test-paper', competitionId: 'bbb', title: 'Example', group: 'BBB', paperYear: 2026, paperRoundType: 'HEAT', price, priceSatang: price * 100 }],
+  } }));
+  await page.goto('/api/auth/google/start?returnTo=%2Fapply%3Fregistration%3Dschool&testPersona=candidate');
+  await fillApplicationStudent(page, 'Anne-Marie');
+  await nextApplicationStep(page);
+  await page.locator('.competition-select input').first().check();
+  await page.locator('.competition-grade select').selectOption({ index: 1 });
+  await page.locator('.competition-center-field select').selectOption({ index: 1 });
+  await nextApplicationStep(page);
+  await page.locator('.past-paper-option input').check();
+  await nextApplicationStep(page);
+  await expect.poll(async () => {
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    return draft?.snapshot.step === 4 && draft.snapshot.paperPrices?.['school-test-paper'];
+  }).toBe('250');
+  price = 300;
+  await page.reload();
+  await expect(page.getByText(/ราคาเปลี่ยนหรือมีข้อสอบเก่าปิดขาย/)).toBeVisible();
+  await expect(page.locator('[data-group-totals-summary]')).toContainText('฿300');
+  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
+  await expect(page.getByLabel('English First Name')).toHaveValue('');
+  await page.locator('.school-applicant-tab').first().click();
+  await expect(page.locator('.past-paper-option input')).toBeChecked();
+  await nextApplicationStep(page);
+  await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
+  await page.getByRole('button', { name: 'ชำระเงิน →' }).click();
+  await expect(page.getByLabel('English First Name')).toBeFocused();
+  await expect(page.locator('.school-applicant-tab').nth(1)).toHaveAttribute('aria-pressed', 'true');
 });
