@@ -130,7 +130,7 @@
     scroll-margin-block: 100px;
   }
   .pc-service-field :is(input, select) { color: var(--ink); background-color: white; }
-  .edit-rounds { width: 100%; appearance: auto; }
+  .pc-service-field select.edit-rounds { width: 100%; padding-inline-end: 40px; }
   .pc-service-field input::placeholder { color: #65748b; }
   .pc-service-field input:disabled { background: #f3f6fa; color: #58687e; }
   .pc-service-field input:focus { border-color: var(--action); box-shadow: 0 0 0 4px #1556dc1a; }
@@ -179,9 +179,19 @@
 
 .edit-matches { display: grid; gap: 16px; margin-top: 24px; }
 .edit-match, .edit-phone-dialog form { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.edit-match { gap: 12px; }
+.edit-match :is(h2, ul, p) { margin: 0; }
 .edit-match-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .edit-match h2, .edit-phone-dialog h2 { font-size: 1.25rem; font-weight: 700; }
-.edit-match ul { background: #f1f6ff; border-radius: 14px; padding: 14px 18px; display: grid; gap: 8px; }
+.edit-match ul {
+  background: #f1f6ff;
+  border-radius: 14px;
+  padding: 12px 16px;
+  padding-inline-start: 36px;
+  list-style: disc outside;
+  display: grid;
+  gap: 6px;
+}
 .edit-phone-dialog { margin: auto; width: min(440px, 92vw); border: none; border-radius: 24px; padding: 26px; color: #102653; background: white; }
 .edit-phone-dialog::backdrop { background: rgb(12 31 70 / 45%); }
 .edit-phone-dialog input { text-align: center; letter-spacing: .5em; }
