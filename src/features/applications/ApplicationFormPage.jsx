@@ -210,13 +210,14 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     },
   }, (saved) => {
     setQuotedPrices(saved.paperPrices || {});
-    setStep(Math.max(firstStep, saved.step));
+    const groupMember = saved.applicationSource === "school" && saved.step > 0 && saved.step < APPLICATION_STEPS.payment;
+    setStep(groupMember ? APPLICATION_STEPS.student : Math.max(firstStep, saved.step));
     setApplicationSource(saved.applicationSource);
     setForm((current) => ({ ...current, ...saved.form, phone: registrationPhoneDigits(saved.form.phone ?? current.phone), confirmDetails: false }));
     setFinalSelections(saved.finalSelections);
     setCertificatePhoto(saved.certificatePhoto);
     setSchoolBatch((current) => ({
-      ...current, ...saved.schoolBatch, checkout: saved.schoolBatch.checkout ?? (saved.step === APPLICATION_STEPS.payment), confirmDetails: false,
+      ...current, ...saved.schoolBatch, checkout: saved.step === APPLICATION_STEPS.payment, confirmDetails: false,
       applicants: saved.schoolBatch.applicants?.map((applicant) => ({
         ...createSchoolApplicant(applicant.id, prefill), ...applicant, phone: registrationPhoneDigits(applicant.phone),
       })) || current.applicants,
@@ -511,12 +512,12 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
           <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">ชื่อ - นามสกุลใช้ในการออกเกียรติบัตรโปรดตรวจสอบก่อนส่งใบสมัคร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
           <div className="form-grid grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
             <ApplicationField error={errors.firstName} label="English First Name" required><input autoComplete="given-name" value={form.firstName} onChange={(event) => update("firstName", event.target.value)} placeholder="First name" required /></ApplicationField>
-            <ApplicationField error={errors.middleName} label="English Middle Name (ไม่บังคับ)"><input autoComplete="additional-name" value={form.middleName || ""} onChange={(event) => update("middleName", event.target.value)} placeholder="Middle name" /></ApplicationField>
             <ApplicationField error={errors.lastName} label="English Last Name" required><input autoComplete="family-name" value={form.lastName} onChange={(event) => update("lastName", event.target.value)} placeholder="Last name" required /></ApplicationField>
             <ApplicationField error={errors.thaiFirstName} label="ชื่อ (ภาษาไทย)" required><input value={form.thaiFirstName} onChange={(event) => update("thaiFirstName", event.target.value)} placeholder="ชื่อจริงภาษาไทย" required /></ApplicationField>
             <ApplicationField error={errors.thaiLastName} label="นามสกุล (ภาษาไทย)" required><input value={form.thaiLastName} onChange={(event) => update("thaiLastName", event.target.value)} placeholder="นามสกุลภาษาไทย" required /></ApplicationField>
-            <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" {...attributes("gender")} name="gender" value={value} checked={form.gender === value} onChange={() => update("gender", value)} required /><span>{label}</span></label>)}</div></fieldset>
-            {errors.gender && <p className="registration-error" role="alert" id="error-gender">{errors.gender}</p>}
+            <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" {...attributes("gender")} name="gender" value={value} checked={form.gender === value} onChange={() => update("gender", value)} required /><span>{label}</span></label>)}</div>
+              {errors.gender && <p className="registration-error" role="alert" id="error-gender">{errors.gender}</p>}
+            </fieldset>
             <ApplicationField error={errors.dateOfBirth} label="Date of Birth / วันเกิด" required>
               <CivilDateInput calendarOnly triggerRef={birthDateControl} value={form.dateOfBirth} max={getBangkokTodayISO()} onChange={(date) => {
                 update("dateOfBirth", date);

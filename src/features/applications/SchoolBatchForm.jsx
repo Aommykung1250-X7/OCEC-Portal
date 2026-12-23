@@ -16,7 +16,7 @@ import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
-import { APPLICATION_STEPS, ApplicationProgress, ApplicationStepActions, ApplicationStepTotal } from "./ApplicationSteps.jsx";
+import { APPLICATION_STEPS, ApplicationStepActions, ApplicationStepTotal } from "./ApplicationSteps.jsx";
 import { getActiveExamYear, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType } from "./formUtils.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
@@ -54,12 +54,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const allPastPapers = pastPaperGroups.flatMap((group) => group.items);
   // NEVER skip the past-paper step while loading or when the sellable API failed!
   const skipPapers = papersReady && allPastPapers.length === 0;
-  useEffect(() => {
-    if (skipPapers && step === APPLICATION_STEPS.papers) {
-      setStep(APPLICATION_STEPS.payment);
-    }
-  }, [skipPapers, step, setStep]);
-
   const activeCenterCatalog = centerCatalog?.length ? centerCatalog : backendEnabled ? [] : DEFAULT_CENTER_CATALOG;
   const activeApplicant = batch.applicants.find((applicant) => applicant.id === batch.activeId) || batch.applicants[0];
   const activeIndex = Math.max(0, batch.applicants.findIndex((applicant) => applicant.id === activeApplicant.id));
@@ -168,62 +162,61 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
     setErrorSection("");
   }
 
-  const summary = step === APPLICATION_STEPS.payment && !batch.checkout;
-  function validate(destination, student = activeApplicant) {
-    if (destination === APPLICATION_STEPS.student) return studentErrors(student);
-    if (destination === APPLICATION_STEPS.competition) return examErrors(student, competitions, {
-      format: id => formatForApplicantCompetition(student, id),
-      centers: centersForCompetition,
-      center: id => centerForApplicantCompetition(student, id),
-      examEmail: id => examEmailForApplicantCompetition(student, id),
-    });
-    if (destination === APPLICATION_STEPS.payment && batch.checkout) return paymentErrors(batch.paymentSlipFile, batch.confirmDetails, batch.paymentSlipError);
-    return {};
+  const paying = step === APPLICATION_STEPS.payment;
+  const nextMember = batch.applicants[activeIndex + 1];
+
+  function memberErrors(student) {
+    return {
+      ...studentErrors(student),
+      ...examErrors(student, competitions, {
+        format: id => formatForApplicantCompetition(student, id),
+        centers: centersForCompetition,
+        center: id => centerForApplicantCompetition(student, id),
+        examEmail: id => examEmailForApplicantCompetition(student, id),
+      }),
+    };
+  }
+
+  function validate() {
+    return paying ? paymentErrors(batch.paymentSlipFile, batch.confirmDetails, batch.paymentSlipError) : memberErrors(activeApplicant);
   }
   const { errors, show, attributes, clear } = useRegistrationErrors(step, activeApplicant.id, validate);
 
-  function navigate(student, destination, editing = false) {
-    if (skipPapers && destination === APPLICATION_STEPS.papers) destination = APPLICATION_STEPS.competition;
+  function scrollToSection(selector) {
+    requestAnimationFrame(() => {
+      const section = document.querySelector(selector);
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+  }
+
+  function openMember(student, selector = ".student-entry-card") {
     clear();
     setFormError("");
     setErrorSection("");
-    if (destination === APPLICATION_STEPS.competition) {
-      const available = student.competitionIds.filter(id => competitions.some(c => c.id === id));
-      if (available.length !== student.competitionIds.length) {
-        updateApplicant(student.id, "competitionIds", available);
-        setErrorSection("exam");
-        setFormError("มีรายการสอบปิดรับสมัครแล้ว กรุณาตรวจสอบรายการที่ยังเปิดรับอีกครั้ง");
-      }
-    }
-    setBatch(current => ({
-      ...current, activeId: student.id, checkout: false, confirmDetails: false,
-      applicants: current.applicants.map(entry => {
-        if (entry.id === student.id) return { ...entry, editing, resumeStep: destination === APPLICATION_STEPS.payment ? step : destination };
-        if (entry.id === activeApplicant.id && step > 0 && step < APPLICATION_STEPS.payment) return { ...entry, resumeStep: step };
-        return entry;
-      }),
-    }));
-    setStep(destination);
+    setBatch(current => ({ ...current, activeId: student.id, checkout: false, confirmDetails: false }));
+    setStep(APPLICATION_STEPS.student);
+    if (selector) scrollToSection(selector);
   }
 
-  function checkout() {
-    if (!papersReady) return false;
-    for (const student of batch.applicants) {
-      for (const destination of [APPLICATION_STEPS.student, APPLICATION_STEPS.competition]) {
-        if (!Object.keys(validate(destination, student)).length) continue;
-        navigate(student, destination, true);
-        show(destination, student.id);
-        return false;
+  function back() {
+    if (paying) openMember(activeApplicant);
+    else if (previous) openMember(previous);
+    else setStep(APPLICATION_STEPS.source);
+  }
+
+  function validateMembers(students) {
+    for (const student of students) {
+      const issues = memberErrors(student);
+      if (!Object.keys(issues).length) continue;
+      openMember(student, null);
+      if (issues.competition && student.competitionIds.length) {
+        updateApplicant(student.id, "competitionIds", student.competitionIds.filter(id => competitions.some(c => c.id === id)));
+        setFormError(issues.competition);
+        setErrorSection("exam");
       }
-    }
-    if (summary) {
-      clear();
-      setBatch(current => ({ ...current, checkout: true, confirmDetails: false }));
-      requestAnimationFrame(() => {
-        const payment = document.getElementById("group-payment");
-        payment?.focus({ preventScroll: true });
-        payment?.scrollIntoView({ block: "start" });
-      });
+      show(APPLICATION_STEPS.student, student.id);
+      return false;
     }
     return true;
   }
@@ -285,16 +278,17 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       : [...applicant.pastPaperIds, id] });
   }
 
-  function addApplicant() {
+  function addApplicant(scroll = false) {
     clear();
     setStep(APPLICATION_STEPS.student);
     setBatch((current) => {
       const id = `school-applicant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const applicant = createSchoolApplicant(id);
-      return { ...current, checkout: false, confirmDetails: false, applicants: [...current.applicants.map(entry => entry.id === current.activeId && step < APPLICATION_STEPS.payment ? { ...entry, resumeStep: step } : entry), applicant], activeId: id };
+      return { ...current, checkout: false, confirmDetails: false, applicants: [...current.applicants, applicant], activeId: id };
     });
     setFormError("");
     setErrorSection("");
+    if (scroll) scrollToSection(".student-entry-card");
   }
 
   async function removeApplicant(applicant, position) {
@@ -314,16 +308,12 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
       });
       if (!confirmed) return;
     }
-    if (step < APPLICATION_STEPS.payment && applicant.id === activeApplicant.id) {
-      const resume = (previous || batch.applicants[1])?.resumeStep || APPLICATION_STEPS.student;
-      setStep(skipPapers && resume === APPLICATION_STEPS.papers ? APPLICATION_STEPS.competition : resume);
-    }
     setBatch((current) => {
       if (current.applicants.length <= 1) return current;
       const index = current.applicants.findIndex((entry) => entry.id === applicant.id);
       if (index < 0) return current;
       const applicants = current.applicants.filter((entry) => entry.id !== applicant.id);
-      return { ...current, applicants, activeId: current.activeId === applicant.id ? applicants[Math.max(0, index - 1)].id : current.activeId };
+      return { ...current, confirmDetails: false, applicants, activeId: current.activeId === applicant.id ? applicants[Math.max(0, index - 1)].id : current.activeId };
     });
     setFormError("");
     setErrorSection("");
@@ -331,21 +321,23 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (summary || isSubmitting || slipUploading || photoUploading) return;
-    if (step === APPLICATION_STEPS.payment && (!event.nativeEvent.submitter || !checkout())) return;
-    if (step >= APPLICATION_STEPS.papers && !papersReady) return;
-    const issues = validate(step);
-    if (issues.competition && activeApplicant.competitionIds.length) {
-      navigate(activeApplicant, step, activeApplicant.editing);
+    if (isSubmitting || slipUploading || photoUploading) return;
+    if (!paying && nextMember) {
+      if (validateMembers([activeApplicant])) openMember(nextMember);
       return;
     }
-    if (Object.keys(issues).length) {
+    if (!validateMembers(batch.applicants)) return;
+    if (!papersReady) return;
+    if (!paying) {
+      clear();
+      setBatch(current => ({ ...current, checkout: true, confirmDetails: false }));
+      setStep(APPLICATION_STEPS.payment);
+      scrollToSection("#school-payment-zone");
+      return;
+    }
+    if (!event.nativeEvent.submitter) return;
+    if (Object.keys(validate()).length) {
       show();
-      return;
-    }
-    if (step !== APPLICATION_STEPS.payment) {
-      const finish = activeApplicant.editing || (skipPapers && step === APPLICATION_STEPS.competition);
-      navigate(activeApplicant, finish ? APPLICATION_STEPS.payment : step + 1);
       return;
     }
     if (!formPaymentAccounts.length) {
@@ -440,10 +432,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const activeTotals = applicantTotals[activeIndex];
   const totalLabel = (value) => `฿${value.toLocaleString()}`;
 
-  function editReviewStep(destination, applicantId = activeApplicant.id) {
-    navigate(batch.applicants.find(student => student.id === applicantId), destination, true);
-  }
-
   function isApplicantSummaryOpen(applicantId, index) {
     if (batch.applicants.length <= 4) {
       return !expandedApplicantIds.has(`closed:${applicantId}`);
@@ -475,7 +463,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
               {batch.applicants.map((applicant, index) => {
                 const applicantName = [applicant.firstName, applicant.middleName, applicant.lastName].map(part => part?.trim()).filter(Boolean).join(" ");
                 return <div className={`school-applicant-tab-wrap grid min-w-0 grid-cols-[minmax(0,1fr)_44px] items-stretch gap-1.5 rounded-xl border border-ocec-border bg-white p-1.5 transition-colors motion-reduce:transition-none${applicant.id === activeApplicant.id ? " school-applicant-tab-active border-ocec-accent bg-ocec-brand-soft shadow-[inset_0_0_0_1px_var(--color-ocec-accent)]" : ""}`} key={applicant.id}>
-                  <button type="button" aria-pressed={applicant.id === activeApplicant.id} className="school-applicant-tab flex min-w-0 min-h-14 cursor-pointer items-center gap-2 rounded-lg bg-transparent p-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ocec-accent focus-visible:outline-offset-2" onClick={() => applicant.id !== activeApplicant.id && navigate(applicant, applicant.resumeStep || APPLICATION_STEPS.student, applicant.editing)}>
+                  <button type="button" aria-pressed={applicant.id === activeApplicant.id} className="school-applicant-tab flex min-w-0 min-h-14 cursor-pointer items-center gap-2 rounded-lg bg-transparent p-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ocec-accent focus-visible:outline-offset-2" onClick={() => applicant.id !== activeApplicant.id && openMember(applicant, null)}>
                     <span className="applicant-number grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-xs font-bold tabular-nums text-ocec-brand">{String(index + 1).padStart(2, "0")}</span>
                     <span className="school-applicant-copy flex min-w-0 flex-1 flex-col gap-0.5"><strong className="truncate text-xs font-semibold text-ocec-ink">{applicantName || `ผู้เข้าสอบคนที่ ${index + 1}`}</strong><small className="truncate text-xs leading-snug text-ocec-muted">{applicant.schoolName === "Other" ? applicant.certificateSchoolName || "รอระบุโรงเรียน" : applicant.schoolName || "ยังไม่ได้ระบุโรงเรียน"} · {applicant.competitionIds.length} รายการสอบ</small></span>
                   </button>
@@ -483,7 +471,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 </div>;
               })}
             </div>
-            <Button type="button" disabled={batch.applicants.length >= 100} variant="outline" icon="plus" className="add-applicant-button mt-2 min-h-11" onClick={addApplicant}>เพิ่มสมาชิก</Button>
+            <Button type="button" disabled={batch.applicants.length >= 100} variant="outline" icon="plus" className="add-applicant-button mt-2 min-h-11" onClick={() => addApplicant()}>เพิ่มสมาชิก</Button>
   </>);
   const applicantPicker = (
     <ApplicationField label="เลือกผู้เข้าสอบ" hint={`ผู้เข้าสอบ ${activeIndex + 1} จาก ${batch.applicants.length} คน`} className="mb-4">
@@ -510,11 +498,10 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         title={kind === "Final" ? "สมัครสอบ Final แบบกลุ่ม" : "สมัครสอบแบบกลุ่ม"}
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
       />
-      <ApplicationProgress step={step} skipPapers={skipPapers} />
       {draftNotice}
       <div className="school-batch-layout mx-auto w-full min-w-0 max-w-4xl">
         <form className="surface form-surface registration-form school-batch-form grid min-w-0 gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={handleSubmit} noValidate>
-          {step === APPLICATION_STEPS.student ? (
+          {!paying ? (
           <section className="form-zone student-information mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="school-zone-student">
             <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="school-zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">สร้างใบสมัครแยก 1 ใบต่อผู้เข้าสอบ</small></div><span className="applicant-count-chip inline-flex shrink-0 items-center gap-1 rounded-full border border-ocec-border bg-ocec-brand-soft px-2.5 py-1.5 text-xs font-semibold text-ocec-brand"><Icon name="users" size={14} />{batch.applicants.length} คน</span></div>
             <div className="mb-4">
@@ -546,16 +533,16 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             </section>
             {memberTabs}
             {formError && errorSection === "applicant" ? <p className="inline-error school-form-error mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{formError}</p> : null}
-            <div className="student-entry-card mt-3 min-w-0 rounded-xl border border-ocec-border bg-white p-3 sm:p-4">
+            <div tabIndex={-1} className="scroll-mt-24 outline-none student-entry-card mt-3 min-w-0 rounded-xl border border-ocec-border bg-white p-3 sm:p-4">
               <div className="student-entry-heading mb-3 flex min-w-0 items-center gap-2 border-b border-ocec-border pb-3"><span className="student-entry-index grid size-8 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-xs font-bold tabular-nums text-ocec-brand">{String(activeIndex + 1).padStart(2, "0")}</span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="break-words text-sm font-semibold text-ocec-ink">{fullName || `ผู้เข้าสอบคนที่ ${activeIndex + 1}`}</strong><small className="text-xs text-ocec-muted">ใบสมัครที่ {activeIndex + 1} จาก {batch.applicants.length}</small></div><span className="student-entry-total shrink-0 rounded-full bg-ocec-brand-soft px-2.5 py-1.5 text-xs font-semibold text-ocec-brand">รวม {totalLabel(activeTotals.totalPayment)}</span></div>
               <div className="form-grid grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
                 <ApplicationField error={errors.firstName} label="English First Name" required><input autoComplete="given-name" value={activeApplicant.firstName} onChange={(event) => updateApplicant(activeApplicant.id, "firstName", event.target.value)} placeholder="First name" /></ApplicationField>
-                <ApplicationField error={errors.middleName} label="English Middle Name (ไม่บังคับ)"><input autoComplete="additional-name" value={activeApplicant.middleName || ""} onChange={(event) => updateApplicant(activeApplicant.id, "middleName", event.target.value)} placeholder="Middle name" /></ApplicationField>
                 <ApplicationField error={errors.lastName} label="English Last Name" required><input autoComplete="family-name" value={activeApplicant.lastName} onChange={(event) => updateApplicant(activeApplicant.id, "lastName", event.target.value)} placeholder="Last name" /></ApplicationField>
                 <ApplicationField error={errors.thaiFirstName} label="ชื่อ (ภาษาไทย)" required><input value={activeApplicant.thaiFirstName} onChange={(event) => updateApplicant(activeApplicant.id, "thaiFirstName", event.target.value)} placeholder="ชื่อจริงภาษาไทย" /></ApplicationField>
                 <ApplicationField error={errors.thaiLastName} label="นามสกุล (ภาษาไทย)" required><input value={activeApplicant.thaiLastName} onChange={(event) => updateApplicant(activeApplicant.id, "thaiLastName", event.target.value)} placeholder="นามสกุลภาษาไทย" /></ApplicationField>
-                <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" {...attributes("gender")} name={`gender-${activeApplicant.id}`} value={value} checked={activeApplicant.gender === value} onChange={() => updateApplicant(activeApplicant.id, "gender", value)} required /><span>{label}</span></label>)}</div></fieldset>
-            {errors.gender && <p className="registration-error" role="alert" id="error-gender">{errors.gender}</p>}
+                <fieldset className="gender-fieldset m-0 grid min-w-0 gap-2 border-0 p-0"><legend className="field-title text-xs font-semibold text-ocec-brand">Gender / เพศ <span className="required-mark">*</span></legend><div className="gender-options flex flex-wrap gap-x-4 gap-y-2">{[["Male", "ชาย"], ["Female", "หญิง"], ["Prefer not to say", "ไม่ประสงค์ระบุ"]].map(([value, label]) => <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ocec-muted-strong" key={value}><input className="size-4 accent-ocec-brand" type="radio" {...attributes("gender")} name={`gender-${activeApplicant.id}`} value={value} checked={activeApplicant.gender === value} onChange={() => updateApplicant(activeApplicant.id, "gender", value)} required /><span>{label}</span></label>)}</div>
+              {errors.gender && <p className="registration-error" role="alert" id="error-gender">{errors.gender}</p>}
+            </fieldset>
                 <ApplicationField error={errors.dateOfBirth} label="Date of Birth / วันเกิด" required><CivilDateInput calendarOnly value={activeApplicant.dateOfBirth} max={getBangkokTodayISO()} onChange={(date) => updateApplicant(activeApplicant.id, "dateOfBirth", date)} /></ApplicationField>
                 {previous && (
                   <button type="button" className="button button-outline col-span-full justify-self-start disabled:opacity-50"
@@ -593,10 +580,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           </section>
           ) : null}
 
-          {step === APPLICATION_STEPS.competition ? (
+          {!paying ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby={`school-zone-competition-${activeApplicant.id}`}>
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-competition-${activeApplicant.id}`}>Competition Selection <span className="text-sm font-medium text-ocec-muted">/ รายการสอบและระดับชั้น</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกได้หลายรายการ และเลือกระดับชั้นแยกในแต่ละรายการ</small></div></div>
-            {memberTabs}
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" tabIndex={-1} id={`school-zone-competition-${activeApplicant.id}`}>Competition Selection <span className="text-sm font-medium text-ocec-muted">/ รายการสอบและระดับชั้น</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกได้หลายรายการ และเลือกระดับชั้นแยกในแต่ละรายการ</small></div></div>
             {activeApplicantHasPaperBased ? <CenterPosterPreview version={centerPosterVersion} backendEnabled={backendEnabled} /> : null}
             {errors.competition && <p className="registration-error" role="alert" id="error-competition">{errors.competition}</p>}
             <div className="competition-list grid min-w-0 grid-cols-1 gap-3">{competitions.map((competition) => {
@@ -624,10 +610,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           </section>
           ) : null}
 
-          {step === APPLICATION_STEPS.papers && !skipPapers ? (
+          {!paying && !skipPapers ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby={`school-zone-papers-${activeApplicant.id}`}>
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id={`school-zone-papers-${activeApplicant.id}`}>Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า (ไม่บังคับ)</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการที่ต้องการซื้อเพิ่มเติม หรือกดถัดไปเพื่อข้ามขั้นตอนนี้ได้</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวมคนนี้ {totalLabel(activeTotals.papersTotal)}</span></div>
-            {memberTabs}
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" tabIndex={-1} id={`school-zone-papers-${activeApplicant.id}`}>Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า (ไม่บังคับ)</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการที่ต้องการซื้อเพิ่มเติม หรือกดถัดไปเพื่อข้ามขั้นตอนนี้ได้</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวมคนนี้ {totalLabel(activeTotals.papersTotal)}</span></div>
             {papersLoading ? (
               <div className="grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-5 text-center text-sm text-ocec-muted" role="status" data-past-papers-loading>
                 <strong>กำลังโหลดรายการข้อสอบเก่าที่เปิดขาย…</strong>
@@ -658,8 +643,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
           </section>
           ) : null}
 
-          {step === APPLICATION_STEPS.payment ? (
-          <section className="form-zone form-zone-payment min-w-0" id="school-payment-zone" aria-labelledby="school-zone-payment">
+          {paying ? (
+          <section className="form-zone form-zone-payment min-w-0" tabIndex={-1} id="school-payment-zone" aria-labelledby="school-zone-payment">
             <h2 id="school-zone-payment" className="mb-3 text-lg font-bold text-ocec-ink">สรุปใบสมัครและยอดชำระรายบุคคล</h2>
             {batch.groupName?.trim() && <p className="mb-3 break-words text-sm font-semibold text-ocec-brand">ชื่อกลุ่ม · {batch.groupName.trim()}</p>}
             <div className="grid gap-3">
@@ -707,21 +692,21 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                       {expanded ? (
                         <div className="grid gap-3 border-t border-ocec-border p-3.5 text-sm">
                           <div className="member-edit-actions flex flex-wrap items-center justify-end gap-1.5 border-b border-ocec-border pb-2.5">
-                            <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => editReviewStep(APPLICATION_STEPS.student, applicant.id)}>
+                            <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => openMember(applicant, ".student-entry-card")}>
                               แก้ไขข้อมูลผู้สมัคร
                             </Button>
-                            <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => editReviewStep(APPLICATION_STEPS.competition, applicant.id)}>
+                            <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => openMember(applicant, "#school-zone-competition-" + applicant.id)}>
                               แก้ไขรายการสอบ
                             </Button>
                             {!skipPapers ? (
-                              <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => editReviewStep(APPLICATION_STEPS.papers, applicant.id)}>
+                              <Button type="button" variant="text" className="min-h-9 px-2 text-xs" disabled={isSubmitting} onClick={() => openMember(applicant, "#school-zone-papers-" + applicant.id)}>
                                 แก้ไขข้อสอบเก่า
                               </Button>
                             ) : null}
                           </div>
 
-                          {summary && batch.applicants.length > 1 && <Button type="button" variant="outline" onClick={() => removeApplicant(applicant, index + 1)}>ลบผู้เข้าสอบ</Button>}
-                          <details open={!summary}>
+                          {batch.applicants.length > 1 && <Button type="button" variant="outline" onClick={() => removeApplicant(applicant, index + 1)}>ลบผู้เข้าสอบ</Button>}
+                          <details open>
                             <summary className="cursor-pointer text-sm font-semibold text-ocec-brand">ข้อมูลผู้เข้าสอบ</summary>
                             <ApplicantReviewDetails applicant={applicant} />
                           </details>
@@ -802,7 +787,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 <span className="font-semibold">ยอดชำระสุทธิ</span><strong className="whitespace-nowrap text-lg">{totalLabel(batchTotals.totalPayment)}</strong>
               </div>
             </div>
-            {!summary && <>
             <h2 id="group-payment" tabIndex={-1} className="mb-3 scroll-mt-24 text-lg font-bold text-ocec-brand">ชำระเงินรวม {totalLabel(batchTotals.totalPayment)}</h2>
             <PaymentAccountCards accounts={paymentAccounts} formGroup="heat" notify={notify} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
@@ -854,35 +838,25 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={batch.marketingConsent} onChange={(event) => setBatch((current) => ({ ...current, marketingConsent: event.target.checked }))} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการ</span></label>
             {formError && errorSection === "payment" ? <p className="inline-error school-form-error mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{formError}</p> : null}
 
-            </>}
           </section>
           ) : null}
           {formError && errorSection === "exam" ? <p className="inline-error mt-3 text-sm text-red-700" role="alert">{formError}</p> : null}
-          {summary ? (
-            <div className="mt-4 grid gap-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:flex sm:pb-2">
-              <Button type="button" className="summary-desktop sm:mr-auto" variant="text" onClick={() => navigate(activeApplicant, activeApplicant.resumeStep || (skipPapers ? APPLICATION_STEPS.competition : APPLICATION_STEPS.papers))}>← ย้อนกลับ</Button>
-              <Button type="button" className="summary-mobile" disabled={!papersReady} onClick={checkout}>ชำระเงิน →</Button>
-              <Button type="button" variant="outline" disabled={batch.applicants.length >= 100} icon="plus" onClick={addApplicant}>เพิ่มสมาชิก</Button>
-              <Button type="button" className="summary-desktop" disabled={!papersReady} onClick={checkout}>ชำระเงิน →</Button>
-              <Button type="button" className="summary-mobile" variant="text" onClick={() => navigate(activeApplicant, activeApplicant.resumeStep || (skipPapers ? APPLICATION_STEPS.competition : APPLICATION_STEPS.papers))}>← ย้อนกลับ</Button>
+          {paying ? (
+            <ApplicationStepActions onBack={back} last submitLabel={`ส่งใบสมัคร ${batch.applicants.length} คน`}
+              disabled={slipUploading || photoUploading || !papersReady} submitting={isSubmitting} />
+          ) : (
+            <div className="mt-5 min-w-0 border-t border-ocec-border pt-4 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-2">
+              <ApplicationStepTotal label={`ยอดรวมทั้งกลุ่ม · ${batch.applicants.length} คน`} amount={batchTotals.totalPayment} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button type="button" variant="outline" onClick={back}>ย้อนกลับ</Button>
+                {!nextMember && <Button type="button" variant="outline" className="sm:ml-auto" icon="plus"
+                  disabled={batch.applicants.length >= 100} onClick={() => addApplicant(true)}>เพิ่มสมาชิก</Button>}
+                <Button type="submit" icon="arrow" className={nextMember ? "" : "w-full sm:w-auto"} disabled={!nextMember && !papersReady}>
+                  {nextMember ? "ถัดไป" : "ชำระเงินรวม"}
+                </Button>
+              </div>
             </div>
-          ) : <ApplicationStepActions
-            onBack={() => {
-              clear();
-              setFormError("");
-              if (step === APPLICATION_STEPS.payment) setBatch(current => ({ ...current, checkout: false, confirmDetails: false }));
-              else if (activeApplicant.editing) navigate(activeApplicant, APPLICATION_STEPS.payment);
-              else setStep(step - 1);
-            }}
-            last={step === APPLICATION_STEPS.payment}
-            submitLabel={`ส่งใบสมัคร ${batch.applicants.length} คน`}
-            disabled={slipUploading || photoUploading || (step >= APPLICATION_STEPS.papers && !papersReady)}
-            submitting={isSubmitting}
-            editing={step < APPLICATION_STEPS.payment && activeApplicant.editing}
-          >
-            {step === APPLICATION_STEPS.competition ? <ApplicationStepTotal label={`ผู้เข้าสอบ ${batch.applicants.length} คน · ค่าสอบรวม`} amount={batchTotals.registrationFee} /> : null}
-            {step === APPLICATION_STEPS.papers ? <ApplicationStepTotal label={`ผู้เข้าสอบ ${batch.applicants.length} คน · ยอดรวม`} amount={batchTotals.totalPayment} /> : null}
-          </ApplicationStepActions>}
+          )}
         </form>
 
       </div>

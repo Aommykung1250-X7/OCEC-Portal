@@ -171,11 +171,9 @@ test('school application poster follows the active applicant’s Paper-Based sel
   await selectApplicationSource(page, 'school');
   await expect(page.getByRole('heading', { name: 'สมัครสอบแบบกลุ่ม' })).toBeVisible();
   await fillApplicationStudent(page, 'Ada');
-  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).click();
+  await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).first().click();
   await fillApplicationStudent(page, 'Grace');
-  await nextApplicationStep(page);
   await page.locator('.school-applicant-tab').first().click();
-  await nextApplicationStep(page);
   const poster = page.locator('.center-poster-preview');
   await expect(poster).toHaveCount(0);
 
