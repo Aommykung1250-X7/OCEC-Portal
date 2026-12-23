@@ -516,6 +516,16 @@ for (const source of ['self', 'school']) {
     await expect(gender.locator('label')).toHaveCount(3);
     for (const label of await gender.locator('label').all()) await expect(label).toHaveCSS('border-top-color', 'rgb(220, 38, 38)');
     await expect(first).toBeFocused();
+    if (source === 'school') {
+      const cards = page.locator('.competition-card');
+      await expect(cards.first()).toBeVisible();
+      for (const card of await cards.all()) {
+        await expect(card).toHaveCSS('border-top-color', 'rgb(220, 38, 38)');
+        await expect(card.locator('.competition-select')).toHaveCSS('border-top-width', '0px');
+      }
+      await cards.first().locator('.competition-select input').check();
+      for (const card of await cards.all()) await expect(card).not.toHaveCSS('border-top-color', 'rgb(220, 38, 38)');
+    }
     await first.fill('John123');
     await expect(first).toHaveAccessibleDescription('กรุณากรอกชื่อเป็นภาษาอังกฤษเท่านั้น');
     await first.fill('Anne-Marie');

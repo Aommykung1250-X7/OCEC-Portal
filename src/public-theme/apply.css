@@ -428,13 +428,17 @@
   }
 }
 
-.registration-form :is([aria-invalid="true"], .file-drop:has([aria-invalid="true"]), .confirm-check:has([aria-invalid="true"]), .gender-options label:has([aria-invalid="true"]), .competition-select:has([aria-invalid="true"])) {
+.registration-form :is([aria-invalid="true"], .file-drop:has([aria-invalid="true"]), .confirm-check:has([aria-invalid="true"]), .gender-options label:has([aria-invalid="true"])) {
   border: 1px solid #dc2626 !important;
   background-color: white !important;
   border-radius: 8px;
 }
+.registration-form .competition-card:has(> .competition-select > input[aria-invalid="true"]) {
+  border-color: #dc2626 !important;
+}
+.registration-form .competition-card:has(> .competition-select > input[aria-invalid="true"]:focus),
 .registration-form [aria-invalid="true"]:focus,
-.registration-form label:has([aria-invalid="true"]:focus) { box-shadow: 0 0 0 4px #fee2e2 !important; }
+.registration-form label:not(.competition-select):has([aria-invalid="true"]:focus) { box-shadow: 0 0 0 4px #fee2e2 !important; }
 .registration-form :is(.field-hint[role="alert"], .registration-error) {
   color: #b91c1c !important;
   font-size: 13px;
