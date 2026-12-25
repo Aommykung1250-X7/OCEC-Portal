@@ -68,6 +68,8 @@ import {
 } from "./features/applications/applicationUtils.js";
 
 const BACKEND_ENABLED = import.meta.env.VITE_BACKEND_ENABLED === "true";
+// Only a static build can display the admin screens with fictional records.
+const ADMIN_PREVIEW = !BACKEND_ENABLED && import.meta.env.VITE_ADMIN_PREVIEW === "true";
 
 const DEFAULT_PAYMENT_ACCOUNTS = [
   { id: "ocec-main-account", bankName: "Kasikorn Bank", accountName: "บจก. โอซีอีซี (ไทยแลนด์)", accountNumber: "219-3-78805-2", category: "president", showInForm: true, showInHeatForm: true, showInFinalForm: true, active: true },
@@ -844,7 +846,14 @@ const integrationJobStatusLabels = {
 };
 
 function AdminSheetsPage() {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => ADMIN_PREVIEW ? {
+    workspace: { connected: false },
+    copies: { rounds: demoExamCatalog.filter(exam => exam.isOpen).map(exam => ({
+      id: exam.id, year: exam.year, displayYear: formatGregorianCompetitionYear(exam.year),
+      short_name: exam.competitionId.toUpperCase(), round_type: exam.roundType,
+      total: 0, synced: 0, waiting: 0, failed: 0,
+    })) },
+  } : null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function refresh() {
@@ -879,7 +888,7 @@ function AdminSheetsPage() {
     <div className="page-stack">
       {message && <div className="notice notice-amber" role="alert">{message}</div>}
       <SheetDashboard data={data} refresh={refresh} enabled={BACKEND_ENABLED}>
-        {BACKEND_ENABLED && <div id="oc-connect"><GoogleDriveConnectionCard /></div>}
+        {(BACKEND_ENABLED || ADMIN_PREVIEW) && <div id="oc-connect"><GoogleDriveConnectionCard /></div>}
       </SheetDashboard>
       <details className="surface p-4">
         <summary className="cursor-pointer font-bold text-ocec-ink">ไฟล์ที่ Google Sheet สร้างแล้ว</summary>
@@ -941,7 +950,7 @@ function App() {
   const [centerCatalog, setCenterCatalog] = useState(BACKEND_ENABLED ? [] : DEFAULT_CENTER_CATALOG);
   const [centerPosterVersion, setCenterPosterVersion] = useState(null);
   const [finalShirtImages, setFinalShirtImages] = useState({});
-  const [applications, setApplications] = useState(() => BACKEND_ENABLED ? [] : createHomeDemoApplications(demoGoogleProfile, demoExamCatalog));
+  const [applications, setApplications] = useState(() => BACKEND_ENABLED ? [] : createHomeDemoApplications(demoGoogleProfile, demoExamCatalog, ADMIN_PREVIEW && isAdminPortalPath() ? DEMO_PAST_PAPERS : []));
   const applicationDataRequests = useRef({ started: 0, applied: 0 });
   const [adminEditState, setAdminEditState] = useState(null);
   const [reviewMutationVersion, setReviewMutationVersion] = useState(0);
@@ -1251,7 +1260,9 @@ function App() {
   }, [catalogPage, catalogDirty]);
   const activeApplication = applications.find((item) => item.id === activeApplicationId) || applications[0];
   const adminEditApplication = applications.find((item) => item.id === activeApplicationId);
-  const loadedAdminEdit = adminEditState?.id === activeApplicationId ? adminEditState : null;
+  const loadedAdminEdit = ADMIN_PREVIEW
+    ? { application: adminEditApplication, error: "ไม่พบใบสมัครตัวอย่าง" }
+    : adminEditState?.id === activeApplicationId ? adminEditState : null;
   const detailBatchId = page === "application-detail" && adminEditApplication?.source === "school" ? adminEditApplication.batchId : "";
   const detailSchoolApplicants = detailBatchId
     ? applications.filter((item) => item.batchId === detailBatchId).sort((left, right) => left.candidate.localeCompare(right.candidate))
@@ -1293,7 +1304,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!adminPortalPath || !authChecked) return;
+    if (ADMIN_PREVIEW || !adminPortalPath || !authChecked) return;
     if (authProfile?.isAdmin) {
       setPersona("admin");
       if (page === "admin-login") {
@@ -1394,6 +1405,7 @@ function App() {
   }
 
   function signInAdmin() {
+    if (ADMIN_PREVIEW) return navigate("admin-home");
     if (!BACKEND_ENABLED) {
       notify("โปรดตั้งค่า VITE_BACKEND_ENABLED=true เพื่อเปิดใช้งานระบบหลังบ้าน");
       return;
@@ -2466,7 +2478,7 @@ function App() {
       case "not-found":
         return <NotFoundPage navigate={navigate} />;
       case "admin-login":
-        return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
+        return null;
       case "apply-heat": {
         if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
           return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
@@ -2665,8 +2677,8 @@ function App() {
   })();
 
   const protectedAdminPage = page.startsWith("admin-") && page !== "admin-login";
-  if (page === "admin-login" || (protectedAdminPage && (!BACKEND_ENABLED || !authChecked || !authProfile?.isAdmin))) {
-    return <AdminLoginPage authProfile={authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
+  if (page === "admin-login" || (protectedAdminPage && !ADMIN_PREVIEW && (!BACKEND_ENABLED || !authChecked || !authProfile?.isAdmin))) {
+    return <AdminLoginPage preview={ADMIN_PREVIEW} authProfile={ADMIN_PREVIEW ? null : authProfile} authChecked={authChecked} backendEnabled={BACKEND_ENABLED} onSignIn={signInAdmin} onSignOut={signOut} />;
   }
 
   if (persona !== "admin" && !page.startsWith("admin-")) {
@@ -2720,7 +2732,7 @@ function App() {
     menuOpen={menuOpen}
     setMenuOpen={setMenuOpen}
     onSetPersona={(next) => { setPersona(next); if (next === "admin") navigate("admin-home"); else if (page.startsWith("admin-")) navigate("home"); }}
-    authProfile={authProfile}
+    authProfile={ADMIN_PREVIEW ? { name: "ข้อมูลตัวอย่าง", email: "preview@example.test" } : authProfile}
     onSignOut={signOut}
     activeYear={getActiveExamYear(examCatalog, "HEAT")}
     backendEnabled={BACKEND_ENABLED}

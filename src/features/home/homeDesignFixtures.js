@@ -1,5 +1,5 @@
 // Fictional data for static previews only. The API-backed portal never loads these records.
-export function createHomeDemoApplications(profile, examCatalog) {
+export function createHomeDemoApplications(profile, examCatalog, papers = []) {
   const deadline = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   const samples = [
     ['OCEC-DEMO-01842', 'Nicha Srisawat', 'confirmed', 'self', 'hkiso', '010001', '1234'],
@@ -12,13 +12,17 @@ export function createHomeDemoApplications(profile, examCatalog) {
     if(!exam)return [];
     const [firstName,lastName]=candidate.split(' ');
     const phone='080000'+phoneLast4;
+    const paper = source === 'self' && papers.find(item => item.competitionId === competitionId);
+    const pastPapersTotal = paper ? paper.price : 0;
+    const totalPayment = 655 + pastPapersTotal;
     const school=source==='school' && candidate.startsWith('Pimchanok')?'OCEC Sample School':'Sample Academy';
     return [{id,candidate,status,source,school,year:exam.year,kind:'Heat',roundType:'HEAT',exam:exam.title,
       nameParts:{firstName,lastName}, contactEmail:profile.email,phone,phoneLast4,
       owner:source==='self'?'candidate':'coordinator',groupName:source==='school'?'OCEC Sample Group':'',batchId:source==='school'?'DEMO-SCHOOL-001':null,
       submitted:new Date().toISOString(),editDeadline:deadline,canEdit:status==='confirmed',
       grade:'PRIMARY 3',format:'Online Exam',examEmail:profile.email,center:'Online',
-      registrationFee:655,totalPayment:655,invoiceTotal:source==='school'?1310:655,pastPapers:[],pastPapersTotal:0,
+      registrationFee:655,totalPayment,invoiceTotal:source==='school'?1310:totalPayment,
+      pastPapers:paper ? [{ ...paper, fee: paper.price, quantity: 1 }] : [],pastPapersTotal,
       studentInformation:{firstName,lastName,thaiFirstName:'',thaiLastName:'',school,email:profile.email,phone,address1:'99 ถนนตัวอย่าง',city:'พญาไท',province:'กรุงเทพมหานคร',postalCode:'10400'},
       competitions:[{id:competitionId,name:exam.title,short:competitionId.toUpperCase(),roundId:exam.id,roundType:'HEAT',grade:'PRIMARY 3',format:'Online',examEmail:profile.email,fee:655,examNumber,applicationItemId:id+'-item',center:'Online'}],
     }];

@@ -303,7 +303,7 @@ export function AdminShell(props) {
     }
   }, [page, overview, activeApplicationId]);
 
-  const collection = overview || ['admin-results', 'admin-final-ids', 'admin-mock-papers'].includes(page);
+  const collection = !props.backendEnabled || overview || ['admin-results', 'admin-final-ids', 'admin-mock-papers'].includes(page);
   useEffect(() => {
     if (collection) return;
     const controller = new AbortController();

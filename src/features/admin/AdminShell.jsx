@@ -113,7 +113,7 @@ export function HomePage({ navigate, persona, applications }) {
   );
 }
 
-export function AdminLoginPage({ authProfile, authChecked, backendEnabled, onSignIn, onSignOut }) {
+export function AdminLoginPage({ preview = false, authProfile, authChecked, backendEnabled, onSignIn, onSignOut }) {
   const isUnauthorized = authProfile && !authProfile.isAdmin;
   return (
     <main className="admin-login-page">
@@ -124,7 +124,11 @@ export function AdminLoginPage({ authProfile, authChecked, backendEnabled, onSig
         <img className="admin-login-guide" src={guide} alt="" />
         <h1 id="admin-login-title">เข้าสู่ระบบผู้ดูแลระบบ</h1>
         <p className="admin-login-description">ใช้บัญชี Google ของเจ้าหน้าที่</p>
-        {!backendEnabled ? (
+        {preview ? (
+          <button className="admin-login-button" type="button" onClick={onSignIn}>
+            เปิดตัวอย่างสำหรับตรวจข้อความ <Icon name="arrow" size={17} />
+          </button>
+        ) : !backendEnabled ? (
           <div className="admin-login-message admin-login-message-error" role="alert">ระบบเข้าสู่ระบบยังไม่พร้อมใช้งาน</div>
         ) : !authChecked ? (
           <div className="admin-login-message" role="status"><span className="admin-login-spinner" />กำลังตรวจสอบข้อมูลบัญชี…</div>
