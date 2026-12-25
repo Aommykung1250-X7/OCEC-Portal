@@ -482,3 +482,28 @@
     display: none;
   }
 }
+
+.admin-design dialog.dialog:has(> .dialog-inner > .oc-templates) {
+  width: min(540px, 94vw);
+}
+.admin-design .oc-templates {
+  overflow-wrap: anywhere;
+  & ol {
+    list-style: decimal;
+    margin: 0;
+    padding: 10px 16px 10px 36px;
+    background: #f5f8fe;
+    border-radius: 12px;
+    max-height: 38dvh;
+    overflow: auto;
+  }
+  & .oc-template-item {
+    display: grid;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--edge-line);
+    border-radius: 14px;
+  }
+  & summary { cursor: pointer; color: #526889; }
+  & .oc-remove { color: #b92a43; margin-left: auto; }
+}

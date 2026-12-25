@@ -55,3 +55,16 @@ for (const kind of ['mock','papers']) {
     assert.throws(() => deliveryLayout(kind, ['custom']), /Unexpected/);
   });
 }
+
+test('combined-name past-paper layout inserts C without moving the delivery status or losing the hidden ID', () => {
+  const header = ['วันที่', 'ชื่อ', 'ระดับชั้น', 'ข้อสอบเก่า', 'อีเมล', 'เบอร์โทร', 'สถานะ', 'หมายเหตุ', 'Delivery ID'];
+  const layout = deliveryLayout('papers', header);
+  assert.equal(layout.idColumn, 'I');
+  const ops = migrateDeliveryTab('papers', 1, layout.legacy, [{ rowIndex: 1, first: 'Ann May', last: 'Van Lee' }]);
+  assert.equal(ops[0].insertDimension.range.startIndex, 2);
+  assert.deepEqual(values(ops[1].updateCells.rows[0]), ['Ann May', 'Van Lee']);
+  assert.equal(ops.some(op => op.moveDimension), false);
+  const upgraded = values(ops.at(-1).updateCells.rows[0]);
+  assert.deepEqual(upgraded, [...header.slice(0, 2), 'นามสกุล', ...header.slice(2)]);
+  assert.equal(deliveryLayout('papers', upgraded).idColumn, 'J');
+});

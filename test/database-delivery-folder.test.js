@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { seed } from '../server/seed.js';
+import { getPool } from '../server/db.js';
+import { addFilteredApplicationsToMockSheet } from '../server/googleWorkspace.js';
+import { createReviewFixture, closeFixtures } from './e2e/fixtures.js';
+import { installMockGoogleWorkspace } from './e2e/google-workspace-mock.js';
+
+test('Mock and Past Papers share a Drive folder and repair combined names without duplicating rows', {
+  skip: !process.env.TEST_DATABASE_URL && 'Use npm run test:db',
+}, async t => {
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.pathname.includes('test'));
+  assert.equal(process.env.TEST_DATABASE_URL, process.env.DATABASE_URL);
+  const original = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = original;
+    await closeFixtures();
+    await getPool().end();
+  });
+  await seed();
+  await installMockGoogleWorkspace();
+  const fixture = await createReviewFixture();
+  await getPool().query("INSERT INTO application_past_papers(application_id,past_paper_id,price_satang,snapshot) VALUES($1,'bbb-2024',25000,'{}')", [fixture.id]);
+  const folders = [];
+  const books = new Map();
+  const moves = [];
+  const mockFetch = globalThis.fetch;
+  const values = row => row.values.map(c => c.userEnteredValue.stringValue);
+  globalThis.fetch = async (url, options = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/drive/v3/files') {
+      if (options.method === 'POST') {
+        const folder = { ...JSON.parse(options.body), id: 'delivery-folder' };
+        folders.push(folder);
+        return Response.json(folder);
+      }
+      assert.match(searchParams.get('q'), /name='Mock & Past-Paper'.*'mock-root' in parents/);
+      return Response.json({ files: folders });
+    }
+    if (pathname === '/v4/spreadsheets') {
+      const definition = JSON.parse(options.body);
+      const id = definition.properties.title;
+      assert.ok(!books.has(id));
+      books.set(id, { parents: ['root'], header: values(definition.sheets[0].data[0].rowData[0]), rows: [] });
+      return Response.json({ spreadsheetId: id, spreadsheetUrl: 'https://example.test/' + id });
+    }
+    const id = decodeURIComponent(pathname.split('/')[pathname.startsWith('/drive/') ? 4 : 3]?.split(':')[0] || '');
+    const book = books.get(id);
+    if (!book) return mockFetch(url, options);
+    if (pathname.includes('/drive/v3/files/')) {
+      if (options.method === 'PATCH') {
+        assert.deepEqual(JSON.parse(options.body), {});
+        assert.equal(searchParams.get('removeParents'), book.parents[0]);
+        book.parents = [searchParams.get('addParents')];
+        moves.push(id);
+      }
+      return Response.json({ id, parents: book.parents });
+    }
+    if (pathname.endsWith('values:batchGet')) {
+      return Response.json({ valueRanges: searchParams.getAll('ranges').map(range => {
+        const rows = range.startsWith("'HEAT'") ? book.rows : [];
+        if (range.endsWith('!1:1')) return { values: [book.header] };
+        if (range.endsWith('!B2:C')) return { values: rows.map(row => row.slice(1, 3)) };
+        return { values: [['Delivery ID'], ...rows.map(row => [row.at(-1)])] };
+      }) });
+    }
+    if (pathname.endsWith(':batchUpdate')) {
+      for (const op of JSON.parse(options.body).requests) {
+        if (op.appendCells) book.rows.push(...op.appendCells.rows.map(values));
+        else {
+          const { start, rows } = op.updateCells;
+          book.rows[start.rowIndex - 1].splice(start.columnIndex, 2, ...values(rows[0]));
+        }
+      }
+      return Response.json({});
+    }
+    throw Error('Unexpected request ' + pathname);
+  };
+  const sync = kind => addFilteredApplicationsToMockSheet({
+    kind, year: '2569', search: fixture.name, startDate: '2020-01-01', endDate: '2099-01-01',
+  });
+  const results = await Promise.all([sync('mock'), sync('papers')]);
+  assert.deepEqual(results.map(r => r.inserted), [1, 1]);
+  assert.deepEqual(folders.map(f => [f.name, f.parents]), [['Mock & Past-Paper', ['mock-root']]]);
+  assert.equal(books.get('BBB - Mock 2026').rows[0][1], fixture.name);
+  const paper = books.get('BBB - Past Papers 2026');
+  assert.deepEqual(paper.rows[0].slice(1, 3), [fixture.firstName, 'Student']);
+  for (const book of books.values()) assert.deepEqual(book.parents, ['delivery-folder']);
+  paper.parents = ['mock-sheet-root'];
+  const row = paper.rows[0];
+  row[1] = fixture.name;
+  row[2] = '';
+  row[7] = 'ส่งแล้ว';
+  row[8] = 'เก็บไว้';
+  assert.equal((await sync('papers')).skipped, 1);
+  assert.deepEqual(row.slice(1, 3), [fixture.firstName, 'Student']);
+  assert.deepEqual(row.slice(7, 9), ['ส่งแล้ว', 'เก็บไว้']);
+  assert.deepEqual(paper.parents, ['delivery-folder']);
+  assert.equal((await sync('papers')).skipped, 1);
+  row[1] = 'Manual correction';
+  row[2] = '';
+  assert.equal((await sync('papers')).skipped, 1);
+  assert.deepEqual(row.slice(1, 3), ['Manual correction', '']);
+  assert.equal(moves.length, 3);
+  assert.equal(paper.rows.length, 1);
+});

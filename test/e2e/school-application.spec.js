@@ -484,10 +484,14 @@ test('downloaded group template imports without address or center and keeps lead
     if (i === 1) await page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า').check();
     if (i < 2) await nextApplicationStep(page);
   }
+  // Autosave can persist the second member before the final member's changes.
+  const center = await page.locator('.competition-center-field select').inputValue();
+  expect(center).not.toBe('');
   await expect.poll(async () => {
     const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
-    return draft?.snapshot.schoolBatch.applicants[1]?.declinedPapers;
-  }).toBe(true);
+    const members = draft?.snapshot?.schoolBatch?.applicants;
+    return [members?.[1]?.declinedPapers, members?.[2]?.address1, members?.[2]?.centersByCompetition?.hkiso];
+  }).toEqual([true, '12 Example', center]);
   await page.reload();
   await tabs.nth(1).click();
   await expect(page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า')).toBeChecked();

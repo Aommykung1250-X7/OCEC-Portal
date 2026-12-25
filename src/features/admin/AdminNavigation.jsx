@@ -1,13 +1,12 @@
 import { createContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Bell, BookMarked, BookOpen, CalendarDays, ChevronDown, ChevronRight, ClipboardList,
+  Bell, BookMarked, BookOpen, CalendarDays, ChevronDown, ClipboardList,
   Clock3, Command, FileDown, FileUp, LayoutDashboard, LogOut, Menu, PanelLeft,
   RefreshCw, Search, Settings, WalletCards, X,
 } from 'lucide-react';
 import { Icon, ProfileAvatar } from '../../components/ui/index.jsx';
 import { formatGregorianCompetitionYear } from '../../competitionDisplay.js';
 import { routeUrlFor } from '../../routes.js';
-import bear from '../../public-theme/assets/guide.webp';
 import { Dialog } from './AdminRecords.jsx';
 import { clearFilters, examLogo, reviewStatus } from './adminReport.js';
 
@@ -35,7 +34,6 @@ function Navigation(props) {
     toggle,
     openList,
     pending,
-    help,
     download,
   } = props;
   const [reports, setReports] = useState(false);
@@ -138,14 +136,6 @@ function Navigation(props) {
             <span>ส่งออกรายงาน</span>
           </button>
         </nav>
-        <div className="side-bottom">
-          <div className="cloud"><img src={bear} alt="" /></div>
-          <button className="guide" aria-label="คู่มือการใช้งาน" onClick={help}>
-            <BookOpen size={19} />
-            <span>คู่มือการใช้งาน</span>
-            <ChevronRight size={16} />
-          </button>
-        </div>
       </aside>
     </>
   );
@@ -379,7 +369,7 @@ export function AdminShell(props) {
         <div className={style}>
           <Navigation
             {...props}
-            {...{ pending, expanded, openList, help, download, drawerOrigin, report }}
+            {...{ pending, expanded, openList, download, drawerOrigin, report }}
             toggle={() => setExpanded(!expanded)}
           />
           <Header

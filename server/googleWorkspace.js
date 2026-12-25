@@ -25,6 +25,7 @@ const FOLDER_NAMES = {
   slips: 'Payment Slips',
   photos: 'Certificate Photos',
   sheets: 'Exam Sheets',
+  deliveries: 'Mock & Past-Paper',
 };
 const SHEET_HEADERS = APPLICATION_HEADERS;
 
@@ -1077,23 +1078,30 @@ export async function syncGoogleWorkspaceSheets() {
   return { ...counters, processed: rows.length };
 }
 
+async function ensureDeliveryFolder() {
+  // Mock and past-paper syncs have separate year locks but share one Drive folder.
+  return withDriveFolderLock('google-drive-root-folders-initialization', null, false, async client => {
+    const connection = await getConnection(client);
+    const rootId = connection?.drive_root_folder_id || (await initializeGoogleDriveFoldersUnlocked(connection, client)).root.id;
+    return ensureDriveFolder(rootId, FOLDER_NAMES.deliveries, null, client);
+  });
+}
+
 async function deliveryBook(year, kind, row) {
   const db = getPool();
   const key = [year, row.competition_id, kind];
   const existing = await db.query('SELECT * FROM delivery_workbooks WHERE academic_year=$1 AND competition_id=$2 AND kind=$3', key);
   if (existing.rowCount) return existing.rows[0];
-  const folders = await initializeGoogleDriveFolders();
   const definition = deliveryWorkbook(year, row.exam, kind);
   const created = await googleRequest(`${SHEETS_API}/spreadsheets?fields=spreadsheetId,spreadsheetUrl,sheets.properties`, {
     method: 'POST', body: JSON.stringify(definition),
   });
   const tabs = Object.fromEntries(definition.sheets.map(({ properties }) => [properties.title, properties.sheetId]));
-  await moveSpreadsheetToFolder(created.spreadsheetId, folders.sheets.id, googleRequest);
   return (await db.query(`INSERT INTO delivery_workbooks(academic_year, competition_id, kind, drive_file_id, spreadsheet_url, tabs)
     VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [...key, created.spreadsheetId, created.spreadsheetUrl, tabs])).rows[0];
 }
 
-async function appendDeliveries(year, kind, group) {
+async function appendDeliveries(year, kind, group, folderId) {
   const first = group[0];
   const legacyIds = new Set();
   let legacyUrl;
@@ -1108,6 +1116,7 @@ async function appendDeliveries(year, kind, group) {
     }
   }
   const book = await deliveryBook(year, kind, first);
+  await moveSpreadsheetToFolder(book.drive_file_id, folderId, googleRequest);
   const base = `${SHEETS_API}/spreadsheets/${encodeURIComponent(book.drive_file_id)}`;
   const tabNames = Object.keys(book.tabs);
   async function readRanges(ranges) {
@@ -1123,6 +1132,13 @@ async function appendDeliveries(year, kind, group) {
     const col = layouts[i].idColumn;
     return `'${name}'!${col}1:${col}`;
   }));
+  // Read names alongside IDs only for tabs containing past-paper deliveries.
+  const paperTabs = tabNames.filter((_, i) => kind === 'papers' && ids[i].length > 1);
+  const namesByTab = new Map();
+  if (paperTabs.length) {
+    const ranges = await readRanges(paperTabs.map(tab => `'${tab}'!B2:C`));
+    paperTabs.forEach((tab, i) => namesByTab.set(tab, ranges[i]));
+  }
   const seen = new Set(legacyIds);
   const results = [];
   const requests = [];
@@ -1130,18 +1146,26 @@ async function appendDeliveries(year, kind, group) {
     if (ids[i][0]?.[0] !== 'Delivery ID') throw new Error('Delivery ID column missing');
     const keys = ids[i].slice(1).map(([id]) => id);
     for (const key of keys) if (key) seen.add(key);
-    if (!layouts[i].legacy) continue;
+    if (!layouts[i].legacy && !namesByTab.has(name)) continue;
     const names = [];
     if (kind === 'papers' && keys.length) {
-      const [original] = await readRanges([`'${name}'!B2:B`]);
+      const original = namesByTab.get(name);
+      const candidates = keys.flatMap((key, index) => {
+        const [given, surname] = original[index] || [];
+        if (!given || (!layouts[i].legacy && surname)) return [];
+        const id = String(key || '').split(':')[0];
+        if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
+        return [{ id, index, given: String(given).trim().replace(/\s+/g, ' ') }];
+      });
+      if (!layouts[i].legacy && !candidates.length) continue;
       const applicants = await getPool().query(`SELECT a.id, concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,'')) AS first,
         ap.last_name_en AS last FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=ANY($1::uuid[])`,
-        [[...new Set(keys.map(key => key?.split(':')[0]).filter(id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))]]);
+        [[...new Set(candidates.map(row => row.id))]]);
       const byId = new Map(applicants.rows.map(row => [row.id, row]));
-      keys.forEach((key, index) => {
-        const applicant = byId.get(key?.split(':')[0]);
-        // Leave handwritten names intact when they no longer match the application.
-        if (applicant && original[index]?.[0] === applicant.first + ' ' + applicant.last) {
+      candidates.forEach(({ id, index, given }) => {
+        const applicant = byId.get(id);
+        // Split only exact matches. Never guess a surname from a handwritten or multi-word name.
+        if (applicant && given === applicant.first + ' ' + applicant.last) {
           names.push({ rowIndex: index + 1, first: applicant.first, last: applicant.last });
         }
       });
@@ -1174,9 +1198,10 @@ export async function addFilteredApplicationsToMockSheet(filters, actorId = null
   if (selected.some(row => !row.competition_id || !row.exam)) throw Object.assign(new Error('พบข้อสอบที่ไม่ระบุรายการสอบ กรุณาตรวจสอบก่อนซิงค์'), { statusCode: 400 });
   return withSheetYearLock(`delivery-${kind}-${year}`, async () => {
     const results = [];
+    const folder = selected.length ? await ensureDeliveryFolder() : null;
     for (const group of Map.groupBy(selected, row => row.competition_id).values()) {
       try {
-        results.push(...await appendDeliveries(year, kind, group));
+        results.push(...await appendDeliveries(year, kind, group, folder.id));
       } catch (error) {
         console.error('Delivery sync failed', error.message);
         results.push({ competition: group[0].exam, selected: group.length, failed: true });

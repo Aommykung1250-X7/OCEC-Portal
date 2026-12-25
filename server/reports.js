@@ -1,5 +1,5 @@
 import writeExcelFile from 'write-excel-file/node';
-import { fields } from '../shared/reportFields.js';
+import { fields, presets } from '../shared/reportFields.js';
 import { reportRow, matches, clearFilters, states } from '../shared/adminRows.js';
 import { listAllApplications } from './applications.js';
 import { getPool } from './db.js';
@@ -206,18 +206,42 @@ export function registerReports(app, guards) {
       LEFT JOIN users u ON u.id=e.actor_id ORDER BY e.id DESC LIMIT 50`);
     return { templates: templates.rows.map((r) => r.settings), history: history.rows };
   });
-  app.post('/api/admin/reports/template', guards, async (req) => {
-    const { name, columns, mode, format, split, awardsOnly, filters = {} } = validateReport(req.body);
-    await getPool().query(
-      `INSERT INTO report_templates(owner_id,name,settings) VALUES($1,$2,$3)
-      ON CONFLICT(owner_id,name) DO UPDATE SET settings=excluded.settings`,
-      [
-        req.user.id,
-        name,
-        { name, columns, mode, format, split, awardsOnly, round: filters.round, status: filters.status },
-      ],
-    );
-    return { saved: true };
+  const path = '/api/admin/reports/templates';
+  const conflict = (reply) => reply.code(409).send({ error: 'รูปแบบนี้ถูกแก้ไขหรือลบแล้ว กรุณาเปิดรายการใหม่อีกครั้ง' });
+  function validateRevision(req) {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id) ||
+        !Number.isInteger(req.body?.revision) || req.body.revision < 1) throw bad('ข้อมูลรูปแบบไม่ถูกต้อง');
+  }
+  app.get(path, guards, async () => {
+    const { rows } = await getPool().query('SELECT id, name, columns, revision FROM shared_report_templates ORDER BY name');
+    return { templates: rows };
+  });
+  async function saveTemplate(req, reply) {
+    const id = req.params.id;
+    if (id) validateRevision(req);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const columns = req.body?.columns;
+    if (!name || name.length > 70 || Object.hasOwn(presets, name) || name === 'กำหนดเอง')
+      throw bad('กรุณาใช้ชื่อรูปแบบใหม่ที่ไม่ซ้ำกับรูปแบบมาตรฐาน');
+    validateReport({ name, columns, mode: 'item', format: 'xlsx' });
+    try {
+      const { rows } = id
+        ? await getPool().query(
+            'UPDATE shared_report_templates SET name=$1, columns=$2, revision=revision+1 WHERE id=$3 AND revision=$4 RETURNING *',
+            [name, columns, id, req.body.revision])
+        : await getPool().query('INSERT INTO shared_report_templates(name, columns) VALUES ($1,$2) RETURNING *', [name, columns]);
+      return rows[0] || conflict(reply);
+    } catch (error) {
+      if (error.code === '23505') return reply.code(409).send({ error: 'ทีมมีรูปแบบชื่อนี้แล้ว กรุณาใช้ชื่ออื่น' });
+      throw error;
+    }
+  }
+  app.post(path, guards, saveTemplate);
+  app.put(path + '/:id', guards, saveTemplate);
+  app.delete(path + '/:id', guards, async (req, reply) => {
+    validateRevision(req);
+    const { rowCount } = await getPool().query('DELETE FROM shared_report_templates WHERE id=$1 AND revision=$2', [req.params.id, req.body.revision]);
+    return rowCount ? { deleted: true } : conflict(reply);
   });
   app.post('/api/admin/reports/:action', guards, async (req, reply) => {
     const options = validateReport(req.body);

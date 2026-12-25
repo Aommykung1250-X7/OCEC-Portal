@@ -19,6 +19,10 @@ export function deliveryLayout(kind, headers) {
     ...(kind === 'papers' ? ['ข้อสอบเก่า', 'ราคา (บาท)'] : []), 'หมายเหตุ'];
   const matches = expected => expected.every((label, i) => headers?.[i] === label);
   if (matches(current)) return { idColumn: String.fromCharCode(64 + current.length) };
+  if (kind === 'papers') {
+    const combined = current.filter(label => label !== 'นามสกุล');
+    if (matches(combined)) return { idColumn: 'I', legacy: combined };
+  }
   if (matches(legacy)) return { idColumn: 'H', legacy };
   throw new Error('Unexpected delivery sheet headers');
 }
@@ -27,17 +31,18 @@ export function deliveryLayout(kind, headers) {
 // Keep obsolete columns hidden after the ID for recovery. Never rebuild or sort existing rows.
 export function migrateDeliveryTab(kind, sheetId, legacy, names = []) {
   const requests = [];
-  const columns = [...legacy];
   const range = (startIndex, endIndex = startIndex + 1) => ({ sheetId, dimension: 'COLUMNS', startIndex, endIndex });
-  columns[0] = 'วันที่';
   if (kind === 'papers') {
-    requests.push({ insertDimension: { range: range(2), inheritFromBefore: true } });
-    columns.splice(2, 0, 'นามสกุล');
+    if (legacy) requests.push({ insertDimension: { range: range(2), inheritFromBefore: true } });
     for (const { rowIndex, first, last } of names) {
       requests.push({ updateCells: { start: { sheetId, rowIndex, columnIndex: 1 },
         rows: [{ values: [textCell(first), textCell(last)] }], fields: 'userEnteredValue' } });
     }
   }
+  if (!legacy) return requests;
+  const columns = [...legacy];
+  columns[0] = 'วันที่';
+  if (kind === 'papers') columns.splice(2, 0, 'นามสกุล');
   const headers = layouts[kind];
   headers.forEach((label, i) => {
     const source = columns.indexOf(label);
@@ -47,7 +52,7 @@ export function migrateDeliveryTab(kind, sheetId, legacy, names = []) {
     }
     requests.push({ updateDimensionProperties: { range: range(i), properties: columnProperties(label), fields: 'pixelSize,hiddenByUser' } });
   });
-  requests.push({ updateDimensionProperties: { range: range(headers.length, columns.length),
+  if (columns.length > headers.length) requests.push({ updateDimensionProperties: { range: range(headers.length, columns.length),
     properties: { hiddenByUser: true }, fields: 'hiddenByUser' } });
   requests.push({ updateCells: { start: { sheetId, rowIndex: 0, columnIndex: 0 },
     rows: [{ values: headers.map(textCell) }], fields: 'userEnteredValue' } });
