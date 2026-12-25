@@ -9,7 +9,7 @@ export function CompetitionCardTitle({ competition, exam }) {
     <span className="competition-card-title">
       <strong>{title}</strong>
       {name !== short ? <small className="competition-card-full-name">{name}</small> : null}
-      <small className="competition-session"><Icon name="clock" size={12} />สอบ {formatExamSession(exam)}</small>
+      <small className="competition-session"><Icon name="clock" size={12} className="max-sm:hidden" />สอบ {formatExamSession(exam)}</small>
     </span>
   );
 }

@@ -117,7 +117,8 @@ test('legacy Base64 draft opens and converts its photo on the next save', async 
   const stored = response.request().postDataJSON().snapshot.schoolBatch.applicants[0].certificatePhoto;
   expect(stored).toEqual({ uploadId: expect.any(String), fileName: 'legacy.png', mimeType: 'image/png' });
   await expect(photoPreview).toHaveAttribute('src', new RegExp(stored.uploadId));
-  await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'browser-photo.png', mimeType: 'image/png', buffer: png });
+  await page.getByRole('button', { name: 'แก้ไขข้อมูลผู้สมัคร', exact: true }).first().click();
+  await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ name: 'browser-photo.png', mimeType: 'image/png', buffer: png });
   await expect(page.getByText('browser-photo.png', { exact: true })).toBeVisible();
   await expect(photoPreview).toHaveAttribute('src', /\/photos\//);
 });

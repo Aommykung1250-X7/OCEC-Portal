@@ -64,7 +64,7 @@ export function formatExamTime(exam) {
 
 export function formatExamSession(exam) {
   if (!exam) return "ยังไม่กำหนดวันสอบ";
-  return `${formatThaiDate(exam.examDate)} · ${formatExamTime(exam)}`;
+  return `${formatThaiDate(exam.examDate)} · ${formatExamTime(exam).replace(" น.", "\u00a0น.")}`;
 }
 
 export function groupPastPaperCatalog(catalog, options = {}) {

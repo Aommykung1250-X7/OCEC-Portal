@@ -215,6 +215,8 @@
 
 .pc-form-theme:has(.application-form-heading) {
   .form-zone { border: none; margin: 0; padding: 0; }
+  .school-batch-form > .form-zone + .form-zone { margin-top: clamp(28px, 4vw, 44px); }
+  .school-breakdown-row details[open] > summary { margin-bottom: 14px; }
   .form-progress { margin-bottom: 22px; padding-bottom: 18px; }
   .form-progress strong, .form-zone-payment > h2 {
     font: 750 clamp(20px, 2vw, 25px)/1.4 var(--pc-font);
@@ -270,6 +272,9 @@
   }
   .gender-options label:last-child { flex: 1.6 0 138px; }
   .gender-options input { flex-shrink: 0; }
+  .decline-papers { border: 1px solid #87a9de; background: #f5f9ff; color: var(--ink); }
+  .decline-papers:has(:checked) { border-color: var(--action); background: #eaf3ff; color: var(--action); }
+  .decline-papers:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
   .gender-options label:has(:checked), .confirm-check:has(:checked) { background: #f0f6ff; border-color: var(--action); color: var(--action); }
   input[type=radio], input[type=checkbox] { accent-color: var(--action); scroll-margin-block: 104px; }
   .gender-options input, .confirm-check input { width: 18px; height: 18px; }
@@ -454,3 +459,42 @@
   font-size: 13px;
 }
 :is(.pc-edit-form, .admin-edit-person-grid) .field:has([aria-invalid="true"]) .field-hint { color: #b91c1c; }
+
+@media (max-width: 639px) {
+  .school-batch-form .member-edit-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 6px;
+  }
+  .school-batch-form .form-zone-payment .member-edit-actions .button {
+    font-size: 12px;
+    min-width: 0;
+    padding: 8px 2px;
+    border: 1px solid #c7daf7;
+    border-radius: 10px;
+    background: #f5f9ff;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .school-batch-form .member-edit-actions .button > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+  .school-batch-form .member-exam-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .member-exam-line > div { display: contents; }
+  .member-exam-line > strong { grid-column: 2; grid-row: 1; }
+  .member-exam-line small { grid-column: 1 / -1; }
+  .registration-form .registration-slip .file-select-label,
+  .registration-form .competition-session .ocec-icon { display: none; }
+  .registration-form .registration-slip .file-drop-copy strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

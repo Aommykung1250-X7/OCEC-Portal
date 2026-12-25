@@ -262,7 +262,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, tex
 .public-page-main .exam-choice-copy small, .public-page-main .competition-select small, .public-page-main .mode-option span small { color: #666873; }
 .public-page-main .competition-fee, .public-page-main .live-total-highlight > strong { color: #a4488a; }
 .public-page-main .address-subzone, .public-page-main .side-note { border: 0; border-radius: 24px; background: linear-gradient(145deg,#f6f7fa,#fff); }
-.public-page-main .payment-total-grid > div { border: 0; border-radius: 20px; background: #f1f3f6; }
+.public-page-main .payment-total-grid:where(:not([data-group-totals-summary])) > div { border: 0; border-radius: 20px; background: #f1f3f6; }
 .public-page-main .payment-total-grand { background: linear-gradient(135deg,#fff0d9,#fff0fa); }
 .public-page-main .live-total-highlight { border: 0; border-radius: 18px; background: #fff0fa; }
 .public-page-main .bank-payment-card { border: 0; border-radius: 24px; }

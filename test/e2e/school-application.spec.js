@@ -233,6 +233,12 @@ test('school application keeps applicant changes across steps and submits the re
 
   const applicantTabs = page.locator('.school-applicant-tab');
   await expect(applicantTabs).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: /Student Photo/ })).toBeVisible();
+  const zones = page.locator('.school-batch-form > .form-zone');
+  await expect(zones).toHaveCount(4);
+  for (const zone of (await zones.all()).slice(1)) {
+    expect(await zone.evaluate(el => parseFloat(getComputedStyle(el).marginTop))).toBeGreaterThanOrEqual(28);
+  }
   await fillApplicationStudent(page, 'Ada');
   await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).first().click();
   await expect(applicantTabs).toHaveCount(2);
@@ -262,6 +268,10 @@ test('school application keeps applicant changes across steps and submits the re
   await page.locator('.past-paper-option input').check();
   await expect(page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า')).not.toBeChecked();
   await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
+  const rows = page.locator('[data-group-totals-summary] > div:not(.payment-total-grand)');
+  await expect(rows).toHaveCount(5);
+  for (const row of await rows.all()) await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('.school-breakdown-row details[open] > summary').first()).toHaveCSS('margin-bottom', '14px');
   await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -302,20 +312,23 @@ test('school application keeps applicant changes across steps and submits the re
   await page.getByRole('button', { name: 'ลบใบสมัครของผู้เข้าสอบคนที่ 2' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'ลบผู้เข้าสอบ' }).click();
   await expect(applicantTabs).toHaveCount(1);
-  await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
-  const slip = page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร');
   const receipt = {
     name: 'school-receipt.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
   };
-  await slip.setInputFiles(receipt);
-  await page.getByLabel('รูปสำหรับเกียรติบัตร').setInputFiles({ ...receipt, name: 'school-portrait.png' });
+  await expect(page.getByText('ใช้สำหรับ ออก Template แสดงความยินดี')).toBeVisible();
+  await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ ...receipt, name: 'school-portrait.png' });
   await expect(page.getByText('school-portrait.png')).toBeVisible();
   await expect.poll(async () => {
     const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
     return draft?.snapshot?.schoolBatch?.applicants?.[0]?.certificatePhoto?.fileName;
   }).toBe('school-portrait.png');
+  await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
+  const slip = page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร');
+  await expect(page.locator('.student-photo-form')).toHaveCount(0);
+  await slip.setInputFiles(receipt);
+  await expect.poll(async () => (await (await page.request.get('/api/registration-drafts/heat%3A2569')).json()).draft?.snapshot?.step).toBe(4);
   await page.reload();
   await expect(page.locator('.applicant-review-details')).toContainText('Ada Applicant');
   await expect(page.getByText('school-portrait.png')).toBeVisible();

@@ -141,7 +141,7 @@ test('individual application shows one poster before selected Paper-Based center
   await firstCard.locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
   await expect(firstCard.locator('.competition-center-field')).toBeVisible();
-  await expect(poster.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toBeVisible();
+  await expect(poster.getByRole('img', { name: 'สถานที่สอบ Paper-Based ทั่วประเทศไทย' })).toBeVisible();
   await expect(poster.getByRole('img')).toHaveAttribute('src', '/paper-based-centers-poster.png');
 
   const posterPrecedesCenter = await page.evaluate(() => {
@@ -154,8 +154,8 @@ test('individual application shows one poster before selected Paper-Based center
   await page.locator('.competition-card').nth(1).locator('.competition-select input').check();
   await expect(poster).toHaveCount(1);
 
-  await poster.getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' }).click();
-  const viewer = page.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' });
+  await poster.getByRole('button', { name: 'ขยายดูสถานที่สอบ' }).click();
+  const viewer = page.getByRole('dialog', { name: 'สถานที่สอบ Paper-Based' });
   await expect(viewer).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
@@ -208,10 +208,10 @@ test('mobile poster preview fits 390px and the full-size viewer works by keyboar
   expect(dimensions.imageLeft).toBeGreaterThanOrEqual(dimensions.formLeft);
   expect(dimensions.imageRight).toBeLessThanOrEqual(dimensions.formRight);
 
-  const zoomButton = preview.getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' });
+  const zoomButton = preview.getByRole('button', { name: 'ขยายดูสถานที่สอบ' });
   await zoomButton.focus();
   await page.keyboard.press('Enter');
-  const viewer = page.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' });
+  const viewer = page.getByRole('dialog', { name: 'สถานที่สอบ Paper-Based' });
   await expect(viewer).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
@@ -225,9 +225,9 @@ test('mobile poster preview fits 390px and the full-size viewer works by keyboar
     await fillApplicationStudent(touchPage);
     await nextApplicationStep(touchPage);
     await touchPage.locator('.competition-card').first().locator('.competition-select input').check();
-    const touchButton = touchPage.locator('.center-poster-preview').getByRole('button', { name: 'ขยายดูแผนที่ศูนย์สอบ' });
+    const touchButton = touchPage.locator('.center-poster-preview').getByRole('button', { name: 'ขยายดูสถานที่สอบ' });
     await touchButton.tap();
-    await expect(touchPage.getByRole('dialog', { name: 'แผนที่ศูนย์สอบ Paper-Based' })).toBeVisible();
+    await expect(touchPage.getByRole('dialog', { name: 'สถานที่สอบ Paper-Based' })).toBeVisible();
   } finally {
     await touchContext.close();
   }

@@ -155,7 +155,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await slip.or(skipPapers).first().waitFor({ state: 'attached' });
   if (await skipPapers.isVisible()) await nextApplicationStep(page);
   await slip.setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
-  await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
+  await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input[type="checkbox"]').first().check();
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
   if (process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true') {

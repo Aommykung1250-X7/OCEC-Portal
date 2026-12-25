@@ -113,7 +113,7 @@ test('applicant can complete and submit a Heat application from the migrated for
     mimeType: 'image/png',
     buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   });
-  const photo = page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true });
+  const photo = page.getByLabel('รูปนักเรียน', { exact: true });
   await expect(photo).not.toHaveAttribute('required');
   await expect(page.getByText('เลือกรูปนักเรียน', { exact: true })).toBeVisible();
   const photoBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');

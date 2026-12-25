@@ -622,7 +622,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               </div>
             ) : (
               <>
-                <label className="mb-3 flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(form.declinedPapers)} onChange={event => {
+                <label className="decline-papers mb-3 flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold"><input className="size-5 shrink-0" type="checkbox" checked={Boolean(form.declinedPapers)} onChange={event => {
                   const declinedPapers = event.target.checked;
                   setForm(current => ({ ...current, declinedPapers, pastPaperIds: [] }));
                 }} />ไม่สนใจซื้อข้อสอบเก่า</label>

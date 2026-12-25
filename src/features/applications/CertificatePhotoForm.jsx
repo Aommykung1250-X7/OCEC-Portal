@@ -65,7 +65,7 @@ export function CertificatePhotoForm({
   }
 
   const inputClass = 'min-h-11 w-full min-w-0 rounded-lg border border-ocec-border bg-white px-3 text-base text-ocec-ink focus:border-ocec-brand focus:outline-2 focus:outline-offset-2 focus:outline-ocec-brand';
-  const headingSuffix = applicantLabel ? ` · ${applicantLabel}` : '';
+
 
   return (
     <section
@@ -73,33 +73,22 @@ export function CertificatePhotoForm({
       aria-label={isFinal ? 'รูปนักเรียนและไซซ์เสื้อผู้สมัคร' : 'รูปนักเรียน (ไม่บังคับ)'}
     >
       <div className="grid gap-1">
-        <h2 className="m-0 text-base font-bold text-ocec-ink [overflow-wrap:anywhere]">
-          {isFinal ? `รูปนักเรียนและไซซ์เสื้อผู้สมัคร${headingSuffix}` : `รูปนักเรียน${headingSuffix}`}{' '}
-          {required ? <span className="required-mark">*</span> : <span className="text-xs font-medium text-ocec-muted">(ไม่บังคับ)</span>}
-        </h2>
+        {applicantLabel ? (
+          <h3 className="m-0 text-base font-bold text-ocec-ink [overflow-wrap:anywhere]">{applicantLabel}</h3>
+        ) : (
+          <h2 className="m-0 text-base font-bold text-ocec-ink [overflow-wrap:anywhere]">
+            {isFinal ? 'รูปนักเรียนและไซซ์เสื้อผู้สมัคร' : 'รูปนักเรียน'}{' '}
+            {required ? <span className="required-mark">*</span> : <span className="text-xs font-medium text-ocec-muted">(ไม่บังคับ)</span>}
+          </h2>
+        )}
         <p className="m-0 text-sm leading-relaxed text-ocec-muted">
-          {isFinal ? 'แนบรูปสำหรับเกียรติบัตรและเลือกไซซ์เสื้อก่อนส่งใบสมัคร' : 'ใช้สำหรับออกเกียรติบัตร'}
+          {isFinal ? 'แนบรูปสำหรับเกียรติบัตรและเลือกไซซ์เสื้อก่อนส่งใบสมัคร' : 'ใช้สำหรับ ออก Template แสดงความยินดี'}
         </p>
       </div>
 
       <div className={`min-w-0 rounded-xl border p-3 ${value ? 'border-ocec-border bg-ocec-background' : 'border-dashed border-ocec-accent bg-ocec-brand-soft'}`}>
         <UploadProgress progress={progress} label="รูปนักเรียน" />
-        {value ? (
-          <div className="mb-3 flex min-w-0 items-center gap-3">
-            <img
-              src={previewUrl || `data:${value.mimeType};base64,${value.dataBase64}`}
-              alt="รูปนักเรียนที่เลือก"
-              className="h-20 w-16 shrink-0 rounded-lg border border-ocec-border bg-white object-contain"
-            />
-            <div className="min-w-0">
-              <span className="flex items-center gap-1 text-sm font-semibold text-ocec-brand" role="status">
-                <Icon name="check" size={16} className="shrink-0" />
-                แนบรูปแล้ว
-              </span>
-              <span className="mt-1 block text-sm text-ocec-muted-strong [overflow-wrap:anywhere]">{value.fileName}</span>
-            </div>
-          </div>
-        ) : null}
+        {value && <StudentPhotoPreview value={value} previewUrl={previewUrl} />}
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className={`relative flex min-h-12 min-w-0 cursor-pointer items-center gap-3 rounded-lg text-sm font-semibold text-ocec-brand focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ocec-brand has-[:disabled]:cursor-wait has-[:disabled]:opacity-70 ${value ? 'border border-ocec-border bg-white px-3 hover:border-ocec-accent' : 'w-full hover:bg-ocec-background'}`}>
@@ -112,7 +101,7 @@ export function CertificatePhotoForm({
             </span>
             <input
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
-              aria-label="รูปสำหรับเกียรติบัตร"
+              aria-label={isFinal ? "รูปสำหรับเกียรติบัตร" : "รูปนักเรียน"}
               aria-invalid={errors.photo ? true : undefined}
               aria-describedby={errors.photo ? "error-photo" : value ? undefined : uploadHintId}
               type="file"
@@ -174,5 +163,25 @@ export function CertificatePhotoForm({
         <FinalShirtImages roundId={roundId} images={images} />
       ) : null}
     </section>
+  );
+}
+
+
+export function StudentPhotoPreview({ value, previewUrl }) {
+  return (
+    <div className="mb-3 flex min-w-0 items-center gap-3">
+      <img
+        src={previewUrl || `data:${value.mimeType};base64,${value.dataBase64}`}
+        alt="รูปนักเรียนที่เลือก"
+        className="h-20 w-16 shrink-0 rounded-lg border border-ocec-border bg-white object-contain"
+      />
+      <div className="min-w-0">
+        <span className="flex items-center gap-1 text-sm font-semibold text-ocec-brand" role="status">
+          <Icon name="check" size={16} className="shrink-0" />
+          แนบรูปแล้ว
+        </span>
+        <span className="mt-1 block text-sm text-ocec-muted-strong [overflow-wrap:anywhere]">{value.fileName}</span>
+      </div>
+    </div>
   );
 }
