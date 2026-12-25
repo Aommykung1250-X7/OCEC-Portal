@@ -107,6 +107,7 @@ export async function createPastPaperFixture() {
 }
 
 export async function createSchoolFinalFixture({
+  middleName = '',
   includeDecoyFinalRound = false,
   examNumber = null,
   award = '1ST AWARD',
@@ -120,15 +121,15 @@ export async function createSchoolFinalFixture({
   const suffix = randomBytes(5).toString('hex');
   const firstName = nameFixture(`Browser${suffix}`);
   const lastName = 'Student';
-  const name = `${firstName} ${lastName}`;
+  const name = [firstName, middleName, lastName].filter(Boolean).join(' ');
   const roundId = `bbb-final-browser-${suffix}`;
   const assignedExamNumber = examNumber || `0${suffix.slice(0, 7)}`;
   const coordinator = await pool.query(`INSERT INTO users(google_sub,email,display_name)
     VALUES($1,$2,'Browser Coordinator') RETURNING id`, [`coordinator-${suffix}`, `coordinator-${suffix}@example.test`]);
   const batch = await pool.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
     VALUES($1,$2,'Browser School','manual',75500,'approved') RETURNING id`, [coordinator.rows[0].id, `coordinator-${suffix}@example.test`]);
-  const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,date_of_birth,school_name,contact_email,contact_phone)
-    VALUES($1,$2,'2017-01-01','Browser School',$3,'0812345678') RETURNING id`, [firstName, lastName, `child-${suffix}@example.test`]);
+  const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,middle_name_en,date_of_birth,school_name,contact_email,contact_phone)
+    VALUES($1,$2,$4,'2017-01-01','Browser School',$3,'0812345678') RETURNING id`, [firstName, lastName, `child-${suffix}@example.test`, middleName]);
   const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang)
     VALUES($1,$2,$3,'school','approved',75500) RETURNING id`, [applicant.rows[0].id, coordinator.rows[0].id, batch.rows[0].id]);
   const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'");

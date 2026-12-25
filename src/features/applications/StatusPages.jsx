@@ -417,7 +417,7 @@ export function EditVerifyPage({ exams, competitions, catalogLoaded, application
               </Field>
               <Field className="pc-service-field" label="ชื่อ-นามสกุลภาษาอังกฤษ" required>
                 <input value={name} onChange={e => setName(e.target.value)} disabled={busy} required maxLength={255}
-                  placeholder="กรอกชื่อเต็ม รวมชื่อกลาง (ถ้ามี)" autoComplete="name" />
+                  placeholder="กรอกชื่อและนามสกุลภาษาอังกฤษตามใบสมัคร" autoComplete="name" />
               </Field>
             </div>
             {!selected && error && <p className="pc-results-error" role="alert">{error}</p>}

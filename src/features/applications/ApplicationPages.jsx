@@ -386,9 +386,6 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               <Field error={attempted && issues.firstName} className="pc-service-field" label="ชื่อจริงภาษาอังกฤษ" required>
                 <input value={form.firstName} disabled={inputsDisabled} autoComplete="given-name" onChange={field("firstName")} />
               </Field>
-              <Field error={attempted && issues.middleName} className="pc-service-field" label="ชื่อกลางภาษาอังกฤษ (ไม่บังคับ)">
-                <input value={form.middleName || ""} disabled={inputsDisabled} autoComplete="additional-name" onChange={field("middleName")} />
-              </Field>
               <Field error={attempted && issues.lastName} className="pc-service-field" label="นามสกุลภาษาอังกฤษ" required>
                 <input value={form.lastName} disabled={inputsDisabled} autoComplete="family-name" onChange={field("lastName")} />
               </Field>

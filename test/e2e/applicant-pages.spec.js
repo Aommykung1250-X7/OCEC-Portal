@@ -167,7 +167,7 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
 test('status cards, keyboard search, identity verification, grouped edit form, and save flow work in Pearl & Cobalt theme', async ({ page }) => {
   const pendingFixture = await createReviewFixture();
   const rejectedFixture = await createReviewFixture();
-  const approvedFixture = await createSchoolFinalFixture({ published: false, eligibleForFinal: false });
+  const approvedFixture = await createSchoolFinalFixture({ published: false, eligibleForFinal: false, middleName: 'Legacy' });
   await rejectApplicationFixture(rejectedFixture.id, 'หลักฐานการชำระเงินไม่ตรงกับยอดที่กำหนด');
 
   // Direct unauthenticated edit route requires verification in Pearl & Cobalt shell
@@ -235,6 +235,9 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
     await expect(page.locator('.user-edit-application-page')).toContainText(approvedFixture.name);
+    await expect(page.locator('.user-edit-form input[autocomplete="additional-name"]')).toHaveCount(0);
+    await expect(page.locator('.user-edit-form input[autocomplete="given-name"]')).toHaveValue(approvedFixture.firstName);
+    await expect(page.locator('.user-edit-form input[autocomplete="family-name"]')).toHaveValue(approvedFixture.lastName);
     await expect(page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
     await expectNoHorizontalOverflow(page);
 
@@ -260,6 +263,16 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await expect(page.getByLabel('โรงเรียน')).toHaveValue(updatedSchool);
     await expectNoHorizontalOverflow(page);
   });
+});
+
+test('admin profile hides the middle name and keeps both English name fields', async ({ page }) => {
+  const fixture = await createReviewFixture();
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/dashboard&testPersona=admin');
+  await page.goto(`/portal-admin/applications/${fixture.id}/edit`);
+  const profile = page.locator('.admin-edit-person-grid');
+  await expect(profile.locator('input[autocomplete="given-name"]')).toBeVisible();
+  await expect(profile.locator('input[autocomplete="family-name"]')).toBeVisible();
+  await expect(profile.locator('input[autocomplete="additional-name"]')).toHaveCount(0);
 });
 
 test('status lookup exposes loading, empty, and backend error states cleanly on 320px mobile', async ({ page }) => {
