@@ -13,17 +13,35 @@ test('Mock and Past Papers share a Drive folder and repair combined names withou
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.pathname.includes('test'));
   assert.equal(process.env.TEST_DATABASE_URL, process.env.DATABASE_URL);
   const original = globalThis.fetch;
+  let ownsMockConnection = false;
+  let fixture;
+  const books = new Map();
   t.after(async () => {
     globalThis.fetch = original;
+    if (ownsMockConnection) {
+      await getPool().query("DELETE FROM google_workspace_connection WHERE singleton=true AND account_email='workspace@ocec.test'");
+    }
+    if (fixture) {
+      const db = getPool();
+      await db.query('DELETE FROM delivery_workbooks WHERE drive_file_id = ANY($1::text[])', [[...books.keys()]]);
+      await db.query('DELETE FROM payment_slips WHERE id=$1', [fixture.slipId]);
+      await db.query('DELETE FROM payments WHERE id=$1', [fixture.paymentId]);
+      const { rows: [application] } = await db.query(
+        'DELETE FROM applications WHERE id=$1 RETURNING applicant_id, owner_user_id', [fixture.id]);
+      await db.query('DELETE FROM applicants WHERE id=$1', [application.applicant_id]);
+      await db.query('DELETE FROM users WHERE id=$1', [application.owner_user_id]);
+    }
     await closeFixtures();
     await getPool().end();
   });
   await seed();
+  // The combined CI suite reuses this database for other Workspace mocks.
+  assert.equal((await getPool().query('SELECT 1 FROM google_workspace_connection WHERE singleton=true')).rowCount, 0);
   await installMockGoogleWorkspace();
-  const fixture = await createReviewFixture();
+  ownsMockConnection = true;
+  fixture = await createReviewFixture();
   await getPool().query("INSERT INTO application_past_papers(application_id,past_paper_id,price_satang,snapshot) VALUES($1,'bbb-2024',25000,'{}')", [fixture.id]);
   const folders = [];
-  const books = new Map();
   const moves = [];
   const mockFetch = globalThis.fetch;
   const values = row => row.values.map(c => c.userEnteredValue.stringValue);
