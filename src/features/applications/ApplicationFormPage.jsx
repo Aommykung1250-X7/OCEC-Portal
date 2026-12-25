@@ -509,7 +509,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
         <form className="surface form-surface registration-form grid gap-0 rounded-2xl p-4 sm:p-5 xl:p-[clamp(20px,2.5vw,34px)]" onSubmit={submit} noValidate>
           {step === APPLICATION_STEPS.student ? (
           <section className="form-zone student-information mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-student">
-          <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">ชื่อ - นามสกุลใช้ในการออกเกียรติบัตรโปรดตรวจสอบก่อนส่งใบสมัคร</small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
+          <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-student">Student Information <span className="text-sm font-medium text-ocec-muted">/ ข้อมูลผู้สมัคร</span></strong><small className="text-sm leading-relaxed text-ocec-muted">ชื่อ - นามสกุล โปรดตรวจสอบก่อนส่งใบสมัคร <div className = "text-base underline text-red-600"> ใช้สำหรับการออกเกียรติบัตร </div></small></div><span className="shrink-0 text-xs text-ocec-muted"><span className="required-mark">*</span> จำเป็น</span></div>
           <div className="form-grid grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
             <ApplicationField error={errors.firstName} label="English First Name" required><input autoComplete="given-name" value={form.firstName} onChange={(event) => update("firstName", event.target.value)} placeholder="First name" required /></ApplicationField>
             <ApplicationField error={errors.lastName} label="English Last Name" required><input autoComplete="family-name" value={form.lastName} onChange={(event) => update("lastName", event.target.value)} placeholder="Last name" required /></ApplicationField>
@@ -605,7 +605,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
           ) : null}
           {step === APPLICATION_STEPS.papers && !skipPapers ? (
           <section className="form-zone mb-6 min-w-0 border-b border-ocec-border pb-7 last:mb-0 last:border-b-0 last:pb-0" aria-labelledby="zone-papers">
-            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-papers">Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า (ไม่บังคับ)</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการที่ต้องการซื้อเพิ่มเติม หรือกดถัดไปเพื่อข้ามขั้นตอนนี้ได้</small></div><span className="paper-total-chip shrink-0 rounded-full bg-ocec-brand-soft px-2 py-1 text-xs font-semibold text-ocec-brand">รวม ฿{pastPapersTotal.toLocaleString()}</span></div>
+            <div className="form-progress mb-5 flex items-start gap-3 border-b border-ocec-border pb-4"><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-base font-bold leading-snug text-ocec-brand md:text-lg" id="zone-papers">Past Papers <span className="text-sm font-medium text-ocec-muted">/ ข้อสอบเก่า (ไม่บังคับ)</span></strong><small className="text-sm leading-relaxed text-ocec-muted">เลือกรายการที่ต้องการซื้อเพิ่มเติม หรือกดถัดไปเพื่อข้ามขั้นตอนนี้ได้</small></div></div>
             {sellablePastPapers.loading ? (
               <div className="grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-5 text-center text-sm text-ocec-muted" role="status" data-past-papers-loading>
                 <strong>กำลังโหลดรายการข้อสอบเก่าที่เปิดขาย…</strong>
@@ -672,19 +672,12 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               </ApplicationReviewBlock>
               ) : null}
             </div>
-            <ApplicationPaymentTotals papers={pastPapersTotal} registration={registrationFee - guestFeesTotal} guest={isFinal ? guestFeesTotal : undefined} total={totalPayment} />
-            <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} notify={notify} />
-            <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
-            <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
-              <input type="file" {...attributes("slip")} disabled={slipUploading || isSubmitting} accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
-              <span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={slipFile?.dataUrl ? "check" : "upload"} /></span>
-              <span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{slipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : fileName || "แนบหลักฐานการชำระเงิน"}</strong>{slipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={fileName}>{fileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">รองรับ JPG, PNG หรือ PDF · ไม่เกิน 10 MB · ผู้ดูแลระบบจะเห็นหลักฐานการชำระเงินในใบสมัคร</small></span>
-              <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
-            </label>
-            {fileError && !errors.slip ? <p className="inline-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{fileError}</p> : null}
-            <UploadProgress progress={slipProgress} label="หลักฐานการชำระเงิน" />
-            {errors.slip && <p className="registration-error" role="alert" id="error-slip">{errors.slip}</p>}
-            <div className="mt-4">
+            <section className="my-8 min-w-0" aria-labelledby="zone-photo">
+              <div className="form-progress mb-5 border-b border-ocec-border pb-4">
+                <h2 id="zone-photo" className="m-0">
+                  <strong>Student Photo <span>/ รูปนักเรียน{isFinal ? "" : " (ไม่บังคับ)"}</span></strong>
+                </h2>
+              </div>
               <CertificatePhotoForm errors={errors}
                 value={certificatePhoto}
                 onChange={setCertificatePhoto}
@@ -708,7 +701,19 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                 }) : []}
                 onChangeShirtSize={isFinal ? (competitionId, shirtSize) => updateFinalSelection(competitionId, { ...finalValue(competitionId), shirtSize }) : null}
               />
-            </div>
+            </section>
+            <ApplicationPaymentTotals papers={pastPapersTotal} registration={registrationFee - guestFeesTotal} guest={isFinal ? guestFeesTotal : undefined} total={totalPayment} />
+            <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} notify={notify} />
+            <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
+            <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
+              <input type="file" {...attributes("slip")} disabled={slipUploading || isSubmitting} accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
+              <span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={slipFile?.dataUrl ? "check" : "upload"} /></span>
+              <span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{slipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : fileName || "แนบหลักฐานการชำระเงิน"}</strong>{slipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={fileName}>{fileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">รองรับ JPG, PNG หรือ PDF · ไม่เกิน 10 MB · ผู้ดูแลระบบจะเห็นหลักฐานการชำระเงินในใบสมัคร</small></span>
+              <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
+            </label>
+            {fileError && !errors.slip ? <p className="inline-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{fileError}</p> : null}
+            <UploadProgress progress={slipProgress} label="หลักฐานการชำระเงิน" />
+            {errors.slip && <p className="registration-error" role="alert" id="error-slip">{errors.slip}</p>}
             <label className="confirm-check mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" required {...attributes("confirm")} checked={form.confirmDetails} onChange={(event) => { update("confirmDetails", event.target.checked); setSelectionError(""); setPaymentError(""); }} /><span>ข้าพเจ้ารับทราบและตรวจสอบข้อมูลเรียบร้อยแล้ว และต้องการยืนยันส่งแบบฟอร์มนี้ <b className="text-red-600">*</b></span></label>
             {errors.confirm && <p className="registration-error" role="alert" id="error-confirm">{errors.confirm}</p>}
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.marketingConsent} onChange={(event) => update("marketingConsent", event.target.checked)} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการของ OCEC Thailand และรายการแข่งขัน</span></label>

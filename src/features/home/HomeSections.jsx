@@ -379,7 +379,7 @@ export function Journey() {
     <section className="flight-guide" ref={section} id="how-to-apply" aria-labelledby="how-to-apply-title">
       <div className="wrap">
         <div>
-          <h2 id="how-to-apply-title">สมัครสอบใน <span>3 ขั้นตอน</span></h2>
+          <h2 id="how-to-apply-title">3 ขั้นตอน <span>ในการสมัคร</span></h2>
           <ol>
             {steps.map(([title, text]) => <li key={title}><h3>{title}</h3><p>{text}</p></li>)}
           </ol>
@@ -415,7 +415,7 @@ export function HomeFooter() {
     <footer className="home-footer">
       <div className="home-container home-footer-inner">
         <a className="home-footer-brand" href="/">OCEC Portal</a>
-        <p className="home-footer-tagline">ยกระดับตัวคุณ ด้วย OCEC TH</p>
+        <p className="home-footer-tagline">สมัครสอบง่าย ติดตามได้ในที่เดียว</p>
         <ul className="home-footer-socials" aria-label="ติดตามข่าวสารทาง Facebook">
           {FACEBOOK_PAGES.map(([name, href]) => (
             <li key={name}>

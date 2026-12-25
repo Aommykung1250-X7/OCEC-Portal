@@ -101,6 +101,17 @@ test('central past-paper catalog, central sale settings (explicit allowlist), de
   await expect(page.locator('.past-paper-grid')).toHaveCount(0);
   await expect(page.getByText('ตรวจสอบและชำระเงิน', { exact: true })).toBeVisible();
 
+  await expect(page.locator('#zone-photo')).toContainText('Student Photo / รูปนักเรียน (ไม่บังคับ)');
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    const photo = await page.locator('section[aria-labelledby="zone-photo"]').boundingBox();
+    const totals = await page.locator('.payment-total-grid').boundingBox();
+    const slip = await page.locator('.registration-slip').boundingBox();
+    const consent = await page.locator('.confirm-check').first().boundingBox();
+    expect(totals.y - (photo.y + photo.height)).toBeGreaterThanOrEqual(20);
+    expect(consent.y).toBeGreaterThanOrEqual(slip.y + slip.height);
+  }
+
   // 4. Open /portal-admin/past-paper-sales ("ตั้งค่าการขายข้อสอบเก่า") -> select 2027 / HEAT -> enable TIMO 2026 + HKICO Cross 2025 (leave TIMO 2025 unchecked)
   await adminSignIn(page, '/portal-admin/past-paper-sales');
   const salesPage = page.locator('[data-past-paper-sales-page]');
@@ -155,6 +166,7 @@ test('central past-paper catalog, central sale settings (explicit allowlist), de
 
   const pastPaperZone = page.locator('.past-paper-grid');
   await expect(pastPaperZone).toBeVisible();
+  await expect(page.locator('.paper-total-chip')).toHaveCount(0);
   await expect(pastPaperZone).toContainText('TIMO Past Papers - 2026');
   await expect(pastPaperZone.locator('.past-paper-copy').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('small')).toHaveText(['PDF พร้อมเฉลยภาษาไทย']);
   await expect(pastPaperZone).toContainText('HKICO Cross Paper - 2025');
