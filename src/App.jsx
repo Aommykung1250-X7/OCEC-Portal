@@ -862,6 +862,8 @@ function AdminSheetsPage() {
     return () => window.clearInterval(timer);
   }, []);
   const jobs = data?.queue?.jobs || [];
+  const hasFailures = Boolean(data?.queue?.counts?.some((job) => job.status === "failed" && Number(job.count) > 0)
+    || jobs.some((job) => job.status === "failed"));
   async function retryJob(id) {
     setBusy(true);
     try {
@@ -875,19 +877,29 @@ function AdminSheetsPage() {
   const formatTime = (value) => value ? new Intl.DateTimeFormat("th-TH", { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
   return (
     <div className="page-stack">
-      <SheetDashboard data={data} refresh={refresh} enabled={BACKEND_ENABLED}/>
-      {BACKEND_ENABLED && <GoogleDriveConnectionCard />}
       {message && <div className="notice notice-amber" role="alert">{message}</div>}
-        <section className="surface sheets-activity"><div className="section-heading"><div><h2>ไฟล์ Google Sheets ที่สร้างแล้ว</h2></div></div>
+      <SheetDashboard data={data} refresh={refresh} enabled={BACKEND_ENABLED}>
+        {BACKEND_ENABLED && <div id="oc-connect"><GoogleDriveConnectionCard /></div>}
+      </SheetDashboard>
+      <details className="surface p-4">
+        <summary className="cursor-pointer font-bold text-ocec-ink">ไฟล์ที่ Google Sheet สร้างแล้ว</summary>
+        <div className="sheets-activity mt-3">
           {(data?.queue?.workbooks || []).length ? <div className="activity-list">{data.queue.workbooks.map((book) => <div className="activity-row" key={book.academic_year}><span className="activity-mark activity-ok"><Icon name="file" size={13} /></span><div><strong>{book.title === `OCEC Applications ${book.academic_year}` ? `OCEC Applications ${formatGregorianCompetitionYear(book.academic_year)}` : book.title}</strong><small>ปีการศึกษา {formatGregorianCompetitionYear(book.academic_year)} · ปรับปรุงล่าสุด {formatTime(book.updated_at)}</small></div><a href={book.spreadsheet_url} target="_blank" rel="noreferrer">เปิด Google Sheets</a></div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีไฟล์ Google Sheets</span></div>}
+        </div>
+      </details>
+      <details className="surface p-4" open={hasFailures}>
+        <summary className="cursor-pointer font-bold text-ocec-ink">
+          ประวัติการดำเนินการ
+          {hasFailures && <span className="ml-2 text-red-700">พบงานที่ต้องตรวจสอบ</span>}
+        </summary>
+        <div className="my-3 flex gap-4 flex-wrap">
+          {[['งานที่รอดำเนินการ',['pending','running']],['งานที่ต้องตรวจสอบ',['failed']]].map(([label,statuses])=>
+            <article key={label}>{label} <strong>{(data?.queue?.counts||[]).reduce((n,j)=>n+(statuses.includes(j.status)?Number(j.count):0),0)}</strong></article>)}
+        </div>
+        <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
+          {jobs.length ? <div className="activity-list recent-jobs" role="region" aria-label="รายการดำเนินการล่าสุด" tabIndex={0}>{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => { if (!job.manualReviewRequired || window.confirm("ตรวจสอบประวัติที่ปลายทางแล้วว่างานนี้ยังไม่สำเร็จและต้องการลองอีกครั้งหรือไม่")) retryJob(job.id); }}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
         </section>
-      <div className="flex gap-4 flex-wrap">
-        {[['งานที่รอดำเนินการ',['pending','running']],['งานที่ต้องตรวจสอบ',['failed']]].map(([label,statuses])=>
-          <article key={label}>{label} <strong>{(data?.queue?.counts||[]).reduce((n,j)=>n+(statuses.includes(j.status)?Number(j.count):0),0)}</strong></article>)}
-      </div>
-      <section className="surface sheets-activity"><div className="section-heading"><div><h2>รายการดำเนินการล่าสุด</h2></div></div>
-        {jobs.length ? <div className="activity-list recent-jobs" role="region" aria-label="รายการดำเนินการล่าสุด" tabIndex={0}>{jobs.map((job) => <div className={"activity-row " + (job.status === "failed" ? "activity-row-failed" : "")} key={job.id}><span className={"activity-mark " + (job.status === "completed" ? "activity-ok" : job.status === "failed" ? "activity-wait" : "")}><Icon name={job.status === "completed" ? "check" : job.status === "failed" ? "info" : "clock"} size={13} /></span><div><strong>{integrationJobLabels[job.kind] || "งานระบบ"} · {integrationJobStatusLabels[job.status] || "รอดำเนินการ"}</strong><small>{job.last_error || `สร้าง ${formatTime(job.created_at)} · ดำเนินการแล้ว ${job.attempts} ครั้ง`}</small></div>{job.status === "failed" ? <Button variant="text" disabled={busy} onClick={() => { if (!job.manualReviewRequired || window.confirm("ตรวจสอบประวัติที่ปลายทางแล้วว่างานนี้ยังไม่สำเร็จและต้องการลองอีกครั้งหรือไม่")) retryJob(job.id); }}>ดำเนินการอีกครั้ง</Button> : null}</div>)}</div> : <div className="empty-inline"><Icon name="info" /><span>ยังไม่มีรายการดำเนินการล่าสุด</span></div>}
-      </section>
+      </details>
     </div>
   );
 }

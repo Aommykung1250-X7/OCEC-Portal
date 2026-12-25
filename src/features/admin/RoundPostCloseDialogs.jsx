@@ -34,7 +34,7 @@ export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
           <p className="m-0 mt-1">เปิดให้ผู้มีสิทธิ์ทุกคนสมัครได้จนถึงวันปิดรับใหม่</p>
         </div>
         <Field label="วันปิดรับสมัครใหม่ (เวลาไทย)" required>
-          <CivilDateInput
+          <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink"
             min={today}
             value={newCloseDate}
             onChange={(date) => { setNewCloseDate(date); setError(""); }}
@@ -183,7 +183,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
           </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="วันหมดอายุ (เวลาไทย)" required>
-              <CivilDateInput value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
+              <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink" value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
             </Field>
             <Field label="เวลาหมดอายุ (เวลาไทย)" required>
               <input type="time" value={expiryTime} onChange={(event) => { const time = event.target.value; setExpiry((current) => ({ ...current, expiryTime: time })); }} required />

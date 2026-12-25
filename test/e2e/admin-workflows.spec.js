@@ -1,3 +1,4 @@
+import { selectCalendarDate } from './application-steps.js';
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -249,8 +250,8 @@ test('admin selects a submitted non-rejected Mock batch before adding it to the 
   await filters.getByLabel('รายการสอบ', { exact: true }).selectOption('BBB');
   await filters.getByLabel('ระดับชั้น', { exact: true }).selectOption('PRIMARY 1');
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  await filters.getByLabel('วันที่เริ่มต้น').fill(today);
-  await filters.getByLabel('วันที่สิ้นสุด').fill(today);
+  await selectCalendarDate(filters, /^วันที่เริ่มต้น/, today);
+  await selectCalendarDate(filters, /^วันที่สิ้นสุด/, today);
   const visibleNames = await page.locator('.admin-mock-table-wrap tbody td:nth-child(2)').allTextContents();
   const mockDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก Excel', exact: true }).click();
@@ -303,12 +304,15 @@ test('admin report filters count each paper once across exams, rounds and academ
     makeRow('two', 'school', '2569', 'FINAL', ['bbb'], ['bbb', 'bbb']),
     makeRow('three', 'school', '2568', 'HEAT', ['hkiso'], ['hkiso']),
   ];
+  for (let i = 0; i < 12; i++) {
+    applications.push({ ...makeRow('pending' + i, 'self', '2569', 'HEAT', ['bbb'], ['bbb']), status: 'pending' });
+  }
   await page.route('**/api/admin/applications', route => route.fulfill({ json: { applications } }));
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/mock-papers&testPersona=admin');
   const year = page.getByLabel('ปีการศึกษา', { exact: true });
   await year.selectOption('2569');
   const stats = page.locator('.admin-mock-stat strong');
-  await expect(stats).toHaveText(['2', '1', '1', '4']);
+  await expect(stats).toHaveText(['14', '13', '1', '4']);
   await page.getByRole('tab', { name: /รายการซื้อข้อสอบเก่า/ }).click();
   await expect(year).toHaveValue('2569');
   const groups = page.locator('.paper-totals article');
@@ -320,17 +324,46 @@ test('admin report filters count each paper once across exams, rounds and academ
     await page.setViewportSize({ width, height: 840 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+  const approved = page.getByRole('checkbox', { name: 'ซิงค์เฉพาะใบสมัครที่อนุมัติแล้ว' });
+  const frame = page.locator('[data-past-paper-buyers-table]');
+  await expect(frame.locator('tbody tr')).toHaveCount(4);
+  await approved.uncheck();
+  await expect(frame.locator('tbody tr')).toHaveCount(16);
+  await expect.poll(() => frame.evaluate(el => {
+    const top = el.getBoundingClientRect().top;
+    return [...el.querySelectorAll('tbody tr')].filter(row => row.getBoundingClientRect().bottom <= top + el.clientHeight + 1).length;
+  })).toBe(10);
+  await frame.scrollIntoViewIfNeeded();
+  await frame.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await frame.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await approved.check();
+  await expect(frame.locator('tbody tr')).toHaveCount(4);
   await page.screenshot({ path: testInfo.outputPath('paper-groups.png') });
+  await page.getByLabel('รายการสอบที่สมัคร', { exact: true }).selectOption('BBB');
+  await expect(groups.filter({ hasText: 'HKISO' })).toContainText('1 ชุด');
+  await page.getByLabel('รอบสอบที่สมัคร', { exact: true }).selectOption('FINAL');
+  const extra = page.getByRole('button', { name: /ตัวกรองเพิ่มเติม/ });
+  await expect(page.locator('[data-past-paper-filters] select:visible')).toHaveCount(2);
+  await extra.click();
   await page.getByLabel('รายการแข่งขันของข้อสอบเก่า', { exact: true }).selectOption('BBB');
-  await page.getByLabel('รอบที่สมัครสอบ', { exact: true }).selectOption('FINAL');
+  await extra.click();
+  await expect(extra).toHaveAccessibleName('ตัวกรองเพิ่มเติม (1)');
+  await extra.click();
+  await page.getByLabel('รายการแข่งขันของข้อสอบเก่า', { exact: true }).selectOption('all');
+  await extra.click();
   await expect(groups).toHaveCount(1);
   await expect(bbb).toContainText('2 ชุด');
   await expect(bbb).toContainText('฿500');
   await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(2);
   const sync = page.getByRole('button', { name: 'ซิงค์เข้า Google Sheets' });
   await expect(sync).toBeDisabled();
-  await page.getByLabel('วันที่เริ่มต้น').fill('01/01/2026');
-  await page.getByLabel('วันที่สิ้นสุด').fill('03/01/2026');
+  for (const [label, day] of [['วันที่เริ่มต้น', 1], ['วันที่สิ้นสุด', 3]]) {
+    await page.getByRole('button', { name: new RegExp(label) }).click();
+    const calendar = page.getByRole('dialog', { name: 'เลือกวันที่ (ค.ศ.)' });
+    await calendar.getByLabel('ปี ค.ศ.').selectOption('2026');
+    await calendar.getByLabel('เดือน').selectOption('0');
+    await calendar.getByRole('button', { name: day + ' มกราคม 2026', exact: true }).click();
+  }
   let sent;
   const result = { startDate: '2026-01-01', endDate: '2026-01-03', inserted: 2, skipped: 0, approvedOnly: true,
     results: [{ competition: 'BBB', tab: 'FINAL', inserted: 2, spreadsheetUrl: 'https://sheets.google.test/papers#gid=1' }] };
@@ -342,7 +375,7 @@ test('admin report filters count each paper once across exams, rounds and academ
     { id: '1', createdAt: '2026-01-04T00:00:00Z', actor: 'Admin A', result },
   ] } }));
   await sync.click();
-  expect(sent).toMatchObject({ kind: 'papers', approvedOnly: true, competition: 'BBB', round: 'FINAL', startDate: '2026-01-01', endDate: '2026-01-03' });
+  expect(sent).toMatchObject({ kind: 'papers', approvedOnly: true, registeredCompetition: 'BBB', round: 'FINAL', startDate: '2026-01-01', endDate: '2026-01-03' });
   await expect(page.locator('.delivery-history')).toContainText('Admin A');
   await expect(page.locator('.delivery-history a')).toHaveAttribute('href', 'https://sheets.google.test/papers#gid=1');
   const download = page.waitForEvent('download');
@@ -351,8 +384,8 @@ test('admin report filters count each paper once across exams, rounds and academ
   expect(sheets[0].data[0]).toHaveLength(18);
   expect(sheets[0].data.slice(1).map(row => `${row[9]} ${row[6]}`)).toEqual(['BBB FINAL', 'BBB FINAL']);
   await page.getByRole('button', { name: 'เลือกช่วงวันที่ถัดไป' }).click();
-  await expect(page.getByLabel('วันที่เริ่มต้น')).toHaveValue('04/01/2026');
-  await expect(page.getByLabel('วันที่สิ้นสุด')).toHaveValue('06/01/2026');
+  await expect(page.getByRole('button', { name: /วันที่เริ่มต้น/ })).toContainText('04/01/2026');
+  await expect(page.getByRole('button', { name: /วันที่สิ้นสุด/ })).toContainText('06/01/2026');
   await year.selectOption('2568');
   await expect(groups.filter({ hasText: 'HKISO' })).toContainText('฿250');
   await expect(page.locator('.admin-mock-table tbody tr')).toHaveCount(1);
@@ -368,6 +401,7 @@ test('admin header search has one focus ring and recent Sheets jobs scroll after
   await search.focus();
   await expect(search).toHaveCSS('outline-style', 'none');
   await expect(page.getByRole('search')).not.toHaveCSS('box-shadow', 'none');
+  await page.getByText('ประวัติการดำเนินการ', { exact: true }).click();
   const list = page.getByRole('region', { name: 'รายการดำเนินการล่าสุด' });
   await expect(list.locator('.activity-row')).toHaveCount(17);
   await list.evaluate(element => element.scrollIntoView({ block: 'center' }));

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { selectSchool, nextApplicationStep, selectBirthDate } from './application-steps.js';
+import { selectSchool, nextApplicationStep, selectBirthDate, selectCalendarDate } from './application-steps.js';
 
 const png = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -57,9 +57,13 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
   await expect(editor.getByRole('alert').first()).toBeVisible();
 
-  await editor.getByLabel('วันเปิดรับสมัคร').fill(bangkokOffsetDate(-1));
-  await editor.getByLabel('วันปิดรับสมัคร').fill(bangkokOffsetDate(10));
-  await editor.getByLabel('วันสอบ').fill(bangkokOffsetDate(20));
+  await selectCalendarDate(editor, /^วันเปิดรับสมัคร/, bangkokOffsetDate(-1));
+  await selectCalendarDate(editor, /^วันปิดรับสมัคร/, bangkokOffsetDate(10));
+  await selectCalendarDate(editor, /^วันปิดแก้ไขข้อมูลใบสมัคร/, bangkokOffsetDate(12));
+  await editor.getByRole('button', { name: /^วันปิดแก้ไขข้อมูลใบสมัคร/ }).click();
+  await editor.getByRole('button', { name: 'ล้างวันที่' }).click();
+  await expect(editor.getByRole('button', { name: /^วันปิดแก้ไขข้อมูลใบสมัคร/ })).toContainText('DD/MM/YYYY');
+  await selectCalendarDate(editor, /^วันสอบ/, bangkokOffsetDate(20));
   await editor.getByLabel('ราคา Paper-Based (บาท)').fill('755');
   await editor.getByLabel('ราคา Online Exam (บาท)').fill('655');
 
@@ -146,7 +150,11 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await page.locator('.competition-grade select').selectOption({ index: 1 });
   await page.locator('.competition-center-field select').selectOption({ index: 1 });
   await nextApplicationStep(page);
-  await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
+  const slip = page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]');
+  const skipPapers = page.getByRole('checkbox', { name: 'ไม่สนใจซื้อข้อสอบเก่า' });
+  await slip.or(skipPapers).first().waitFor({ state: 'attached' });
+  if (await skipPapers.isVisible()) await nextApplicationStep(page);
+  await slip.setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
   await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'student-photo.png', mimeType: 'image/png', buffer: png });
   await page.locator('.confirm-check input[type="checkbox"]').first().check();
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();

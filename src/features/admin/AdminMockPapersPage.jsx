@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { compareCompetitionYearsDescending, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
+import { SlidersHorizontal } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { compareCompetitionYearsDescending, formatGregorianCompetitionYear, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
 import { downloadWorkbook } from "../../excel.js";
-import { isCivilDate } from "../../examUtils.js";
+import { isCivilDate, getExamRoundType } from "../../examUtils.js";
 import { Button, CivilDateInput, Field, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { filterSelectablePastPapers, PAST_PAPER_ROUND_TYPES } from "../../../shared/pastPapers.js";
 import { AdminYearSelect } from "./AdminYearSelect.jsx";
@@ -44,14 +45,18 @@ export function AdminMockPapersPage({
   const [paperYearFilter, setPaperYearFilter] = useState("all");
   const [paperIdFilter, setPaperIdFilter] = useState("all");
   const [gradeFilter, setGradeFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("approved");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [showZeroSales, setShowZeroSales] = useState(false);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const extraFilterCount = [examFilter, paperYearFilter, paperRoundFilter, paperIdFilter, gradeFilter, sourceFilter]
+    .filter((value) => value !== "all").length + Number(showZeroSales);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [mockBusy, setMockBusy] = useState(false);
   const [mockMessage, setMockMessage] = useState("");
   const [approvedOnly, setApprovedOnly] = useState(true);
+  const statusFilter = approvedOnly ? "approved" : "active";
+  const buyersTable = useRef(null);
   const [syncResult, setSyncResult] = useState(null);
   const [historyVersion, setHistoryVersion] = useState(0);
 
@@ -127,13 +132,30 @@ export function AdminMockPapersPage({
     return [...set].sort((a, b) => a.localeCompare(b, "th"));
   }, [yearPurchaseRecords, competitionCatalog]);
 
-  const registeredCompetitionOptions = useMemo(() => {
-    const set = new Set();
-    for (const r of yearPurchaseRecords) {
-      for (const short of r.registeredCompetitionShorts) set.add(short);
+  // Include historical registrations even when their exam has left the catalog.
+  const registrationOptions = useMemo(() => {
+    const exams = new Map();
+    function add(short, round) {
+      if (!short || !round) return;
+      if (!exams.has(short)) exams.set(short, new Set());
+      exams.get(short).add(round);
     }
-    return [...set].sort((a, b) => a.localeCompare(b, "th"));
-  }, [yearPurchaseRecords]);
+    for (const exam of examCatalog) {
+      if (normalizedYearFilter !== "all" && formatGregorianCompetitionYear(exam.year) !== normalizedYearFilter) continue;
+      const competition = competitionCatalog.find((item) => item.id === exam.competitionId);
+      add(getCompetitionDisplayMeta(exam, competition).short, getExamRoundType(exam));
+    }
+    for (const record of yearPurchaseRecords) {
+      for (const short of record.registeredCompetitionShorts) add(short, record.registrationRound);
+    }
+    return exams;
+  }, [examCatalog, competitionCatalog, normalizedYearFilter, yearPurchaseRecords]);
+  const registeredCompetitionOptions = [...registrationOptions.keys()].sort((a, b) => a.localeCompare(b, "th"));
+  const registeredRounds = Object.entries(paperRoundLabels).filter(([round]) =>
+    registeredCompetitionOptions.some((short) =>
+      (registeredExamFilter === "all" || registeredExamFilter === short) && registrationOptions.get(short).has(round)
+    )
+  );
 
   const paperYearOptions = useMemo(
     () => [...new Set(yearPurchaseRecords.map((r) => r.paperYear).filter(Boolean))].sort((a, b) => Number(b) - Number(a)),
@@ -257,6 +279,8 @@ export function AdminMockPapersPage({
   );
 
   function filterReset() {
+    setMoreFiltersOpen(false);
+    setShowZeroSales(false);
     setSearch("");
     setExamFilter("all");
     setRegisteredExamFilter("all");
@@ -265,7 +289,7 @@ export function AdminMockPapersPage({
     setPaperYearFilter("all");
     setPaperIdFilter("all");
     setGradeFilter("all");
-    setStatusFilter("approved");
+    setApprovedOnly(true);
     setSourceFilter("all");
     setStartDate("");
     setEndDate("");
@@ -273,9 +297,30 @@ export function AdminMockPapersPage({
     setSyncResult(null);
   }
 
+  useLayoutEffect(() => {
+    const frame = buyersTable.current;
+    if (!frame) return;
+    frame.scrollTop = 0;
+    const table = frame.querySelector("table");
+    const rows = table.tBodies[0].rows;
+    if (rows.length <= 10) {
+      frame.style.maxHeight = "";
+      return;
+    }
+    // Wrapped names and paper titles can give each row a different height.
+    const measure = () => {
+      const height = rows[9].getBoundingClientRect().bottom - table.getBoundingClientRect().top;
+      frame.style.maxHeight = Math.ceil(height + frame.offsetHeight - frame.clientHeight) + "px";
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, [tab, paperSummary.displayRecords]);
+
   const syncCandidates = tab === "mock"
     ? applicantRows.filter(({ application }) => !approvedOnly || application.status === "confirmed")
-    : scopedPapersExcludingStatus.filter((record) => !approvedOnly || record.statusBucket === "approved");
+    : paperSummary.displayRecords;
   const syncCount = syncCandidates.length;
   const validPeriod = yearFilter !== "all" && isCivilDate(startDate) && isCivilDate(endDate) && startDate <= endDate;
 
@@ -518,97 +563,103 @@ export function AdminMockPapersPage({
                   {mockGrades.map((grade) => <option key={grade}>{grade}</option>)}
                 </select>
               </label>
-              <Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field>
-              <Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
+              <Field label="วันที่เริ่มต้น"><CivilDateInput calendarOnly className="h-9 w-full rounded-lg border border-[#d7e0ee] bg-white px-2 text-sm" value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field>
+              <Field label="วันที่สิ้นสุด"><CivilDateInput calendarOnly className="h-9 w-full rounded-lg border border-[#d7e0ee] bg-white px-2 text-sm" value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
               <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
             </div>
           ) : (
             <div className="grid gap-3 px-4 pb-3" data-past-paper-filters>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>สถานะใบสมัคร</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="สถานะใบสมัคร" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                    {Object.entries(REPORT_STATUS_LABELS).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>รายการแข่งขันของข้อสอบเก่า</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รายการแข่งขันของข้อสอบเก่า" value={examFilter} onChange={(e) => { setExamFilter(e.target.value); setPaperIdFilter("all"); }}>
-                    <option value="all">ทุกรายการข้อสอบ</option>
-                    {paperCompetitionOptions.map((exam) => <option key={exam} value={exam}>{exam}</option>)}
-                  </select>
-                </label>
-
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>รายการสอบที่ผู้สมัครสมัคร</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รายการสอบที่ผู้สมัครสมัคร" value={registeredExamFilter} onChange={(e) => setRegisteredExamFilter(e.target.value)}>
+              <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+                <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                  <span>รายการสอบที่สมัคร</span>
+                  <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รายการสอบที่สมัคร" value={registeredExamFilter} onChange={(e) => { setRegisteredExamFilter(e.target.value); setRoundFilter("all"); }}>
                     <option value="all">ทุกรายการที่สมัคร</option>
                     {registeredCompetitionOptions.map((exam) => <option key={exam} value={exam}>{exam}</option>)}
                   </select>
                 </label>
 
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>รอบที่สมัครสอบ</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รอบที่สมัครสอบ" value={roundFilter} onChange={(e) => setRoundFilter(e.target.value)}>
+                <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                  <span>รอบสอบที่สมัคร</span>
+                  <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รอบสอบที่สมัคร" value={roundFilter} onChange={(e) => setRoundFilter(e.target.value)}>
                     <option value="all">ทุกรอบที่สมัคร</option>
-                    {Object.entries(paperRoundLabels).map(([round, label]) => <option key={round} value={round}>{label}</option>)}
+                    {registeredRounds.map(([round, label]) => <option key={round} value={round}>{label}</option>)}
                   </select>
                 </label>
 
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>ประเภทข้อสอบเก่า</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ประเภทข้อสอบเก่า" value={paperRoundFilter} onChange={(e) => { setPaperRoundFilter(e.target.value); setPaperIdFilter("all"); }}>
-                    <option value="all">ทุกประเภทข้อสอบ</option>
-                    {PAST_PAPER_ROUND_TYPES.map((rt) => <option key={rt} value={rt}>{rt}</option>)}
-                  </select>
-                </label>
+                <Field label="วันที่เริ่มต้น"><CivilDateInput calendarOnly className="h-9 w-full rounded-lg border border-[#d7e0ee] bg-white px-2 text-sm" value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field>
+                <Field label="วันที่สิ้นสุด"><CivilDateInput calendarOnly className="h-9 w-full rounded-lg border border-[#d7e0ee] bg-white px-2 text-sm" value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-[#d7e0ee] bg-white text-[#1d39a8] hover:bg-blue-50 aria-expanded:bg-blue-100"
+                    aria-label={extraFilterCount ? `ตัวกรองเพิ่มเติม (${extraFilterCount})` : "ตัวกรองเพิ่มเติม"}
+                    title="ตัวกรองเพิ่มเติม"
+                    aria-expanded={moreFiltersOpen}
+                    aria-controls="paper-extra-filters"
+                    onClick={() => setMoreFiltersOpen((open) => !open)}
+                  >
+                    <SlidersHorizontal size={18} aria-hidden="true" />
+                    {extraFilterCount > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-blue-700 px-1 text-xs text-white">{extraFilterCount}</span>}
+                  </button>
+                  <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
+                </div>
+              </div>
+              <div id="paper-extra-filters" hidden={!moreFiltersOpen}>
+                <div className="grid gap-2.5 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>รายการแข่งขันของข้อสอบเก่า</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="รายการแข่งขันของข้อสอบเก่า" value={examFilter} onChange={(e) => { setExamFilter(e.target.value); setPaperIdFilter("all"); }}>
+                      <option value="all">ทุกรายการข้อสอบ</option>
+                      {paperCompetitionOptions.map((exam) => <option key={exam} value={exam}>{exam}</option>)}
+                    </select>
+                  </label>
 
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>ปีของข้อสอบเก่า</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ปีของข้อสอบเก่า" value={paperYearFilter} onChange={(e) => { setPaperYearFilter(e.target.value); setPaperIdFilter("all"); }}>
-                    <option value="all">ทุกปีข้อสอบ</option>
-                    {paperYearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
-                  </select>
-                </label>
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>ปีของข้อสอบเก่า</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ปีของข้อสอบเก่า" value={paperYearFilter} onChange={(e) => { setPaperYearFilter(e.target.value); setPaperIdFilter("all"); }}>
+                      <option value="all">ทุกปีข้อสอบ</option>
+                      {paperYearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
+                    </select>
+                  </label>
 
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>ชุดข้อสอบเก่า</span>
-                  <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ชุดข้อสอบเก่า" value={paperIdFilter} onChange={(e) => setPaperIdFilter(e.target.value)}>
-                    <option value="all">ทุกชุดข้อสอบ</option>
-                    {paperItemOptions.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                  </select>
-                </label>
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>ประเภทข้อสอบเก่า</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ประเภทข้อสอบเก่า" value={paperRoundFilter} onChange={(e) => { setPaperRoundFilter(e.target.value); setPaperIdFilter("all"); }}>
+                      <option value="all">ทุกประเภทข้อสอบ</option>
+                      {PAST_PAPER_ROUND_TYPES.map((rt) => <option key={rt} value={rt}>{rt}</option>)}
+                    </select>
+                  </label>
 
-                <label className="grid gap-1 text-xs font-semibold text-[#5a6782]">
-                  <span>ระดับชั้น / ช่องทางสมัคร</span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ระดับชั้น" value={gradeFilter} onChange={(e) => setGradeFilter(e.target.value)}>
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>ชุดข้อสอบเก่า</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ชุดข้อสอบเก่า" value={paperIdFilter} onChange={(e) => setPaperIdFilter(e.target.value)}>
+                      <option value="all">ทุกชุดข้อสอบ</option>
+                      {paperItemOptions.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    </select>
+                  </label>
+
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>ระดับชั้น</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ระดับชั้น" value={gradeFilter} onChange={(e) => setGradeFilter(e.target.value)}>
                       <option value="all">ทุกระดับชั้น</option>
                       {paperGradeOptions.map((g) => <option key={g} value={g}>{g}</option>)}
                     </select>
-                    <select className="h-9 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ช่องทางสมัคร" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+                  </label>
+                  <label className="grid min-w-0 gap-1 text-xs font-semibold text-[#5a6782]">
+                    <span>ช่องทางสมัคร</span>
+                    <select className="h-9 w-full min-w-0 rounded-lg border border-[#d7e0ee] bg-white px-2 text-xs text-[#0f1b44]" aria-label="ช่องทางสมัคร" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
                       <option value="all">ทุกช่องทาง</option>
                       <option value="individual">รายบุคคล</option>
                       <option value="school">แบบกลุ่ม</option>
                     </select>
-                  </div>
+                  </label>
+                </div>
+                <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-[#d7e0ee] bg-[#f8fafe] px-3 text-xs text-[#334155]">
+                  <input type="checkbox" className="size-4 accent-[#1d39a8]" checked={showZeroSales} onChange={(e) => setShowZeroSales(e.target.checked)} />
+                  <span>แสดงข้อสอบที่เปิดขายแต่ยังไม่มีผู้ซื้อ (0 ชุด)</span>
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-end justify-between gap-2.5">
-                <div className="flex flex-wrap items-end gap-2.5">
-                  <Field label="วันที่เริ่มต้น"><CivilDateInput value={startDate} max={isCivilDate(endDate) ? endDate : undefined} onChange={setStartDate} /></Field>
-                  <Field label="วันที่สิ้นสุด"><CivilDateInput value={endDate} min={isCivilDate(startDate) ? startDate : undefined} onChange={setEndDate} /></Field>
-                  <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-[#d7e0ee] bg-[#f8fafe] px-3 text-xs text-[#334155]">
-                    <input type="checkbox" className="size-4 accent-[#1d39a8]" checked={showZeroSales} onChange={(e) => setShowZeroSales(e.target.checked)} />
-                    <span>แสดงข้อสอบที่เปิดขายแต่ยังไม่มีผู้ซื้อ (0 ชุด)</span>
-                  </label>
-                </div>
-                <button type="button" className="admin-mock-reset" onClick={filterReset}>ล้างตัวกรอง</button>
-              </div>
             </div>
           )}
         </div>
@@ -760,7 +811,7 @@ export function AdminMockPapersPage({
             </table>
           </div>
         ) : (
-          <div className="admin-mock-table-wrap" data-past-paper-buyers-table>
+          <div ref={buyersTable} className="admin-mock-table-wrap" data-past-paper-buyers-table role="region" aria-label="รายชื่อผู้ซื้อข้อสอบเก่า" tabIndex={0}>
             <table className="admin-mock-table">
               <thead>
                 <tr>

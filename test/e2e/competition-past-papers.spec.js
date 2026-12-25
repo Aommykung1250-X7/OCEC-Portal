@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { getBangkokTodayISO } from '../../shared/roundLifecycle.js';
 import { clearMockHeatRegistrationDrafts, closeFixtures } from './fixtures.js';
-import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, selectCalendarDate } from './application-steps.js';
 
 test.afterAll(closeFixtures);
 
@@ -66,9 +66,9 @@ test('central past-paper catalog (5-field), central sale settings (explicit allo
   await expect(roundEditor.locator('[data-past-papers-section]')).toHaveCount(0);
 
   const today = new Date();
-  await roundEditor.getByLabel('วันเปิดรับสมัคร').fill(getBangkokTodayISO(today));
-  await roundEditor.getByLabel('วันปิดรับสมัคร').fill(getBangkokTodayISO(new Date(today.getTime() + 7 * 86400000)));
-  await roundEditor.getByLabel('วันสอบ').fill(getBangkokTodayISO(new Date(today.getTime() + 14 * 86400000)));
+  await selectCalendarDate(roundEditor, /^วันเปิดรับสมัคร/, getBangkokTodayISO(today));
+  await selectCalendarDate(roundEditor, /^วันปิดรับสมัคร/, getBangkokTodayISO(new Date(today.getTime() + 7 * 86400000)));
+  await selectCalendarDate(roundEditor, /^วันสอบ/, getBangkokTodayISO(new Date(today.getTime() + 14 * 86400000)));
   const confirmation = page.waitForResponse((res) => res.url().endsWith('/api/admin/exams/timo-heat-2027') && res.request().method() === 'PATCH');
   await roundEditor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
   expect((await confirmation).ok()).toBeTruthy();

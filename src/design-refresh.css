@@ -509,6 +509,7 @@ body { color: var(--foreground); background: var(--background); }
 .admin-mock-breakdown-chip { min-height: 29px; display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid #e5e4f3; border-radius: 9px; color: #5d6984; background: #fbfaff; font-size: 10px; }
 .admin-mock-breakdown-chip strong { color: #403d91; font: 700 12px var(--portal-font-family); }
 .admin-mock-table-wrap { width: 100%; overflow: auto; overscroll-behavior-inline: contain; }
+[data-past-paper-buyers-table] thead th { position: sticky; top: 0; z-index: 1; }
 .admin-mock-table { width: 100%; min-width: 830px; border-collapse: collapse; text-align: left; }
 .admin-mock-table th { padding: 12px 14px; color: #687791; background: #f8f9fd; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .admin-mock-table td { padding: 13px 14px; border-top: 1px solid #eff1f5; color: #465571; font-size: 11px; vertical-align: middle; }

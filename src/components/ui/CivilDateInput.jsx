@@ -8,7 +8,7 @@ const monthNames = Array.from({ length: 12 }, (_, month) =>
 const weekdays = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const calendarButton = "grid min-h-10 min-w-0 place-items-center rounded-lg border border-ocec-border bg-white px-2 text-sm text-ocec-ink focus-visible:outline-2 focus-visible:outline-ocec-brand";
 
-export function CivilDateInput({ value = "", onChange, min, max, className, calendarOnly = false, triggerRef, ...inputProps }) {
+export function CivilDateInput({ value = "", onChange, min, max, className, calendarOnly = false, clearable = false, triggerRef, ...inputProps }) {
   const dialog = useRef(null);
   const input = useRef(null);
   const headingId = useId();
@@ -96,6 +96,9 @@ export function CivilDateInput({ value = "", onChange, min, max, className, cale
       <dialog ref={dialog} aria-labelledby={headingId} className="civil-date-calendar fixed inset-0 m-auto max-h-[90dvh] w-[min(22rem,calc(100vw-24px))] max-w-none overflow-auto rounded-2xl border border-ocec-border bg-white p-4 text-ocec-ink shadow-xl backdrop:bg-slate-950/40">
         <div className="mb-3 flex items-center justify-between gap-2">
           <strong id={headingId}>เลือกวันที่ (ค.ศ.)</strong>
+          {clearable && value && (
+            <button type="button" className={calendarButton} onClick={() => { onChange(""); dialog.current.close(); }}>ล้างวันที่</button>
+          )}
           <button type="button" className={calendarButton} onClick={() => dialog.current.close()}>ปิด</button>
         </div>
         <div className="mb-3 grid grid-cols-2 gap-2">

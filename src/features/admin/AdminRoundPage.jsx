@@ -933,28 +933,29 @@ export function AdminRoundPage({
                     <h3 className="admin-round-modal-section-title">1. กำหนดการรับสมัครและวันสอบ (เวลาไทย)</h3>
                     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       <Field label="วันเปิดรับสมัคร" required>
-                        <CivilDateInput
+                        <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink"
                           value={roundDraft.openDate || ""}
                           onChange={(date) => { setRoundDraft((c) => ({ ...c, openDate: date })); setFieldErrors((e) => ({ ...e, openDate: "" })); }}
                         />
                         {fieldErrors.openDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.openDate}</small> : null}
                       </Field>
                       <Field label="วันปิดรับสมัคร" required>
-                        <CivilDateInput
+                        <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink"
                           value={roundDraft.closeDate || ""}
                           onChange={(date) => { setRoundDraft((c) => ({ ...c, closeDate: date })); setFieldErrors((e) => ({ ...e, closeDate: "" })); }}
                         />
                         {fieldErrors.closeDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.closeDate}</small> : null}
                       </Field>
                       <Field label="วันปิดแก้ไขข้อมูลใบสมัคร">
-                        <CivilDateInput
+                        <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink"
+                          clearable
                           value={roundDraft.editCloseDate || ""}
                           onChange={(date) => { setRoundDraft((c) => ({ ...c, editCloseDate: date })); setFieldErrors((e) => ({ ...e, editCloseDate: "" })); }}
                         />
                         {fieldErrors.editCloseDate ? <small className="text-xs font-semibold text-red-700" role="alert">{fieldErrors.editCloseDate}</small> : null}
                       </Field>
                       <Field label="วันสอบ" required>
-                        <CivilDateInput
+                        <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink"
                           value={roundDraft.examDate || ""}
                           onChange={(date) => { setRoundDraft((c) => ({ ...c, examDate: date })); setFieldErrors((e) => ({ ...e, examDate: "" })); }}
                         />

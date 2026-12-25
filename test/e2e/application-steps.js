@@ -30,9 +30,13 @@ export async function selectApplicationSource(page, source = 'self') {
 }
 
 export async function selectBirthDate(page, isoDate) {
+  await selectCalendarDate(page, /Date of Birth \/ วันเกิด/, isoDate);
+}
+
+export async function selectCalendarDate(scope, name, isoDate) {
   const [year, month, day] = isoDate.split('-').map(Number);
-  await page.getByRole('button', { name: /Date of Birth \/ วันเกิด/ }).click();
-  const calendar = page.getByRole('dialog', { name: 'เลือกวันที่ (ค.ศ.)' });
+  await scope.getByRole('button', { name }).click();
+  const calendar = scope.getByRole('dialog', { name: 'เลือกวันที่ (ค.ศ.)' });
   await calendar.getByLabel('ปี ค.ศ.', { exact: true }).selectOption(String(year));
   await calendar.getByLabel('เดือน', { exact: true }).selectOption(String(month - 1));
   await calendar.getByRole('button', { name: new RegExp(`^${day} .* ${year}$`) }).click();
