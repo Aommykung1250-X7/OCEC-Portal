@@ -1,10 +1,20 @@
 // Fictional data for static previews only. The API-backed portal never loads these records.
+export function demoRegistrationSchedule(today) {
+  const offset = (days) => {
+    const date = new Date(today + 'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  return { openDate: offset(-14), closeDate: offset(30), editCloseDate: offset(30), examDate: offset(45) };
+}
+
 export function createHomeDemoApplications(profile, examCatalog, papers = []) {
   const deadline = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   const samples = [
     ['OCEC-DEMO-01842', 'Nicha Srisawat', 'confirmed', 'self', 'hkiso', '010001', '1234'],
     ['OCEC-DEMO-01843', 'Nicha Srisawat', 'pending', 'self', 'bbb', '', '1234'],
     ['OCEC-DEMO-01844', 'Pimchanok Suksai', 'confirmed', 'school', 'hkiso', '010002', '5678'],
+    ['OCEC-DEMO-01846', 'Mali Example', 'confirmed', 'self', 'hkico', '010004', '2468'],
     ['OCEC-DEMO-01845', 'Thanakrit Jaidee', 'confirmed', 'school', 'hkiso', '010003', '9012'],
   ];
   return samples.flatMap(([id,candidate,status,source,competitionId,examNumber,phoneLast4]) => {
@@ -19,7 +29,7 @@ export function createHomeDemoApplications(profile, examCatalog, papers = []) {
     return [{id,candidate,status,source,school,year:exam.year,kind:'Heat',roundType:'HEAT',exam:exam.title,
       nameParts:{firstName,lastName}, contactEmail:profile.email,phone,phoneLast4,
       owner:source==='self'?'candidate':'coordinator',groupName:source==='school'?'OCEC Sample Group':'',batchId:source==='school'?'DEMO-SCHOOL-001':null,
-      submitted:new Date().toISOString(),editDeadline:deadline,canEdit:status==='confirmed',
+      submitted:new Date().toISOString(),editDeadline:exam.editCloseDate || deadline,canEdit:status==='confirmed',
       grade:'PRIMARY 3',format:'Online Exam',examEmail:profile.email,center:'Online',
       registrationFee:655,totalPayment,invoiceTotal:source==='school'?1310:totalPayment,
       pastPapers:paper ? [{ ...paper, fee: paper.price, quantity: 1 }] : [],pastPapersTotal,

@@ -29,7 +29,7 @@ import {
 import { getExamRoundType, isCivilDate } from "./examUtils.js";
 import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
-import { createHomeDemoApplications, createDemoResultWorkflows } from "./features/home/homeDesignFixtures.js";
+import { createHomeDemoApplications, createDemoResultWorkflows, demoRegistrationSchedule } from "./features/home/homeDesignFixtures.js";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
 import { AdminLoginPage, AdminShell, HomePage } from "./features/admin/AdminShell.jsx";
 import { AdminHomePage } from "./features/admin/AdminHomePage.jsx";
@@ -84,9 +84,7 @@ const DEMO_COMPETITION_ROUNDS = [
   { competitionId: "timo", title: "TIMO", roundType: "HEAT", isOpen: false },
   { competitionId: "hkimo", title: "HKIMO", roundType: "FINAL", isOpen: false },
 ];
-const ROUND_SCHEDULES = {
-  HEAT: { openDate: "2026-10-01", closeDate: "2026-11-30", examDate: "2026-12-13", editCloseDate: "2026-11-30" },
-};
+const demoHeatSchedule = BACKEND_ENABLED ? {} : demoRegistrationSchedule(getBangkokTodayISO());
 const demoExamCatalog = DEMO_COMPETITION_ROUNDS.map(({ isOpen = true, ...competition }) => ({
   id: `${competition.competitionId}-${competition.roundType.toLowerCase().replaceAll("_", "-")}-2569`,
   competitionId: competition.competitionId,
@@ -94,7 +92,7 @@ const demoExamCatalog = DEMO_COMPETITION_ROUNDS.map(({ isOpen = true, ...competi
   year: "2569",
   roundType: competition.roundType,
   round: EXAM_ROUND_LABELS[competition.roundType],
-  ...(isOpen ? ROUND_SCHEDULES[competition.roundType] : {}),
+  ...(isOpen && competition.roundType === "HEAT" ? demoHeatSchedule : {}),
   examStartTime: competition.examStartTime,
   examEndTime: competition.examEndTime,
   isOpen,
