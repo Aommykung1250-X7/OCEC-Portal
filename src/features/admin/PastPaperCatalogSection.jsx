@@ -40,7 +40,7 @@ export function PastPaperCatalogSection({
   const [statusFilter, setStatusFilter] = useState("active");
   const [sortBy, setSortBy] = useState("year-desc");
 
-  // 5-field Add/Edit Modal state
+  // Add/Edit Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPaper, setEditingPaper] = useState(null);
   const [formState, setFormState] = useState({
@@ -48,6 +48,7 @@ export function PastPaperCatalogSection({
     paperRoundType: "HEAT",
     paperYear: String(new Date().getFullYear()),
     title: "",
+    detail: "",
     price: "",
   });
   const [formErrors, setFormErrors] = useState({});
@@ -99,7 +100,7 @@ export function PastPaperCatalogSection({
       if (yearFilter !== "all" && String(paper.paperYear ?? "") !== yearFilter) return false;
       if (q) {
         const compLabel = getCompetitionLabel(paper.competitionId, competitionCatalog).toLowerCase();
-        const hay = `${paper.title || ""} ${compLabel} ${paper.paperYear || ""} ${paper.paperRoundType || ""}`.toLowerCase();
+        const hay = `${paper.title || ""} ${paper.detail || ""} ${compLabel} ${paper.paperYear || ""} ${paper.paperRoundType || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -139,6 +140,7 @@ export function PastPaperCatalogSection({
       paperRoundType: "HEAT",
       paperYear: String(new Date().getFullYear()),
       title: "",
+      detail: "",
       price: "",
     });
     setFormErrors({});
@@ -153,6 +155,7 @@ export function PastPaperCatalogSection({
       paperRoundType: paper.paperRoundType || "HEAT",
       paperYear: paper.paperYear != null ? String(paper.paperYear) : String(new Date().getFullYear()),
       title: paper.title || "",
+      detail: paper.detail || "",
       price: paper.price != null ? String(paper.price) : "",
     });
     setFormErrors({});
@@ -185,6 +188,7 @@ export function PastPaperCatalogSection({
       paperRoundType: validation.normalized.paperRoundType,
       paperYear: validation.normalized.paperYear,
       title: validation.normalized.title,
+      detail: validation.normalized.detail,
       price: validation.normalized.price,
       expectedRevision: catalogRevision,
     };
@@ -431,6 +435,7 @@ export function PastPaperCatalogSection({
                         </span>
                       ) : null}
                     </div>
+                    {paper.detail && <small className="mt-1 block text-xs text-slate-500 [overflow-wrap:anywhere]">{paper.detail}</small>}
                     {scopes.length > 0 ? (
                       <small className="mt-0.5 block text-[10px] text-[#1d39a8]">
                         เปิดขายอยู่: {scopes.map((s) => `${s.academicYear} ${s.registrationRoundType}`).join(" · ")}
@@ -511,7 +516,7 @@ export function PastPaperCatalogSection({
         </table>
       </div>
 
-      {/* Strictly 5-field Add/Edit Modal */}
+      {/* Add/Edit Modal */}
       {modalOpen ? (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4"
@@ -523,7 +528,7 @@ export function PastPaperCatalogSection({
           }}
         >
           <form
-            className="grid w-full max-w-md gap-4 rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl"
+            className="grid max-h-[calc(100dvh-2rem)] w-full max-w-md gap-4 overflow-y-auto rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl"
             onSubmit={submitModal}
             noValidate
           >
@@ -600,12 +605,12 @@ export function PastPaperCatalogSection({
               </label>
 
               <label className="grid gap-1 text-xs font-semibold text-[#334155]">
-                <span>ชื่อข้อสอบ <b className="text-red-600">*</b></span>
+                <span>Title / ชื่อข้อสอบ <b className="text-red-600">*</b></span>
                 <input
                   className={CONTROL_CLASS}
                   type="text"
                   maxLength={255}
-                  placeholder="เช่น BBB-2025, BBB-FINAL-2025"
+                  placeholder="เช่น HKISO Heat Round 2024–2025"
                   value={formState.title}
                   onChange={(e) => {
                     setFormState((c) => ({ ...c, title: e.target.value }));
@@ -614,6 +619,22 @@ export function PastPaperCatalogSection({
                   required
                 />
                 {formErrors.title ? <small className="text-[11px] font-medium text-red-600">{formErrors.title}</small> : null}
+              </label>
+
+              <label className="grid gap-1 text-xs font-semibold text-[#334155]">
+                <span>Subtitle / คำอธิบายใต้ชื่อ (ไม่บังคับ)</span>
+                <input
+                  className={CONTROL_CLASS}
+                  type="text"
+                  maxLength={255}
+                  placeholder="เช่น English Version"
+                  value={formState.detail}
+                  onChange={(e) => {
+                    setFormState((c) => ({ ...c, detail: e.target.value }));
+                    setFormErrors((err) => ({ ...err, detail: "" }));
+                  }}
+                />
+                {formErrors.detail && <small className="text-[11px] font-medium text-red-600">{formErrors.detail}</small>}
               </label>
 
               <label className="grid gap-1 text-xs font-semibold text-[#334155]">

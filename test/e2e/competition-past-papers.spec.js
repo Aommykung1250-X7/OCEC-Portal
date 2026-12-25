@@ -22,16 +22,17 @@ async function adminSignIn(page, path) {
   await expect(page).toHaveURL(new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 }
 
-async function addCatalogPaper(page, { competitionId, round = 'HEAT', year, title, price }) {
+async function addCatalogPaper(page, { competitionId, round = 'HEAT', year, title, detail = '', price }) {
   await page.getByRole('button', { name: 'เพิ่มข้อสอบเก่า' }).click();
   const dialog = page.getByRole('dialog', { name: 'เพิ่มข้อสอบเก่า' });
   await expect(dialog).toBeVisible();
-  // Verify strict 5-field form: competition, round (HEAT/FINAL only), year, title, price; buttons ยกเลิก & บันทึก
   await expect(dialog.locator('select').nth(1).locator('option')).toHaveText(['HEAT', 'FINAL']);
   await dialog.getByLabel(/รายการสอบ/).selectOption(competitionId);
   await dialog.getByLabel(/รอบสอบ/).selectOption(round);
   await dialog.getByLabel(/ปีการศึกษา/).fill(String(year));
   await dialog.getByLabel(/ชื่อข้อสอบ/).fill(title);
+  await expect(dialog.getByLabel(/Subtitle/)).toHaveValue('');
+  await dialog.getByLabel(/Subtitle/).fill(detail);
   await dialog.getByLabel(/ราคา/).fill(String(price));
   const created = page.waitForResponse((res) => res.url().endsWith('/api/admin/past-papers') && res.request().method() === 'POST' && res.ok());
   await dialog.getByRole('button', { name: 'บันทึก', exact: true }).click();
@@ -39,15 +40,24 @@ async function addCatalogPaper(page, { competitionId, round = 'HEAT', year, titl
   await expect(dialog).not.toBeVisible();
 }
 
-test('central past-paper catalog (5-field), central sale settings (explicit allowlist), decoupled round modal, skip-step when 0 sellable, and cross-competition applicant view', async ({ page }) => {
-  // 1. Add TIMO & HKICO papers in /portal-admin/form-options via strict 5-field modal
+test('central past-paper catalog, central sale settings (explicit allowlist), decoupled round modal, skip-step when 0 sellable, and cross-competition applicant view', async ({ page }) => {
+  // 1. Add TIMO & HKICO papers in /portal-admin/form-options via the catalog modal
   await adminSignIn(page, '/portal-admin/form-options');
   const papersAccordion = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ข้อสอบเก่าและราคา' }) });
   await papersAccordion.locator('summary').click();
 
-  await addCatalogPaper(page, { competitionId: 'timo', round: 'HEAT', year: 2026, title: 'TIMO Past Papers - 2026', price: 320 });
+  await addCatalogPaper(page, { competitionId: 'timo', round: 'HEAT', year: 2026, title: 'TIMO Past Papers - 2026', detail: 'PDF พร้อมเฉลย', price: 320 });
   await addCatalogPaper(page, { competitionId: 'timo', round: 'HEAT', year: 2025, title: 'TIMO Past Papers - 2025', price: 280 });
   await addCatalogPaper(page, { competitionId: 'hkico', round: 'HEAT', year: 2025, title: 'HKICO Cross Paper - 2025', price: 250 });
+
+  const row = papersAccordion.locator('[data-paper-row]').filter({ hasText: 'TIMO Past Papers - 2026' });
+  await expect(row).toContainText('PDF พร้อมเฉลย');
+  await row.getByRole('button', { name: 'แก้ไข', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'แก้ไขข้อสอบเก่า' });
+  await expect(editor.getByLabel(/Subtitle/)).toHaveValue('PDF พร้อมเฉลย');
+  await editor.getByLabel(/Subtitle/).fill('PDF พร้อมเฉลยภาษาไทย');
+  await editor.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(row).toContainText('PDF พร้อมเฉลยภาษาไทย');
 
   // 2. Open /portal-admin/exams, create TIMO · 2027, verify per-round modal NO LONGER has past-paper section, then open TIMO 2027 Heat
   await adminSignIn(page, '/portal-admin/exams');
@@ -146,6 +156,7 @@ test('central past-paper catalog (5-field), central sale settings (explicit allo
   const pastPaperZone = page.locator('.past-paper-grid');
   await expect(pastPaperZone).toBeVisible();
   await expect(pastPaperZone).toContainText('TIMO Past Papers - 2026');
+  await expect(pastPaperZone.locator('.past-paper-copy').filter({ hasText: 'TIMO Past Papers - 2026' }).locator('small')).toHaveText(['PDF พร้อมเฉลยภาษาไทย']);
   await expect(pastPaperZone).toContainText('HKICO Cross Paper - 2025');
   await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2025');
   await expect(pastPaperZone).not.toContainText('TIMO Past Papers - 2027');

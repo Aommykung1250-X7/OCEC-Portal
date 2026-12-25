@@ -296,7 +296,7 @@ export function groupSellablePastPapers(papers = [], competitionCatalog = []) {
 }
 
 /**
- * Validate the strict 5-field catalog form payload (shared between frontend and backend).
+ * Validate the catalog form payload (shared between frontend and backend).
  */
 export function validatePastPaperFormInput(input = {}, competitionCatalog = []) {
   const errors = {};
@@ -324,6 +324,9 @@ export function validatePastPaperFormInput(input = {}, competitionCatalog = []) 
     errors.title = "ชื่อข้อสอบต้องไม่เกิน 255 ตัวอักษร";
   }
 
+  const detail = String(input.detail ?? "").trim();
+  if (detail.length > 255) errors.detail = "คำอธิบายใต้ชื่อต้องไม่เกิน 255 ตัวอักษร";
+
   const priceSatang = parsePriceToSatang(input.price);
   if (priceSatang === null) {
     errors.price = "กรุณากรอกราคาเป็นตัวเลขตั้งแต่ 0 ขึ้นไป (ทศนิยมไม่เกิน 2 ตำแหน่ง)";
@@ -337,6 +340,7 @@ export function validatePastPaperFormInput(input = {}, competitionCatalog = []) 
       paperRoundType,
       paperYear,
       title,
+      detail,
       priceSatang,
       price: priceSatang === null ? 0 : priceSatang / 100,
     },

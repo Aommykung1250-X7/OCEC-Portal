@@ -262,6 +262,8 @@ test('school application keeps applicant changes across steps and submits the re
     }
     if (index === 0) await nextApplicationStep(page);
   }
+  await expect(page.locator('.past-paper-group legend')).toHaveText('BBB');
+  await expect(page.locator('.past-paper-copy small')).toHaveText(['Browser fixture']);
   await page.locator('.past-paper-option input').check();
   await page.getByLabel('ไม่สนใจซื้อข้อสอบเก่า').check();
   await expect(page.locator('.past-paper-option input')).not.toBeChecked();

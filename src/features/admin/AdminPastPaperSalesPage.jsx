@@ -185,7 +185,7 @@ export function AdminPastPaperSalesPage({
         if (paperRoundFilter !== "all" && (paper.paperRoundType || "") !== paperRoundFilter) return false;
         if (q) {
           const compLabel = getCompetitionLabel(paper.competitionId, competitionCatalog).toLowerCase();
-          const hay = `${paper.title || ""} ${compLabel} ${paper.paperYear || ""} ${paper.paperRoundType || ""}`.toLowerCase();
+          const hay = `${paper.title || ""} ${paper.detail || ""} ${compLabel} ${paper.paperYear || ""} ${paper.paperRoundType || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -644,6 +644,7 @@ export function AdminPastPaperSalesPage({
                           />
                           <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <strong className="break-words text-sm font-semibold text-[#0f1b44]">{paper.title}</strong>
+                            {paper.detail && <small className="basis-full text-xs text-slate-500 [overflow-wrap:anywhere]">{paper.detail}</small>}
                             {!eligible ? (
                               <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                                 ต้องตรวจสอบข้อมูลก่อนเปิดขาย

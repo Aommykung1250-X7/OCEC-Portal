@@ -415,6 +415,7 @@ export function buildApp({
       paperRoundType: { type: 'string', enum: ['HEAT', 'FINAL'] },
       paperYear: { anyOf: [{ type: 'integer' }, { type: 'string', maxLength: 16 }] },
       title: { type: 'string', minLength: 1, maxLength: 255 },
+      detail: { type: 'string', maxLength: 255 },
       price: { anyOf: [{ type: 'number' }, { type: 'string', maxLength: 32 }] },
       expectedRevision: { type: 'integer', minimum: 1 },
     },

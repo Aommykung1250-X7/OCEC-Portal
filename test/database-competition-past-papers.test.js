@@ -71,7 +71,7 @@ if (!testUrl) {
     return (await loadCatalog()).revision;
   }
 
-  test('Admin 5-field Past Paper CRUD enforces validation, duplicate check, stable ID on edit, archive/restore rules, and never auto-enables for sale', async () => {
+  test('Admin Past Paper CRUD enforces validation, duplicate check, stable ID on edit, archive/restore rules, and never auto-enables for sale', async () => {
     let rev = await currentRev();
 
     // 1. Rejects invalid fields (FINAL_X, bad year, negative price)
@@ -91,7 +91,7 @@ if (!testUrl) {
     });
     assert.equal(badPriceRes.statusCode, 400);
 
-    // 2. Create valid 5-field paper with decimal price & whitespace trimming
+    // 2. Create valid paper with decimal price & whitespace trimming
     const createRes = await app.inject({
       method: 'POST',
       url: '/api/admin/past-papers',
@@ -101,6 +101,7 @@ if (!testUrl) {
         paperRoundType: 'HEAT',
         paperYear: '2026',
         title: `  TIMO CRUD Paper ${runId}  `,
+        detail: '  English PDF  ',
         price: '275.50',
       },
     });
@@ -109,6 +110,7 @@ if (!testUrl) {
     const paperId = createdBody.paper.id;
     rev = createdBody.revision;
     assert.equal(createdBody.paper.title, `TIMO CRUD Paper ${runId}`);
+    assert.equal(createdBody.paper.detail, 'English PDF');
     assert.equal(createdBody.paper.price, 275.5);
     assert.equal(createdBody.paper.priceSatang, 27550);
     assert.equal(createdBody.paper.paperRoundType, 'HEAT');
@@ -153,7 +155,19 @@ if (!testUrl) {
     assert.equal(editRes.json().paper.paperRoundType, 'FINAL');
     assert.equal(editRes.json().paper.paperYear, 2025);
     assert.equal(editRes.json().paper.price, 320);
+    assert.equal(editRes.json().paper.detail, 'English PDF');
     rev = editRes.json().revision;
+    for (const detail of ['เฉลยภาษาไทย', '']) {
+      const result = await app.inject({
+        method: 'PATCH', url: `/api/admin/past-papers/${paperId}`,
+        headers: { cookie: adminCookie, 'if-match': formatCatalogEtag(rev) },
+        payload: { competitionId: 'timo', paperRoundType: 'FINAL', paperYear: 2025,
+          title: editRes.json().paper.title, price: 320, detail },
+      });
+      assert.equal(result.statusCode, 200, result.body);
+      assert.equal(result.json().paper.detail, detail);
+      rev = result.json().revision;
+    }
 
     // 5. Enable in 2029 HEAT, then archive -> automatically removed from active sale settings; restore -> NOT auto-enabled
     const enableRes = await app.inject({

@@ -29,7 +29,7 @@ const COMPETITIONS = [
   { id: "timo", short: "TIMO", name: "TIMO" },
 ];
 
-test("validatePastPaperFormInput enforces the 5-field catalog rules strictly", () => {
+test("validatePastPaperFormInput enforces the catalog rules strictly", () => {
   const valid = validatePastPaperFormInput(
     { competitionId: "bbb", paperRoundType: "HEAT", paperYear: "2026", title: "  BBB Past Paper 2026  ", price: "250.50" },
     COMPETITIONS,
@@ -40,6 +40,11 @@ test("validatePastPaperFormInput enforces the 5-field catalog rules strictly", (
   assert.equal(valid.normalized.paperYear, 2026);
   assert.equal(valid.normalized.title, "BBB Past Paper 2026");
   assert.equal(valid.normalized.priceSatang, 25050);
+  assert.equal(valid.normalized.detail, "");
+  const subtitle = (detail) => validatePastPaperFormInput({ ...valid.normalized, detail }, COMPETITIONS);
+  assert.equal(subtitle("  English PDF  ").normalized.detail, "English PDF");
+  assert.equal(subtitle("a".repeat(255)).valid, true);
+  assert.ok(subtitle("a".repeat(256)).errors.detail);
 
   // Rejects FINAL_X as paper round type
   const finalX = validatePastPaperFormInput(

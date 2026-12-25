@@ -1456,9 +1456,9 @@ export async function createPastPaper(input, actorId, revisionOptions = {}) {
     const groupName = derivePastPaperGroupName(competitionId, compsRes.rows);
     const inserted = await client.query(
       `INSERT INTO past_papers(id, competition_id, paper_round_type, paper_year, group_name, title, detail, price_satang, active, archived, needs_review, created_at, updated_at)
-       VALUES($1,$2,$3,$4,$5,$6,'',$7,true,false,false,now(),now())
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,false,false,now(),now())
        RETURNING *`,
-      [id, competitionId, paperRoundType, paperYear, groupName, title, priceSatang],
+      [id, competitionId, paperRoundType, paperYear, groupName, title, validation.normalized.detail, priceSatang],
     );
     await client.query(
       `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, after_data)
@@ -1504,11 +1504,13 @@ export async function updatePastPaper(id, input, actorId, revisionOptions = {}) 
            group_name=$5,
            title=$6,
            price_satang=$7,
+           detail=$8,
            needs_review=false,
            updated_at=now()
        WHERE id=$1
        RETURNING *`,
-      [cleanId, competitionId, paperRoundType, paperYear, groupName, title, priceSatang],
+      [cleanId, competitionId, paperRoundType, paperYear, groupName, title, priceSatang,
+        input.detail === undefined ? prior.detail : validation.normalized.detail],
     );
     await client.query(
       `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, before_data, after_data)
