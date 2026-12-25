@@ -157,6 +157,37 @@ test('direct slip-upload URL cannot claim local-only success', async ({ page }) 
   await expect(page.locator('input[type="file"]')).toHaveCount(0);
 });
 
+test('group contact and slip history show the coordinator separately from the applicant', async ({ page }) => {
+  const fixture = await createReviewFixture({ source: 'school' });
+  const recipient = fixture.email.replace('review-', 'review-owner-');
+  await page.setViewportSize({ width: 320, height: 800 });
+  await adminPage(page, fixture.id);
+  const group = page.locator('.review-group-contact');
+  await expect(group).toContainText(recipient);
+  await expect(page.getByText('ชื่อกลุ่ม', { exact: true })).toHaveCount(1);
+  await expect(page.locator('dl[aria-label="ข้อมูลผู้สมัคร"]')).toContainText(fixture.email);
+  await page.getByRole('button', { name: 'แจ้งปัญหา', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'แจ้งปัญหาสลิป' });
+  await expect(dialog).toContainText(recipient);
+  await expect(dialog).not.toContainText(fixture.email);
+  await dialog.getByRole('button', { name: 'ภาพไม่ชัด' }).click();
+  await dialog.getByRole('button', { name: 'บันทึกปัญหา' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto(`/portal-admin/applications/${fixture.id}`);
+  const trigger = group.getByRole('button', { name: 'ประวัติการแจ้งปัญหา' });
+  await trigger.hover();
+  await expect.poll(() => trigger.evaluate(el => getComputedStyle(el, '::after').content)).toContain('ประวัติการแจ้งปัญหา');
+  await trigger.click();
+  const history = page.getByRole('dialog', { name: 'ประวัติการแจ้งปัญหา' });
+  await expect(history).toContainText(recipient);
+  await expect(history).toContainText('ภาพไม่ชัด');
+  for (const element of [group, history]) {
+    expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(group).toBeVisible();
+});
+
 test('admin issues a replacement link only after API success', async ({ page }) => {
   const fixture = await createReviewFixture();
   await adminPage(page, fixture.id);
@@ -166,6 +197,7 @@ test('admin issues a replacement link only after API success', async ({ page }) 
   });
   await page.getByRole('button', { name: 'แจ้งปัญหา', exact: true }).click();
   const issueDialog = page.getByRole('dialog', { name: 'แจ้งปัญหาสลิป' });
+  await expect(issueDialog).toContainText(fixture.email);
   await issueDialog.getByRole('button', { name: 'หลักฐานการชำระเงินไม่ถูกต้อง', exact: true }).click();
   await issueDialog.getByRole('button', { name: 'บันทึกปัญหา', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('slip test failure');
@@ -218,13 +250,19 @@ test('replacement link uploads once and rejects replay', async ({ page }) => {
   await fileInput.setInputFiles({ ...image, name: 'new-slip.png' });
   await expect(page.getByRole('status').filter({ hasText: 'แนบไฟล์แล้ว' })).toContainText('new-slip.png');
   await expect(page.getByText('first-slip.png')).toHaveCount(0);
+  const submission = page.waitForRequest('**/api/slip-replacements/submit');
   await page.getByRole('button', { name: 'ส่งหลักฐานฉบับใหม่' }).click();
   await expect(page.locator('.upload-success')).toContainText('ได้รับหลักฐานการชำระเงินฉบับใหม่แล้ว');
-  const replay = await page.request.post('/api/slip-replacements/submit', { data: { token, slip: { fileName: 'new-slip.png', mimeType: 'image/png', dataBase64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } } });
+  const replay = await page.request.post('/api/slip-replacements/submit', {
+    headers: { 'idempotency-key': randomUUID() }, data: (await submission).postDataJSON(),
+  });
   expect(replay.status()).toBe(410);
   const invalid = await page.request.post('/api/slip-replacements/validate', { data: { token } });
   expect(invalid.status()).toBe(410);
   await adminPage(page, fixture.id);
+  await page.getByRole('button', { name: 'ประวัติการแจ้งปัญหา' }).click();
+  await expect(page.getByRole('dialog', { name: 'ประวัติการแจ้งปัญหา' })).toContainText('ได้รับสลิปใหม่แล้ว');
+  await page.keyboard.press('Escape');
   const preview = page.locator('.review-slip-image');
   await expect(preview).toBeVisible();
   await expect.poll(() => preview.evaluate(img => img.naturalWidth)).toBe(240);

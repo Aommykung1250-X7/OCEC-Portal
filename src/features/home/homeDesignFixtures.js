@@ -28,6 +28,7 @@ export function createHomeDemoApplications(profile, examCatalog, papers = []) {
     const school=source==='school' && candidate.startsWith('Pimchanok')?'OCEC Sample School':'Sample Academy';
     return [{id,candidate,status,source,school,year:exam.year,kind:'Heat',roundType:'HEAT',exam:exam.title,
       nameParts:{firstName,lastName}, contactEmail:profile.email,phone,phoneLast4,
+      ...(source === 'school' && { coordinatorEmail: 'coordinator@example.test' }),
       owner:source==='self'?'candidate':'coordinator',groupName:source==='school'?'OCEC Sample Group':'',batchId:source==='school'?'DEMO-SCHOOL-001':null,
       submitted:new Date().toISOString(),editDeadline:exam.editCloseDate || deadline,canEdit:status==='confirmed',
       grade:'PRIMARY 3',format:'Online Exam',examEmail:profile.email,center:'Online',

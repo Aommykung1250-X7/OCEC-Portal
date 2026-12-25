@@ -53,7 +53,7 @@ import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegist
 import { checkDatabaseReadiness } from './migrate.js';
 import { loadRegistrationDraft, pinSchoolDraftPhoto, readSchoolDraftPhoto, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
 import { parseCertificatePhoto } from './applications.js';
-import { getAdminApplication } from './applications.js';
+import { getAdminApplication, listSlipIssueHistory } from './applications.js';
 import { listEligibleFinalIdApplicationItems } from './results.js';
 import { adminReviewQueueQuerySchema, listAdminReviewQueue } from './adminReviewQueue.js';
 import { registerStagedUploadRoutes, stagedStorageEnabled } from './stagedUploads.js';
@@ -844,6 +844,8 @@ export function buildApp({
       const application = await getAdminApplication(request.params.id);
       return application ? { application } : reply.code(404).send({ error: 'ไม่พบใบสมัคร' });
     });
+  app.get('/api/admin/applications/:id/slip-history', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: idParams } },
+    async (request) => ({ history: await listSlipIssueHistory(request.params.id) }));
   app.get('/api/admin/applications/:id/notes', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     querystring: { type: 'object', additionalProperties: false, properties: { includeHistory: { type: 'boolean' } } },

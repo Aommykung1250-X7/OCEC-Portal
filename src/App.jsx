@@ -28,6 +28,7 @@ import {
 } from "./components/ui/Skeleton.jsx";
 import { getExamRoundType, isCivilDate } from "./examUtils.js";
 import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/PublicPortalLayout.jsx";
+import { PolicyPage } from "./features/home/PolicyPage.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications, createDemoResultWorkflows, demoRegistrationSchedule } from "./features/home/homeDesignFixtures.js";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
@@ -2241,8 +2242,12 @@ function App() {
         return false;
       }
     }
-    updateApplication(id, { slipIssue: issue });
-    notify("ส่งเทมเพลต “" + issue + "” พร้อมลิงก์อัปโหลดไปยัง " + (item?.contactEmail || "อีเมลผู้เข้าสอบ"));
+    const recipient = item?.batchId ? item.coordinatorEmail : item?.contactEmail;
+    const event = { recipient, reason: issue, createdAt: new Date().toISOString(), status: 'demo' };
+    setApplications(current => current.map(row =>
+      row.id === id || (item?.batchId && row.batchId === item.batchId && row.status === 'pending')
+        ? { ...row, slipIssue: issue, slipHistory: [event, ...(row.slipHistory || [])] } : row));
+    notify("บันทึกปัญหาตัวอย่างแล้ว · ไม่ได้ส่งอีเมลจริง");
     return true;
   }
 
@@ -2473,6 +2478,9 @@ function App() {
       return <PublicLoadError message="ไม่สามารถโหลดข้อมูลใบสมัครได้" onRetry={() => setApplicationRetry(value => value + 1)} />;
     }
     switch (page) {
+      case "privacy":
+      case "terms":
+        return <PolicyPage page={page} />;
       case "not-found":
         return <NotFoundPage navigate={navigate} />;
       case "admin-login":

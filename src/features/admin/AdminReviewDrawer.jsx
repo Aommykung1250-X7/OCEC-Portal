@@ -61,6 +61,53 @@ function Pair({ label, value, copy = false, notify }) {
   );
 }
 
+const deliveryLabels = {
+  pending: 'รอส่ง', running: 'กำลังส่ง', completed: 'ส่งแล้ว', failed: 'ส่งไม่สำเร็จ',
+  manual: 'ต้องตรวจสอบในกล่องส่งแล้ว', demo: 'ตัวอย่าง · ไม่ได้ส่งอีเมลจริง',
+};
+
+function SlipHistory({ application, backendEnabled, close, notify }) {
+  const [entries, setEntries] = useState(backendEnabled ? null : application.slipHistory || []);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!backendEnabled) return;
+    const controller = new AbortController();
+    fetch(`/api/admin/applications/${encodeURIComponent(application.id)}/slip-history`, {
+      signal: controller.signal, cache: 'no-store', credentials: 'same-origin',
+    }).then(async response => {
+      if (!response.ok) throw new Error();
+      const { history } = await response.json();
+      if (!controller.signal.aborted) setEntries(history);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, [application.id, backendEnabled]);
+
+  return (
+    <Popup title="ประวัติการแจ้งปัญหา" close={close}>
+      {error ? <p role="alert">โหลดประวัติไม่ได้ กรุณาปิดแล้วเปิดอีกครั้ง</p>
+        : !entries ? <p role="status">กำลังโหลดประวัติ…</p>
+        : !entries.length ? <p>ยังไม่มีประวัติการแจ้งปัญหา</p>
+        : entries.map((entry, index) => (
+          <section key={index} className="slip-history-entry">
+            <h3>{entry.reason}</h3>
+            <dl>
+              <Pair label="แจ้งเมื่อ" value={formatChangeHistoryDateTime(entry.createdAt)} />
+              <Pair label="อีเมลผู้รับ" value={entry.recipient} copy notify={notify} />
+              <Pair label="สถานะอีเมล" value={deliveryLabels[entry.status] || 'ไม่ทราบสถานะ'} />
+              {entry.sentAt && <Pair label="ส่งเมื่อ" value={formatChangeHistoryDateTime(entry.sentAt)} />}
+              {entry.linkStatus && <Pair label="ลิงก์แก้ไข" value={{
+                replaced: 'ได้รับสลิปใหม่แล้ว', revoked: 'ยกเลิกแล้ว', expired: 'หมดอายุแล้ว',
+                active: 'หมดอายุ ' + formatChangeHistoryDateTime(entry.expiresAt),
+              }[entry.linkStatus]} />}
+            </dl>
+          </section>
+        ))}
+    </Popup>
+  );
+}
+
 export function AdminReviewDrawer({
   applicationId,
   fallbackApplication,
@@ -233,6 +280,14 @@ export function AdminReviewDrawer({
   const code = selected ? `OC-${selected.year}-${selected.id.toUpperCase()}` : '';
   const statusValue = selected ? reviewStatus(selected) : 'pending';
 
+  const recipient = selected?.batchId ? selected.coordinatorEmail : selected?.contactEmail;
+  const historyButton = (selected?.hasSlipHistory || selected?.slipHistory?.length > 0) ? (
+    <button type="button" className="icon slip-history-trigger" aria-label="ประวัติการแจ้งปัญหา"
+      aria-haspopup="dialog" onClick={() => openMode('history')}>
+      <History size={18} aria-hidden="true" />
+    </button>
+  ) : null;
+
   const confirmTitles = {
     issue: 'แจ้งปัญหาสลิป',
     confirmed: pendingAdditionalPayment ? 'ยืนยันยอดชำระเพิ่ม' : 'ยืนยันการชำระเงิน',
@@ -254,7 +309,7 @@ export function AdminReviewDrawer({
   async function submitDecision(event) {
     event.preventDefault();
     if (!selected || busy) return;
-    if (mode === 'issue' && !reason.trim()) return;
+    if (mode === 'issue' && (!reason.trim() || !recipient)) return;
     setBusy(true);
     try {
       let ok = false;
@@ -332,20 +387,24 @@ export function AdminReviewDrawer({
             ) : null}
           </div>
 
-          {selected.slipIssue ? (
-            <p className="issue-note">
-              <strong>หลักฐานการชำระเงินมีปัญหา</strong> · {selected.slipIssue} · ผู้รับลิงก์จะอัปโหลดผ่านอีเมล
-            </p>
-          ) : null}
-
-          <h3>ข้อมูลผู้สมัคร</h3>
+          {selected.batchId && (
+            <section className="review-group-contact">
+              <div className="review-contact-heading"><h3>ข้อมูลกลุ่ม</h3>{historyButton}</div>
+              <dl aria-label="ข้อมูลกลุ่ม">
+                <Pair label="ชื่อกลุ่ม" value={selected.groupName} />
+                <Pair label="อีเมลผู้ดำเนินการสมัคร" value={recipient} copy notify={notify} />
+              </dl>
+              <p>ระบบส่งลิงก์แก้ไขสลิปของกลุ่มไปที่อีเมลนี้</p>
+            </section>
+          )}
+          {selected.slipIssue && <p className="issue-note"><strong>หลักฐานการชำระเงินมีปัญหา</strong> · รอสลิปใหม่</p>}
+          <div className="review-contact-heading"><h3>ข้อมูลผู้สมัคร</h3>{!selected.batchId && historyButton}</div>
           <dl aria-label="ข้อมูลผู้สมัคร">
             <Pair label="สมัครเมื่อ" value={submittedAtLabel} />
             <Pair label="ชื่อ" value={firstName} copy notify={notify} />
             <Pair label="นามสกุล" value={lastName} copy notify={notify} />
             <Pair label="หมายเลขโทรศัพท์" value={getApplicationPhone(selected)} copy notify={notify} />
-            <Pair label="อีเมล" value={selected.contactEmail} copy notify={notify} />
-            {selected.groupName && <Pair label="ชื่อกลุ่ม" value={selected.groupName} />}
+            <Pair label="อีเมลผู้สมัคร" value={selected.contactEmail} copy notify={notify} />
             <Pair label="โรงเรียน" value={selected.school} />
             <Pair label="ที่อยู่" value={addressText} />
           </dl>
@@ -614,7 +673,9 @@ export function AdminReviewDrawer({
             )}
           </div>
 
-          {mode ? (
+          {mode === 'history' ? (
+            <SlipHistory application={selected} backendEnabled={backendEnabled} close={closeMode} notify={notify} />
+          ) : mode ? (
             <Popup title={confirmTitles[mode]} close={closeMode} busy={busy}>
               <form onSubmit={submitDecision}>
                 <p>{selected.candidate} · {code}</p>
@@ -625,6 +686,13 @@ export function AdminReviewDrawer({
                     {mode === 'deleted' ? (
                       <p>นำใบสมัครออกจากรายการและคิวออกเลขสอบ Heat</p>
                     ) : null}
+                    {mode === 'issue' && (
+                      <p className="review-recipient">
+                        {backendEnabled ? 'ระบบจะส่งลิงก์แก้ไขสลิปไปยัง' : 'ผู้รับตัวอย่าง (ไม่ส่งอีเมลจริง)'}
+                        {selected.batchId ? 'อีเมลผู้ดำเนินการสมัคร' : 'อีเมลผู้สมัคร'}
+                        <strong>{recipient || 'ไม่พบอีเมลผู้รับ'}</strong>
+                      </p>
+                    )}
                     {mode === 'issue' ? (
                       <div className="tools">
                         {ISSUE_PRESETS.map((preset) => (
@@ -657,7 +725,7 @@ export function AdminReviewDrawer({
                   </button>
                   <button
                     type="submit"
-                    disabled={busy || (mode === 'issue' && !reason.trim())}
+                    disabled={busy || (mode === 'issue' && (!reason.trim() || !recipient))}
                     className={'btn ' + (mode === 'confirmed' ? 'primary' : 'danger')}
                   >
                     {busy

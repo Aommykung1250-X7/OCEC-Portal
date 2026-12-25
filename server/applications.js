@@ -1950,11 +1950,13 @@ export async function deleteAdminApplication(applicationId, adminId, reason = ''
   });
 }
 
-async function queryApplications({ userId = null, excludeDrafts = false, applicationId = null, client = getPool() } = {}) {
+async function queryApplications({ adminDetail = false, userId = null, excludeDrafts = false, applicationId = null, client = getPool() } = {}) {
   const result = await client.query(`SELECT a.id AS application_id, a.source, a.status AS application_status, a.submitted_at,
       a.approved_at, a.school_batch_id, a.registration_total_satang, a.paper_total_satang, a.non_refundable_adjustment_satang, a.total_satang,
       a.source_heat_application_id, a.marketing_consent, a.review_note, edit_rule.edit_deadline, edit_rule.editable AS edit_window_open,
       edit_history.change_history,
+      ${adminDetail ? `EXISTS (SELECT 1 FROM audit_logs al WHERE al.entity_type='application'
+        AND al.entity_id=a.id::text AND al.action='mark_slip_issue') AS has_slip_history,` : ''}
       ap.first_name_en, ap.middle_name_en, ap.last_name_en, ap.first_name_th, ap.last_name_th,
       ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.school_name, ap.contact_email,
       ap.contact_phone, ap.address,
@@ -2050,6 +2052,8 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
         canEdit: row.application_status === 'approved' && Boolean(row.edit_window_open),
         batchId: row.school_batch_id || '',
         groupName: row.group_name || '',
+        ...(adminDetail && { hasSlipHistory: row.has_slip_history,
+          ...(row.school_batch_id && { coordinatorEmail: row.coordinator_email }) }),
         ...(row.submission_email_recipient ? { submissionEmail: {
           recipient: row.submission_email_recipient, status: row.submission_email_status,
         } } : {}),
@@ -2121,7 +2125,29 @@ async function queryApplications({ userId = null, excludeDrafts = false, applica
 export async function listMyApplications(userId, _userEmail = null) { return queryApplications({ userId }); }
 export async function listAllApplications() { return queryApplications({ excludeDrafts: true }); }
 export async function getAdminApplication(applicationId) {
-  return (await queryApplications({ applicationId, excludeDrafts: true }))[0] || null;
+  return (await queryApplications({ applicationId, excludeDrafts: true, adminDetail: true }))[0] || null;
+}
+
+export async function listSlipIssueHistory(applicationId) {
+  // Each affected application gets an audit entry in the same transaction as the
+  // replacement token. PostgreSQL now() is shared by those writes, including older issues.
+  const result = await getPool().query(`SELECT al.created_at AS "createdAt",
+      al.after_data->>'reviewNote' AS reason, t.recipient_email AS recipient,
+      CASE WHEN j.last_error LIKE 'MANUAL_REVIEW_REQUIRED:%' THEN 'manual' ELSE j.status END AS status,
+      j.completed_at AS "sentAt", t.expires_at AS "expiresAt",
+      CASE WHEN replaced.id IS NOT NULL THEN 'replaced' WHEN t.revoked_at IS NOT NULL THEN 'revoked'
+        WHEN t.expires_at <= now() THEN 'expired' WHEN t.used_at IS NULL AND t.token_hash IS NOT NULL THEN 'active' END AS "linkStatus"
+    FROM audit_logs al JOIN applications a ON a.id=$1::uuid AND al.entity_id=a.id::text
+    LEFT JOIN slip_replacement_tokens t ON t.created_at=al.created_at AND t.payment_id IN (
+      SELECT p.id FROM payments p WHERE p.application_id=a.id OR p.school_batch_id=a.school_batch_id)
+    LEFT JOIN integration_jobs j ON j.kind='gmail.send'
+      AND j.dedupe_key='slip-replacement:'||t.payment_id::text||':'||t.token_hash
+    LEFT JOIN audit_logs replaced ON replaced.entity_type='application' AND replaced.entity_id=al.entity_id
+      AND replaced.action='replace_payment_slip' AND replaced.created_at=t.used_at
+      AND replaced.after_data->>'paymentId'=t.payment_id::text
+    WHERE al.entity_type='application' AND al.action='mark_slip_issue' AND al.entity_id=$1::uuid::text
+    ORDER BY al.created_at DESC,al.id DESC`, [applicationId]);
+  return result.rows;
 }
 
 function mapAdminApplicationNote(row) {

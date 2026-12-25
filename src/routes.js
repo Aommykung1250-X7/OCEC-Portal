@@ -1,5 +1,7 @@
 export const pageLabels = {
   home: "ภาพรวม",
+  privacy: "นโยบายความเป็นส่วนตัว",
+  terms: "ข้อกำหนดการใช้งาน",
   "apply-heat": "สมัครสอบ",
   "apply-final": "สมัครสอบ Final",
   applications: "ใบสมัครของฉัน",
@@ -37,6 +39,7 @@ export function isAdminPortalPath(pathname = window.location.pathname) {
 }
 
 const staticRoutePaths = {
+  privacy: "/privacy", terms: "/terms",
   home: "/", "apply-heat": "/apply", "apply-final": "/apply/final", applications: "/applications",
   "lookup-choice": "/status", "check-status": "/status", "edit-method": "/edit", "edit-verify": "/edit/verify",
   "slip-upload": "/slip-upload", "slip-replacement": "/slip-replacement", "final-confirm": "/results", results: "/results",

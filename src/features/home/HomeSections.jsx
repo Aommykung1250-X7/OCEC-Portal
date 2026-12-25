@@ -428,7 +428,11 @@ export function HomeFooter() {
         <a className="home-footer-line" href={HELP_URL} target="_blank" rel="noopener noreferrer">
           ติดต่อศูนย์ช่วยเหลือผ่าน LINE Official
         </a>
-        <p className="home-footer-copy">© 2026 OCEC • ความเป็นส่วนตัว</p>
+        <div className="policy-links">
+          <a href="/privacy">นโยบายความเป็นส่วนตัว</a>
+          <a href="/terms">ข้อกำหนดการใช้งาน</a>
+        </div>
+        <p className="home-footer-copy">© 2026 OCEC</p>
         <IconAttribution className="text-xs text-[#93a4c9] underline hover:text-white" />
       </div>
     </footer>

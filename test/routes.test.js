@@ -7,6 +7,8 @@ const locationFor = (path) => new URL(path, 'https://portal.example');
 test('public and admin deep links resolve to the same pages after a reload', () => {
   const cases = [
     ['/', 'home', ''],
+    ['/privacy', 'privacy', ''],
+    ['/terms', 'terms', ''],
     ['/apply/', 'apply-heat', ''],
     ['/applications', 'applications', ''],
     ['/applications/abc', 'application-detail', 'abc'],

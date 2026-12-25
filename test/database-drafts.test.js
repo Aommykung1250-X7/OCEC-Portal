@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { getPool } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { verifyPublicEditAccess, listPublicEditRounds, searchPublicEditApplications, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
+import { getAdminApplication, listSlipIssueHistory, verifyPublicEditAccess, listPublicEditRounds, searchPublicEditApplications, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
 import { loadCatalog, saveCatalogSnapshot } from '../server/catalog.js';
 import { app } from '../server/index.js';
 import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } from '../server/integrationQueue.js';
@@ -999,6 +999,26 @@ if (!testUrl) {
     assert.deepEqual(token.rows.map((row) => row.recipient_email), [coordinatorEmail]);
     const email = await getPool().query("SELECT payload->>'to' AS recipient FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1", [`slip-replacement:${payment.rows[0].id}:%`]);
     assert.deepEqual(email.rows.map((row) => row.recipient), [coordinatorEmail]);
+    const sibling = batch.applicationIds[1];
+    const detail = await getAdminApplication(sibling);
+    assert.equal(detail.coordinatorEmail, coordinatorEmail);
+    assert.equal(detail.hasSlipHistory, true);
+    const mine = (await listMyApplications(ownerId)).find(item => item.id === sibling);
+    assert.ok(mine && !('coordinatorEmail' in mine) && !('hasSlipHistory' in mine));
+    const history = await listSlipIssueHistory(sibling);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].recipient, coordinatorEmail);
+    assert.equal(history[0].reason, 'ภาพสลิปไม่ชัด');
+    assert.equal(history[0].status, 'pending');
+    assert.equal(history[0].linkStatus, 'active');
+    assert.deepEqual(Object.keys(history[0]).sort(), ['createdAt','expiresAt','linkStatus','reason','recipient','sentAt','status']);
+    await getPool().query("UPDATE integration_jobs SET status='completed', completed_at=now() WHERE dedupe_key LIKE $1", [`slip-replacement:${payment.rows[0].id}:%`]);
+    await reviewApplication(sibling, { decision: 'slip_issue', reason: 'ยอดไม่ถูกต้อง' }, adminId);
+    const updated = await listSlipIssueHistory(batch.applicationIds[0]);
+    assert.deepEqual(updated.map(entry => [entry.reason, entry.status, entry.linkStatus]), [
+      ['ยอดไม่ถูกต้อง', 'pending', 'active'], ['ภาพสลิปไม่ชัด', 'completed', 'revoked'],
+    ]);
+    assert.ok(updated[1].sentAt);
     const statuses = await getPool().query('SELECT status FROM applications WHERE school_batch_id=$1', [batch.id]);
     assert.ok(statuses.rows.every((row) => row.status === 'slip_issue'));
   });
