@@ -92,7 +92,8 @@ test('payment account selection saves only the chosen account and survives reloa
 
 test('competition choice edits save to the catalog and load into the round form', async ({ page }) => {
   await formOptionsPage(page);
-  const competitions = await openAccordion(page, 'รายการสอบทั้งหมด');
+  const competitions = await openAccordion(page, 'ตั้งค่าระบบ');
+  await expect(competitions.getByRole('heading', { name: 'รายการสอบทั้งหมด' })).toBeVisible();
   const timoInput = competitions.getByLabel('ชื่อย่อ TIMO');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
   await timoInput.fill('TIMO-QA');
@@ -247,7 +248,7 @@ test('catalog panels keep actions in bounds on mobile and desktop', async ({ pag
     await expect(page.locator('summary strong', { hasText: 'ระดับชั้น' })).toHaveCount(0);
     await expect(page.locator('summary strong', { hasText: 'เสื้อรอบ Final' })).toHaveCount(0);
 
-    for (const title of ['บัญชีรับชำระเงิน', 'ข้อสอบเก่าและราคา', 'ศูนย์สอบกลาง', 'รายการสอบทั้งหมด']) {
+    for (const title of ['บัญชีรับชำระเงิน', 'ข้อสอบเก่าและราคา', 'ศูนย์สอบกลาง', 'ตั้งค่าระบบ']) {
       const panel = await openAccordion(page, title);
       await expectNoOverflow();
       // Verify inputs use clean solid styled borders instead of native browser inset gray frames
@@ -288,4 +289,39 @@ test('round creation and editing remain usable at mobile widths', async ({ page 
     await expect(editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true })).toBeVisible();
     await expectNoHorizontalPageOverflow();
   }
+});
+
+test('system settings accordion keeps competitions on top and saves public visible academic years below', async ({ page }) => {
+  await formOptionsPage(page);
+  let settings = await openAccordion(page, 'ตั้งค่าระบบ');
+
+  const compHeading = settings.getByRole('heading', { name: 'รายการสอบทั้งหมด' });
+  const visibilityHeading = settings.getByRole('heading', { name: 'ปีการศึกษาที่แสดงบนหน้าสาธารณะ' });
+  await expect(compHeading).toBeVisible();
+  await expect(visibilityHeading).toBeVisible();
+
+  // Verify public year visibility section sits directly below the competition list section
+  const compBox = await compHeading.boundingBox();
+  const visibilityBox = await visibilityHeading.boundingBox();
+  expect(compBox && visibilityBox && visibilityBox.y > compBox.y).toBe(true);
+
+  const result2026 = settings.getByLabel('แสดงผลสอบปี 2026');
+  const status2026 = settings.getByLabel('แสดงสถานะและแก้ไขใบสมัครปี 2026');
+  await expect(result2026).toBeChecked();
+  await expect(status2026).toBeChecked();
+
+  const savedHide = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
+  await result2026.uncheck();
+  await savedHide;
+
+  await page.reload();
+  settings = await openAccordion(page, 'ตั้งค่าระบบ');
+  await expect(settings.getByLabel('แสดงผลสอบปี 2026')).not.toBeChecked();
+  await expect(settings.getByLabel('แสดงสถานะและแก้ไขใบสมัครปี 2026')).toBeChecked();
+
+  // Restore checked state cleanly
+  const savedRestore = page.waitForResponse((response) => response.url().endsWith('/api/admin/catalog/options') && response.request().method() === 'PUT' && response.ok());
+  await settings.getByLabel('แสดงผลสอบปี 2026').check();
+  await savedRestore;
+  await expect(settings.getByLabel('แสดงผลสอบปี 2026')).toBeChecked();
 });

@@ -3,6 +3,7 @@ import { normalizeGradeKey } from '../shared/competitionGrades.js';
 import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
 import { enqueueCertificatePhotoRenameJobs, enqueueIntegrationJob } from './integrationQueue.js';
+import { getEffectivePublicResultYearValues } from './publicVisibility.js';
 
 const clean = (value, length = 255) => String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, length);
 const normalized = (value) => clean(value).toLocaleLowerCase('en');
@@ -511,6 +512,11 @@ export async function listPublishedResults(filters = {}) {
   if (filters.ownerId) {
     params.push(filters.ownerId);
     conditions.push(`a.owner_user_id=$${params.length} AND a.deleted_at IS NULL`);
+  } else {
+    const visibleYearValues = await getEffectivePublicResultYearValues();
+    if (!visibleYearValues.length) return [];
+    params.push(visibleYearValues);
+    conditions.push(`${yearExpr}=ANY($${params.length}::text[])`);
   }
 
   if (filters.applicationId) {
@@ -654,6 +660,10 @@ export async function listPublishedResults(filters = {}) {
 }
 
 export async function listPublishedResultFilters() {
+  const visibleYearValues = await getEffectivePublicResultYearValues();
+  if (!visibleYearValues.length) {
+    return { targets: [], competitions: [], years: [], rounds: [], grades: [] };
+  }
   const [targetsRes, gradesRes] = await Promise.all([
     getPool().query(`SELECT coalesce(res.snapshot_exam_round_id, r.id) AS target_id,
         coalesce(res.snapshot_competition_id, r.competition_id) AS competition_id,
@@ -666,14 +676,17 @@ export async function listPublishedResultFilters() {
       FROM results res JOIN application_items ai ON ai.id=res.application_item_id
       JOIN exam_rounds r ON r.id=ai.exam_round_id JOIN competitions c ON c.id=r.competition_id
       WHERE ${activePublishedResultGuard}
+        AND coalesce(res.snapshot_year, r.year)=ANY($1::text[])
       GROUP BY 1,2,3,4,5,6,7
-      ORDER BY MAX(res.published_at) DESC,6 DESC,3`),
+      ORDER BY MAX(res.published_at) DESC,6 DESC,3`, [visibleYearValues]),
     getPool().query(`SELECT DISTINCT coalesce(res.snapshot_grade, g.label) AS label,
         coalesce(res.snapshot_grade_sort_order, g.sort_order) AS sort_order
       FROM results res JOIN application_items ai ON ai.id=res.application_item_id
+      JOIN exam_rounds r ON r.id=ai.exam_round_id
       JOIN grade_catalog g ON g.id=ai.grade_id
       WHERE ${activePublishedResultGuard}
-      ORDER BY 2,1`),
+        AND coalesce(res.snapshot_year, r.year)=ANY($1::text[])
+      ORDER BY 2,1`, [visibleYearValues]),
   ]);
 
   const targets = targetsRes.rows.map((row) => ({

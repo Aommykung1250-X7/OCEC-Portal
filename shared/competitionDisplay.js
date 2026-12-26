@@ -25,10 +25,14 @@ export function formatCompetitionRoundTitle(name, exam) {
   return [name, round, formatGregorianCompetitionYear(exam.year)].filter(Boolean).join(' ');
 }
 
-export function openEditRoundOptions(exams, competitions) {
+export function openEditRoundOptions(exams, competitions, visibleYears = null) {
   const names = new Map(competitions.filter(c => c.active !== false).map(c => [c.id, c.short || c.id.toUpperCase()]));
+  const allowedYears = Array.isArray(visibleYears)
+    ? new Set(visibleYears.map((year) => formatGregorianCompetitionYear(year)).filter(Boolean))
+    : null;
   return exams
-    .filter(exam => exam.isOpen && exam.active !== false && names.has(exam.competitionId))
+    .filter(exam => exam.isOpen && exam.active !== false && names.has(exam.competitionId)
+      && (!allowedYears || allowedYears.has(formatGregorianCompetitionYear(exam.year))))
     .sort((a, b) => compareCompetitionYearsDescending(a.year, b.year)
       || names.get(a.competitionId).localeCompare(names.get(b.competitionId)))
     .map(exam => ({

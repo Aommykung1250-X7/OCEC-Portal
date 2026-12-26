@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
+import { loadPublicVisibilityState, normalizePublicVisibilityInput, persistPublicVisibilitySettings } from './publicVisibility.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
@@ -144,6 +145,7 @@ async function loadCatalogWithClient(client) {
      WHERE res.published_at IS NOT NULL`,
   );
   const revisionResult = await client.query('SELECT revision FROM catalog_revisions WHERE singleton=true');
+  const publicVisibility = await loadPublicVisibilityState(client);
 
   const gradeById = new Map(grades.rows.map((grade) => [grade.id, grade.label]));
   const gradeOrder = new Map(grades.rows.map((grade, index) => [grade.label, index]));
@@ -296,6 +298,7 @@ async function loadCatalogWithClient(client) {
     }),
     centerPosterVersion: centerPoster.rows[0]?.version || null,
     finalShirtImages: globalShirtImages,
+    publicVisibility,
     revision: Number(revisionResult.rows[0]?.revision || 1),
   };
 }
@@ -310,6 +313,7 @@ export function toPublicCatalogDto(catalog) {
   if (!catalog) return catalog;
   return {
     progressionResultsPublished: Boolean(catalog.progressionResultsPublished),
+    publicStatusYears: Array.isArray(catalog.publicVisibility?.statusYears) ? catalog.publicVisibility.statusYears : [],
     competitions: (catalog.competitions || []).map((comp) => ({
       id: comp.id,
       short: comp.short,
@@ -547,6 +551,7 @@ function normalizeGeneralCatalogSections(snapshot, { gradesOptional = false, pap
  */
 export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptions = {}) {
   const { centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { gradesOptional: true, papersOptional: true });
+  const publicVisibilityInput = normalizePublicVisibilityInput(snapshot?.publicVisibility);
   const expectedRevision = revisionOptions.expectedRevision ?? parseCatalogRevision(snapshot?.expectedRevision ?? snapshot?.revision);
   return transaction(async (client) => {
     await assertAndBumpCatalogRevision(client, {
@@ -603,6 +608,10 @@ export async function saveGeneralCatalogOptions(snapshot, actorId, revisionOptio
         );
       }
       await client.query('DELETE FROM past_paper_sale_items WHERE past_paper_id IN (SELECT id FROM past_papers WHERE archived=true OR active=false)');
+    }
+
+    if (publicVisibilityInput) {
+      await persistPublicVisibilitySettings(client, publicVisibilityInput, actorId);
     }
 
     const after = await catalogAuditSnapshot(client);
@@ -848,7 +857,8 @@ async function catalogAuditSnapshot(client) {
     'centers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'code',code,'name',name,'active',active) ORDER BY code),'[]'::jsonb) FROM exam_centers),
     'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'paperRoundType',paper_round_type,'paperYear',paper_year,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived,'needsReview',needs_review) ORDER BY id),'[]'::jsonb) FROM past_papers),
     'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'showInHeatForm',show_in_heat_form,'showInFinalForm',show_in_final_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
-    'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM competitions)
+    'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM competitions),
+    'publicVisibility',coalesce((SELECT jsonb_build_object('resultsYears',results_years,'statusYears',status_years) FROM public_visibility_settings WHERE singleton=true), jsonb_build_object('resultsYears',NULL,'statusYears',NULL))
   ) AS snapshot`);
   return result.rows[0].snapshot;
 }
@@ -861,6 +871,7 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
   if (snapshot?.pastPapers !== undefined && !Array.isArray(snapshot.pastPapers)) {
     throw fail('Catalog field pastPapers must be an array');
   }
+  const publicVisibilityInput = normalizePublicVisibilityInput(snapshot?.publicVisibility);
   const expectedRevision = revisionOptions.expectedRevision ?? parseCatalogRevision(snapshot?.expectedRevision ?? snapshot?.revision);
   const { labelIds, duplicateGradeIds, grades, centers, competitions, papers } = normalizeGeneralCatalogSections(snapshot, { papersOptional: true });
   const roundIds = new Set();
@@ -1058,6 +1069,10 @@ export async function saveCatalogSnapshot(snapshot, actorId, revisionOptions = {
            active=excluded.active`,
         [account.id, account.bankName, account.accountName, account.accountNumber, account.category, account.showInForm, account.showInHeatForm, account.showInFinalForm, account.active],
       );
+    }
+
+    if (publicVisibilityInput) {
+      await persistPublicVisibilitySettings(client, publicVisibilityInput, actorId);
     }
 
     const after = await catalogAuditSnapshot(client);

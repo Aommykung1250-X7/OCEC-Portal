@@ -4,7 +4,7 @@ import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE } from "../.
 import { CenterPosterSettings } from "./CenterPosterSettings.jsx";
 
 export function AdminFormOptionAccordion({ title, description, count, panelClassName, id, children }) {
-  const icons = { "payment-accounts-settings": "card", "center-catalog-settings": "building", "past-paper-settings": "book", "competition-catalog-settings": "award" };
+  const icons = { "payment-accounts-settings": "card", "center-catalog-settings": "building", "past-paper-settings": "book", "competition-catalog-settings": "settings" };
   return <details id={id} name="catalog-options" open={id === "payment-accounts-settings"} className="surface admin-form-option-accordion group min-w-0 overflow-hidden rounded-[14px] border border-[#e2e8f4] bg-white p-0 transition-colors duration-150 hover:border-[#c9d8f5] open:border-[#b7caf2] open:bg-[#fdfdff] motion-reduce:transition-none">
     <summary className="admin-form-option-summary grid min-h-16 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-[9px] px-3 py-2.5 sm:min-h-[70px] sm:grid-cols-[minmax(0,1fr)_auto_18px] sm:gap-3.5 sm:px-[17px] sm:py-3">
       <Icon name={icons[id]} size={17} /><strong>{title}</strong>

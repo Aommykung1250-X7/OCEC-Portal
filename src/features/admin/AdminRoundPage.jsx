@@ -102,6 +102,8 @@ export function AdminRoundPage({
   onCenterPosterVersionChange,
   competitionCatalog = [],
   setCompetitionCatalog,
+  publicVisibility = null,
+  setPublicVisibility,
   pastPaperCatalog = [],
   paymentAccounts = [],
   setPaymentAccounts,
@@ -579,6 +581,7 @@ export function AdminRoundPage({
           <p className="m-0 text-xs font-medium text-emerald-700" role="status">บันทึกแล้ว</p>
         ) : null}
         <CatalogOptions
+          examCatalog={examCatalog}
           centerCatalog={centerCatalog}
           centerFile={centerFile}
           centerPreview={centerPreview}
@@ -607,6 +610,8 @@ export function AdminRoundPage({
           addCompetitionChoice={addCompetitionChoice}
           updateCompetitionChoice={updateCompetitionChoice}
           removeCompetitionChoice={removeCompetitionChoice}
+          publicVisibility={publicVisibility}
+          onUpdatePublicVisibility={setPublicVisibility}
           paymentAccounts={paymentAccounts}
           newPaymentAccount={newPaymentAccount}
           setNewPaymentAccount={setNewPaymentAccount}
