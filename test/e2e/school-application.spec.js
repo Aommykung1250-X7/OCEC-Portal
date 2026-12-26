@@ -204,6 +204,7 @@ test('school application remains usable with long Thai validation text at mobile
 });
 
 test('school application keeps applicant changes across steps and submits the remaining applicant', async ({ page }) => {
+  test.slow(); // Multiple applicant edits, removals and submission in one browser session.
   await page.route('**/api/past-papers/sellable*', async (route) => {
     await route.fulfill({
       status: 200,
