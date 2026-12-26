@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
 import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
-import { assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
+import { applicationEditWindow, assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
 import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
 import { deleteGoogleDriveFile, downloadGoogleDriveFile, EMAIL_BRAND, uploadGoogleDriveFile } from './googleWorkspace.js';
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
@@ -1420,6 +1420,10 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
             selectedRound={...round,final_package_prices:{...Object.fromEntries(Object.entries(currentPrices).map(([code,amount])=>[code,Math.round(amount*100)])),[packageCode]:prior.final_package_price_satang},final_guest_price_satang:prior.final_guest_price_satang};
           }
           finalSelection=resolveStoredFinalSelection(selectedRound,{...itemInput,packageCode,shirtSize:itemInput.shirtSize ?? prior?.shirt_size,guests:itemInput.guests ?? prior?.final_guests ?? []});
+          if (retained && prior.shirt_size !== finalSelection.shirtSize &&
+              (application.status !== 'approved' || !(await applicationEditWindow(client, applicationId)).editable)) {
+            throw invalid('ใบสมัครนี้ยังไม่เปิดให้เปลี่ยนไซซ์เสื้อ', 409);
+          }
         } else if(itemInput.guests?.length || itemInput.packageCode)throw invalid('ข้อมูล Guest ต้องใช้แพ็กเกจรอบ Final ที่ถูกต้อง');
         const feeSatang = finalSelection ? Math.round(finalSelection.total*100) : retained && prior.format === format
           ? Number(prior.fee_satang)
@@ -1647,7 +1651,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
 
 async function updateApplicationProfile(applicationId, input, { ownerId = null, publicIdentity = null } = {}) {
   return transaction(async (client) => {
-    const found = await client.query(`SELECT a.id AS application_id,a.applicant_id,a.owner_user_id,a.school_batch_id,a.status,a.version,
+    const found = await client.query(`SELECT a.id AS application_id,a.applicant_id,a.owner_user_id,a.school_batch_id,a.template_publication_opt_out,a.status,a.version,
       ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,ap.date_of_birth,ap.school_name,ap.contact_email,ap.contact_phone,ap.address
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=$1 AND a.deleted_at IS NULL FOR UPDATE OF a,ap`, [applicationId]);
     if (!found.rowCount) throw invalid('Application not found', 404);
@@ -1697,6 +1701,8 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
       ['นามสกุลภาษาไทย', target.last_name_th || '', next.thaiLastName], ['โรงเรียน', target.school_name, next.schoolName],
       ['อีเมลติดต่อ', target.contact_email, next.contactEmail], ['เบอร์โทรศัพท์', target.contact_phone, next.contactPhone],
     ].filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
+    const withdrawOptOut = input.templatePublicationOptOut === false && target.template_publication_opt_out === true;
+    if (withdrawOptOut) targetChanges.push(['งดเผยแพร่เทมเพลต', 'งดเผยแพร่', 'ไม่ได้เลือก']);
     const previousTargetAddress = normalizeAddressObject(target.address);
     if (!isDeepStrictEqual(previousTargetAddress, next.address)) {
       targetChanges.push(['ที่อยู่', JSON.stringify(previousTargetAddress), JSON.stringify(next.address)]);
@@ -1705,7 +1711,9 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
 
     await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
       contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
-    const updated = await client.query('UPDATE applications SET version=version+1 WHERE id=$1 RETURNING version', [applicationId]);
+    const updated = await client.query(`UPDATE applications SET version=version+1,
+      template_publication_opt_out=CASE WHEN $2 THEN false ELSE template_publication_opt_out END
+      WHERE id=$1 RETURNING version`, [applicationId, withdrawOptOut]);
     if (publicIdentity) await client.query('UPDATE public_edit_access SET application_version=$2 WHERE application_id=$1', [applicationId, updated.rows[0].version]);
     for (const duplicateUpdate of duplicateUpdates) {
       await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateUpdate.key, duplicateUpdate.itemId]);
@@ -1760,19 +1768,7 @@ async function getPhotoUploadContext(applicationId, userId, _userEmail, isAdmin)
   return { application, items: items.rows };
 }
 
-async function applicationEditWindow(db, applicationId) {
-  const { rows: [window] } = await db.query(`SELECT min(r.edit_close_date) AS edit_deadline,
-      bool_and(r.edit_close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r.edit_close_date) AS editable,
-      bool_and(r.round_type IN ('FINAL','FINAL_X')) AS final_only
-    FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.application_id=$1`, [applicationId]);
-  return window;
-}
-
 function assertCertificatePhotoState(status, eligibility) {
-  if (eligibility.final_only) {
-    if (!['pending','slip_issue','approved'].includes(status)) throw invalid('ใบสมัครอยู่นอกช่วงเวลาที่อนุญาตให้อัปโหลดภาพ', 409);
-    return;
-  }
   if (status !== 'approved') throw invalid('สามารถอัปโหลดภาพได้หลังผู้ดูแลระบบอนุมัติใบสมัครแล้วเท่านั้น', 409);
   if (!eligibility.editable) throw invalid('สามารถจัดการรูปนักเรียนได้เฉพาะในช่วงแก้ไขข้อมูลใบสมัครเท่านั้น', 409);
 }
@@ -2260,6 +2256,7 @@ function publicEditApplication(application) {
     year: application.year,
     status: application.status,
     canEdit: application.canEdit,
+    templatePublicationOptOut: application.templatePublicationOptOut,
     editDeadline: application.editDeadline,
     candidate: application.candidate,
     nameParts: application.nameParts,

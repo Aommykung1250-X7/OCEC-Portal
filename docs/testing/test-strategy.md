@@ -1,8 +1,10 @@
 # OCEC Portal test strategy and decision log
 
-Updated: 24 November 2026. Scope: OCEC Portal only.
+Updated: 26 December 2026. Scope: OCEC Portal only.
 
-> **Authoritative Business Rules (OCEC-21):** All reconciled product decisions (including `D01`–`D12` below and later P0 rules) are consolidated with owners, dates, and CI-verified acceptance tests in [docs/business-rules-registry.md](../business-rules-registry.md).
+> **Authoritative Business Rules (OCEC-21):** All reconciled product decisions (including `D01`–`D12` below and later P0 rules) are consolidated with owners, dates, and existing test references in [docs/business-rules-registry.md](../business-rules-registry.md).
+
+See [26 December acceptance plan](registration-release-plan.md) for rollout checks.
 
 ## Purpose
 
@@ -24,7 +26,7 @@ The current website, `OCEC-Portal-Requirements.md`, `docs/backend/implementation
 | D06 | Internal admin notes edit/delete policy | **Decided 12 Oct 2026:** admins may edit and delete notes, and both operations must retain history. |
 | D07 | Public lookup's `rejected` status versus the two-status rule | **Decided 12 Oct 2026:** show rejected as a third public status. |
 | D08 | Whether public rejected status includes a reason | **Decided 12 Oct 2026:** show the admin's short reason with rejected status. |
-| D09 | Heat number order within a grade | **Decided 12 Oct 2026:** English first name, then middle name, then surname, ascending. |
+| D09 | Heat number order within a grade | **Revised 26 Dec 2026:** English first name then surname, item creation time and ID. Ignore middle names. |
 | D10 | Whether rejection also sends an email | **Decided 12 Oct 2026:** send the applicant a rejection email with the short reason. The public lookup rule is D08. |
 | D11 | Google Workspace test environment | **Decided 12 Oct 2026:** there is no separate Google account or credentials; use HTTP mocks for Gmail, Drive, and Sheets. Do not call the real provider. |
 | D12 | Final ownership after school Heat | **Decided 16 Oct 2026:** search name, select an exam, verify phone last four, then require Google login; Final belongs to the applicant-selected Google account while school Heat remains coordinator-owned. Self Heat Final uses the Heat owner's account. |
@@ -130,7 +132,7 @@ Legend: `A` automated and passing; `F` automated and currently failing; `P` plan
 | CAT-05 | Center count report groups per competition, center, grade, and year | A |
 | ID-01 | Heat IDs are assigned only after close and admin confirmation, including pending applications | P (manual close path covered) |
 | ID-02 | IDs are unique: 3 digit center plus 4 digit sequence, per center from 0001 | P (one center covered) |
-| ID-03 | Sort by center, configured grade order, English first/middle/surname, then submission time for ties | A |
+| ID-03 | Sort by center, configured grade order, English first/surname, item creation time and ID. Ignore legacy middle names | A (legacy middle names, timestamp and ID ties) |
 | ID-04 | Concurrent generation is idempotent; cancelled/reassigned numbers are audited | P |
 
 ### Results and Final
@@ -162,7 +164,8 @@ Legend: `A` automated and passing; `F` automated and currently failing; `P` plan
 | INT-06 | Failed jobs have bounded retries, actionable admin status, and safe manual retry | A (automatic backoff/exhaustion and atomic manual retry audit) |
 | OPS-01 | Migrations work on empty DB and upgrade prior schema; readiness fails before latest migration | P |
 | OPS-02 | Public/private file responses use correct cache, content type, and access controls | P |
-| PHOTO-01 | Optional certificate photo upload/replace/delete authorization, deadline, format and 10 MB limit | P (file signature, ownership, approval, number and deadline covered before Drive) |
+| PHOTO-01 | Photo changes in all rounds require approval and an open edit window, independent of exam numbers. Verify ownership, signature, format and 10 MB limit | A (API and browser coverage) |
+| SHIRT-01 | Final and Final X post-submission size edits use the same approval and deadline checks as PHOTO-01 on both UI and API. Keep initial selection and exclude Heat. | A (database and browser tests) |
 | AUDIT-01 | Admin edits create an immutable before/after history tied to actor and time | P |
 | AUDIT-02 | Internal admin notes are private and attributed; edit/delete preserve before/after history and cannot be seen in public or applicant views | A |
 

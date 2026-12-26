@@ -83,12 +83,9 @@ export const HEAT_PHOTO_DESCRIPTION = "ใช้สำหรับจัดท�
 
 export function getCertificatePhotoAvailability(application, examCatalog = [], today = getBangkokTodayISO()) {
   const hasRounds = Boolean(application?.competitions?.length);
-  if (["FINAL", "FINAL_X"].includes(getApplicationRoundType(application))) {
-    const submitted = ["pending", "slip_issue", "confirmed"].includes(application?.status);
-    return { canUpload: submitted && hasRounds, canRemove: false };
-  }
+  const finalRound = ["FINAL", "FINAL_X"].includes(getApplicationRoundType(application));
   const canUpload = hasRounds && isApplicationEditable(application, examCatalog, today);
-  return { canUpload, canRemove: canUpload, editDeadline: getApplicationEditDeadline(application, examCatalog) };
+  return { canUpload, canRemove: canUpload && !finalRound, editDeadline: getApplicationEditDeadline(application, examCatalog) };
 }
 
 export function getApplicationEditDeadline(application, examCatalog) {
@@ -97,6 +94,7 @@ export function getApplicationEditDeadline(application, examCatalog) {
   const roundExams = (examCatalog || []).filter((exam) => exam.year === application?.year && getExamRoundType(exam) === roundType);
   const competitionIds = new Set((application?.competitions || []).map((item) => item.id));
   const matchingExams = roundExams.filter((exam) => competitionIds.has(exam.competitionId));
+  if (matchingExams.some((exam) => !exam.editCloseDate)) return "";
   return (matchingExams.length ? matchingExams : roundExams)
     .map((exam) => exam.editCloseDate)
     .filter(Boolean)

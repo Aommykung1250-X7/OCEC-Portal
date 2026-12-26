@@ -25,8 +25,8 @@ async function fixtureFor(page, { multiple = false } = {}) {
     await db.query("UPDATE applications SET status='approved' WHERE id=$1",[fixture.id]);
     for (const [index,competition] of (multiple ? ['bbb','hkiso'] : ['bbb']).entries()) {
       const round = `shirt-browser-${randomUUID()}`;
-      await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date)
-        VALUES($1,$2,$2,'2569','FINAL',current_date-10,current_date-1)`,[round,competition]);
+      await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date)
+        VALUES($1,$2,$2,'2569','FINAL',current_date-10,current_date-1,current_date+5)`,[round,competition]);
       if (index === 0) {
         fixture.roundId = round;
         await db.query("UPDATE application_items SET exam_round_id=$1,exam_number='SHIRT123' WHERE application_id=$2",[round,fixture.id]);
@@ -95,22 +95,41 @@ test('approved Heat photos can be uploaded and replaced on the edit deadline wit
   expect((await page.request.delete('/api/applications/' + fixture.id + '/certificate-photo')).status()).toBe(409);
 });
 
-test('HEAT omits shirts and locks photos without an edit deadline; submitted Final and Final X can change sizes immediately', async ({page})=>{
+test('HEAT omits shirts and locks photos without an edit deadline; Final and Final X require approval for photo and shirt changes', async ({page})=>{
   const fixture=await fixtureFor(page);
-  await dbRun(db=>db.query("UPDATE exam_rounds SET round_type='HEAT',close_date=current_date+1 WHERE id=$1",[fixture.roundId]));
+  await dbRun(db=>db.query("UPDATE exam_rounds SET round_type='HEAT',close_date=current_date+1,edit_close_date=NULL WHERE id=$1",[fixture.roundId]));
   await page.reload();
   await expect(page.locator('.final-shirt-section')).toHaveCount(0);
   await expect(page.locator('.certificate-photo-upload')).toHaveCount(0);
   for(const type of ['FINAL','FINAL_X']){
     await dbRun(async db=>{
-      await db.query('UPDATE exam_rounds SET round_type=$1 WHERE id=$2',[type,fixture.roundId]);
+      await db.query('UPDATE exam_rounds SET round_type=$1, edit_close_date=current_date+2 WHERE id=$2',[type,fixture.roundId]);
       await db.query("UPDATE applications SET status='pending' WHERE id=$1",[fixture.id]);
       await db.query('UPDATE application_items SET exam_number=NULL WHERE application_id=$1',[fixture.id]);
     });
     await page.reload();
-    await expect(page.locator('.final-shirt-section').getByLabel('ไซซ์เสื้อ BBB')).toBeEnabled();
+    const size = page.locator('.final-shirt-section').getByLabel('ไซซ์เสื้อ BBB');
+    await expect(size).toBeDisabled();
+    await expect(page.locator('.certificate-photo-upload')).toHaveCount(0);
+    await dbRun(db => db.query("UPDATE applications SET status='approved' WHERE id=$1",[fixture.id]));
+    await page.reload();
+    await expect(size).toBeEnabled();
     await expect(page.locator('.certificate-photo-upload')).toBeVisible();
   }
+});
+
+test('owner can withdraw template opt-out in the photo section without uploading a photo', async ({ page }) => {
+  const fixture = await fixtureFor(page);
+  await dbRun(db => db.query('UPDATE applications SET template_publication_opt_out=true WHERE id=$1', [fixture.id]));
+  await page.goto(`/applications/${fixture.id}/edit`);
+  const preference = page.locator('.certificate-photo-section').getByRole('checkbox', { name: /ไม่ประสงค์/ });
+  await expect(preference).toBeChecked();
+  await preference.uncheck();
+  await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
+  await expect(page.locator('.pc-edit-saved-notice')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.certificate-photo-section')).toBeVisible();
+  await expect(preference).toHaveCount(0);
 });
 
 test('failed shirt writes show an error and can be retried without claiming success', async ({ page }) => {

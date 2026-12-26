@@ -1,3 +1,4 @@
+import { startRetention } from './retention.js';
 import { checkApplicationCopies, googleWorkspaceStatus } from './googleWorkspace.js';
 import { validateStartupConfig } from './config.js';
 import { app } from './index.js';
@@ -7,6 +8,7 @@ import { cleanupStagedUploads, stagedStorageEnabled } from './stagedUploads.js';
 
 const runtimeConfig = validateStartupConfig(process.env);
 const stopIntegrationWorker = startIntegrationWorker(app.log);
+const stopRetention = startRetention(app.log);
 function cleanupDrafts() {
   deleteExpiredRegistrationDrafts().catch(() => app.log.warn('Registration draft cleanup failed'));
 }
@@ -35,6 +37,7 @@ app.addHook('onClose', async () => {
   clearInterval(sheetAudit);
   clearInterval(draftCleanup);
   clearInterval(uploadCleanup);
+  stopRetention();
   stopIntegrationWorker();
 });
 app.addHook('onListen', async () => {
@@ -42,6 +45,7 @@ app.addHook('onListen', async () => {
   void cleanupUploads();
 });
 app.listen({ port: runtimeConfig.port, host: runtimeConfig.host }).catch((error) => {
+  stopRetention();
   stopIntegrationWorker();
   app.log.error(error);
   process.exitCode = 1;

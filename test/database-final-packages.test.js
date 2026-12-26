@@ -60,6 +60,12 @@ else {
     assert.equal(saved.competitions[0].shirtSize,'SS');
     assert.match(saved.certificatePhoto.name, /^APP-[A-F0-9]{8}_Anna_Smith\.png$/);
     assert.equal((await getPool().query('SELECT expected_satang FROM payments WHERE application_id=$1',[created.id])).rows[0].expected_satang,1690000);
+    const replace = () => uploadCertificatePhoto(created.id,photo,owner,f.candidate.applicant.contactEmail);
+    await assert.rejects(replace, {statusCode:409});
+    await getPool().query("UPDATE applications SET status='approved', approved_at=now() WHERE id=$1",[created.id]);
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=NULL WHERE id=$1",[f.targetId]);
+    await assert.rejects(replace, {statusCode:409});
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date WHERE id=$1",[f.targetId]);
     await assert.rejects(removeCertificatePhoto(created.id,owner,f.candidate.applicant.contactEmail),{statusCode:409});
     await getPool().query("UPDATE application_items SET exam_number='FINAL999' WHERE application_id=$1",[created.id]);
     const replacement=await uploadCertificatePhoto(created.id,photo,owner,f.candidate.applicant.contactEmail);
@@ -121,7 +127,11 @@ else {
     let saved=(await listMyApplications(owner)).find(row=>row.id===created.id);
     assert.equal(saved.competitions[0].packageFee,7900);
     assert.equal(saved.totalPayment,16900);
-    await updateAdminApplication(created.id,{...input,items:[{...input.items[0],guests:[],shirtSize:'L'}]},admin);
+    const changeSize = () => updateAdminApplication(created.id,{...input,items:[{...input.items[0],guests:[],shirtSize:'L'}]},admin);
+    await assert.rejects(changeSize,{statusCode:409});
+    await getPool().query("UPDATE applications SET status='approved', approved_at=now() WHERE id=$1",[created.id]);
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=current_date+1 WHERE id=$1",[f.targetId]);
+    await changeSize();
     saved=(await listMyApplications(owner)).find(row=>row.id===created.id);
     assert.equal(saved.competitions[0].guests.length,0);
     assert.equal(saved.competitions[0].fee,7900);

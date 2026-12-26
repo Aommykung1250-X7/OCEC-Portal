@@ -1,3 +1,4 @@
+import { progressionMail } from './progressionMail.js';
 import { waitingForReview } from './storageStatus.js';
 import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
@@ -97,7 +98,9 @@ async function execute(job, lease) {
     if (job.last_error === 'GMAIL_IN_FLIGHT') {
       throw Object.assign(new Error('ตรวจสอบกล่องส่งแล้วก่อนส่งอีเมลซ้ำ'), { manualReviewRequired: true });
     }
-    const payload = { ...job.payload, messageId: `ocec-job-${job.id}@portal` };
+    const mail = job.payload.resultBatchId ? await progressionMail(job.payload) : job.payload;
+    if (!mail) return;
+    const payload = { ...mail, messageId: `ocec-job-${job.id}@portal` };
     if (payload.encryptedText) {
       payload.text = decryptQueuedEmailText(payload.encryptedText);
       delete payload.encryptedText;
@@ -135,7 +138,7 @@ export async function processIntegrationJob() {
     const manual = mailAccepted || Boolean(error?.manualReviewRequired);
     const delay = RETRY_DELAYS_SECONDS[Math.min(job.attempts - 1, RETRY_DELAYS_SECONDS.length - 1)];
     const prefix = error?.googleAccount ? blockedJobPrefix(error.googleAccount) : '';
-    const message = manual && job.kind === 'gmail.send'
+    const message = manual && job.kind === 'gmail.send' && !error?.invalidRecipient
       ? 'ตรวจสอบอีเมลในกล่องส่งแล้วก่อนลองใหม่ ระบบหยุดส่งซ้ำอัตโนมัติ'
       : prefix + String(error?.message || 'Integration request failed');
     try {

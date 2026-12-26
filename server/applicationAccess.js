@@ -17,9 +17,8 @@
  *   within TTL). Starting Final verification or holding an expired grant NEVER
  *   opens Heat application view, Heat photo management, or shirt-size access in
  *   the account portal.
- * - Whether a non-owner account that successfully submits Final should later
- *   access the original Heat application, or whether school students may upload
- *   Heat photos before Final, remains pending Process Owner sign-off (BR-OPEN-05).
+ * - A progression email or a successful later-round claim does not change
+ *   ownership of the source application (BR-15).
  */
 
 export const ACCOUNT_APPLICATION_ACCESS_SQL = 'a.deleted_at IS NULL AND ($1::uuid IS NULL OR a.owner_user_id = $1)';
@@ -69,4 +68,11 @@ export async function assertApplicationAccess(db, applicationId, user, { forUpda
     throw error;
   }
   return row;
+}
+
+export async function applicationEditWindow(db, applicationId) {
+  const { rows: [window] } = await db.query(`SELECT min(r.edit_close_date) AS edit_deadline,
+      bool_and(r.edit_close_date IS NOT NULL AND (clock_timestamp() AT TIME ZONE 'Asia/Bangkok')::date <= r.edit_close_date) AS editable
+    FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.application_id=$1`, [applicationId]);
+  return window;
 }

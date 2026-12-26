@@ -219,3 +219,21 @@ export async function ensureFinalXInvitations(db = getPool()) {
       )
     ON CONFLICT(heat_application_item_id,final_exam_round_id) DO NOTHING`);
 }
+
+// A mail link selects an item. It never grants access to its applicant or to an earlier round.
+export async function resolveProgressionLink(item, target, userId) {
+  await ensureFinalXInvitations();
+  const params = [item, target || null];
+  const { rows } = await getPool().query(`${eligibleInvitations}
+    AND heat_item.id=$1 AND ($2::text IS NULL OR fi.final_exam_round_id=$2)
+    AND (heat_application.source='school' OR heat_application.owner_user_id=$3)`, [...params, userId]);
+  if (rows.length === 1) {
+    const [row] = rows;
+    return { state: row.heat_source === 'school' ? 'verify' : 'ready', round: row.final_exam_round_id };
+  }
+  const { rows: [existing] } = await getPool().query(`SELECT a.id FROM final_invitations fi
+    JOIN applications a ON a.id=fi.claimed_application_id
+    WHERE fi.heat_application_item_id=$1 AND ($2::text IS NULL OR fi.final_exam_round_id=$2)
+      AND a.owner_user_id=$3 AND a.deleted_at IS NULL`, [...params, userId]);
+  return existing ? { state:'claimed', id:existing.id } : { state:'unavailable' };
+}

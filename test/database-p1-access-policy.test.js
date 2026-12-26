@@ -188,6 +188,8 @@ if (!testUrl) {
       const studentFinalItemId = (await db.query('SELECT id FROM application_items WHERE application_id=$1', [studentFinal.id])).rows[0].id;
       assert.ok((await listMyApplications(studentSelf.id)).some((a) => a.id === studentFinal.id), 'student owns submitted Final app');
       assert.ok(!(await listMyApplications(studentSelf.id)).some((a) => a.id === schoolApp1Id), 'Heat stays with original owner pending BR-OPEN-05');
+      assert.equal((await app.inject({ method: 'PUT', url: `/api/applications/${studentFinal.id}/shirt-sizes`, headers: { cookie: studentSelf.cookie }, payload: { items: [{ applicationItemId: studentFinalItemId, shirtSize: 'L' }] } })).statusCode, 409);
+      await db.query("UPDATE applications SET status='approved',approved_at=now() WHERE id=$1",[studentFinal.id]);
       assert.equal((await app.inject({ method: 'PUT', url: `/api/applications/${studentFinal.id}/shirt-sizes`, headers: { cookie: studentSelf.cookie }, payload: { items: [{ applicationItemId: studentFinalItemId, shirtSize: 'L' }] } })).statusCode, 200);
       assert.ok((await downloadCertificatePhoto(studentFinalItemId, studentSelf.id, studentSelf.email, false)).content.length > 0);
       // Original coordinator still owns Heat, does NOT own student's Final

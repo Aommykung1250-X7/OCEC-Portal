@@ -1,3 +1,5 @@
+import { progressionMail } from '../server/progressionMail.js';
+import { resolveProgressionLink } from '../server/finalEligibility.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -118,6 +120,7 @@ if (!process.env.TEST_DATABASE_URL) {
       folders.length = 0;
       uploads.length = 0;
       const image = Buffer.from([255,216,255,0,1,2,3]);
+      await db.query("UPDATE exam_rounds SET edit_close_date=current_date+2 WHERE id IN (SELECT exam_round_id FROM application_items WHERE application_id=$1)",[source.id]);
       const uploaded = await uploadCertificatePhoto(source.id, { fileName: 'photo.jpg', mimeType: 'image/jpeg', dataBase64: image.toString('base64') }, user, 'final-x@example.test');
       assert.equal(uploaded.photo.itemCount, 2);
       assert.deepEqual([folders.slice(0, 3), folders.slice(3)].map(group => group.map(folder => folder.name)).sort((a, b) => a[1].localeCompare(b[1])), [['2569','BBB','Final'], ['2569','HKISO','Final']]);
@@ -128,6 +131,7 @@ if (!process.env.TEST_DATABASE_URL) {
       assert.ok(uploads.every((body) => body.includes(image)));
       await importResultRows('test-hkiso-photo','hkiso-final.xlsx', [{ candidateNo: 'ISO456', grade: 'PRIMARY 1', school: 'Test School', candidate: 'Finalx Student', award: 'GOLD AWARD' }], user);
       const terminal = await publishResultBatch('test-hkiso-photo', user);
+      assert.equal((await db.query("SELECT 1 FROM integration_jobs WHERE payload->>'resultBatchId'=$1",[terminal.batchId])).rowCount,0);
       assert.equal(terminal.eligibleForFinal, 0);
       assert.equal(terminal.openedFinalRounds, 0);
       assert.equal((await db.query("SELECT count(*)::int AS total FROM final_invitations WHERE final_exam_round_id='invalid-hkiso-x'")).rows[0].total, 0);
@@ -219,6 +223,17 @@ if (!process.env.TEST_DATABASE_URL) {
       ], admin);
       const heatPublished = await publishResultBatch(heatRoundId, admin);
       assert.equal(heatPublished.eligibleForFinal, 2);
+      async function invitations(batchId, label) {
+        const jobs = await db.query("SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND payload->>'resultBatchId'=$1",[batchId]);
+        const mails = await Promise.all(jobs.rows.map(job => progressionMail(job.payload)));
+        assert.deepEqual(mails.map(mail => mail.to).sort(), [selfApplicant.contactEmail,schoolApplicant.contactEmail].sort());
+        for (const mail of mails) {
+          assert.ok(mail.html.includes('>' + label + '</a>'));
+          assert.ok(mail.text.includes('/apply/final?next='));
+        }
+        return jobs.rows;
+      }
+      await invitations(heatPublished.batchId,'สมัครรอบ FINAL');
 
       // Submit real BBB Final (source='final') for Self Heat owner via API
       const selfFinalRes = await app.inject({
@@ -297,6 +312,9 @@ if (!process.env.TEST_DATABASE_URL) {
       ], admin);
       const finalPublished = await publishResultBatch(finalRoundId, admin);
       assert.equal(finalPublished.eligibleForFinal, 2);
+      const nextJobs = await invitations(finalPublished.batchId,'สมัครรอบ FINAL X');
+      const links = await Promise.all(nextJobs.map(({payload}) => resolveProgressionLink(payload.sourceItemId,finalXRoundId,selfOwner)));
+      assert.deepEqual(links.map(link => link.state).sort(),['ready','unavailable']);
 
       // Both owners of source='final' applications see Final X eligibility via API!
       const selfEligRes = await app.inject({ method: 'GET', url: '/api/applications/final-eligibility', headers: { cookie: selfCookie } });

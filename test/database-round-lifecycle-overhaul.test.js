@@ -750,12 +750,16 @@ if (!testUrl) {
 
     // Replacing Final photo AFTER exam number exists uses <examNumber>_First_Last.<ext> immediately, while deleting Final photo is blocked (409)
     const finalItemId = (await db.query('SELECT id FROM application_items WHERE application_id=$1', [finalAppId])).rows[0].id;
-    const replaceFinalPhoto = await app.inject({
+    const replacePhoto = () => app.inject({
       method: 'POST',
       url: `/api/applications/${finalAppId}/certificate-photo`,
       headers: { cookie: userACookie },
       payload: { itemId: finalItemId, ...photoJpg },
     });
+    assert.equal((await replacePhoto()).statusCode,409);
+    await db.query("UPDATE applications SET status='approved',approved_at=now() WHERE id=$1",[finalAppId]);
+    await db.query("UPDATE exam_rounds SET edit_close_date=current_date+1 WHERE id IN (SELECT exam_round_id FROM application_items WHERE application_id=$1)",[finalAppId]);
+    const replaceFinalPhoto = await replacePhoto();
     assert.equal(replaceFinalPhoto.statusCode, 200, replaceFinalPhoto.body);
     const replacedRow = (await db.query('SELECT file_name FROM certificate_photos WHERE application_item_id=$1', [finalItemId])).rows[0];
     assert.equal(replacedRow.file_name, 'F2026001_Nicha_Srisawat.jpg');

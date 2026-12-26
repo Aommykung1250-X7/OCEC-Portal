@@ -40,7 +40,7 @@ if (!testUrl) {
     items = [];
     for (const [index, competition] of ['bbb','hkiso'].entries()) {
       const roundId = `shirt-${suffix}-${index}`;
-      await getPool().query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date) VALUES($1,$2,'Shirt Final','2569','FINAL',current_date-10,current_date-1)`, [roundId,competition]);
+      await getPool().query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date) VALUES($1,$2,'Shirt Final','2569','FINAL',current_date-10,current_date-1,current_date+5)`, [roundId,competition]);
       const item = await getPool().query(`INSERT INTO application_items(application_id,exam_round_id,grade_id,format,center_id,fee_satang,snapshot,duplicate_key,exam_number)
         VALUES($1,$2,'grade-1','paper','center-554',0,'{}',$3,$4) RETURNING id`, [applicationId,roundId,randomUUID(),`SHIRT${index}`]);
       items.push({ id: item.rows[0].id, roundId });
@@ -90,16 +90,20 @@ if (!testUrl) {
     await assert.rejects(getPool().query("UPDATE application_items SET shirt_size='XXL' WHERE id=$1", [items[0].id]), { code: '23514' });
   });
 
-  test('submitted Final and Final X sizes open immediately, while HEAT and rejected/draft applications are blocked', async () => {
-    for(const status of ['pending','slip_issue','approved']){
-      await getPool().query('UPDATE applications SET status=$1 WHERE id=$2',[status,applicationId]);
-      assert.equal((await save([entry(0,'S')])).statusCode,200);
-    }
-    for(const status of ['draft','rejected']){
+  test('Final and Final X size changes require approval and an open edit window for all items', async () => {
+    await getPool().query("UPDATE applications SET status='approved' WHERE id=$1",[applicationId]);
+    assert.equal((await save([entry(0,'S')])).statusCode,200);
+    for(const status of ['pending','slip_issue','draft','rejected']){
       await getPool().query('UPDATE applications SET status=$1 WHERE id=$2',[status,applicationId]);
       assert.equal((await save([entry(0,'M')])).statusCode,409);
     }
-    await getPool().query("UPDATE applications SET status='pending' WHERE id=$1",[applicationId]);
+    await getPool().query("UPDATE applications SET status='approved' WHERE id=$1",[applicationId]);
+    for (const deadline of [null, '2020-01-01']) {
+      await getPool().query('UPDATE exam_rounds SET edit_close_date=$1 WHERE id=$2',[deadline,items[1].roundId]);
+      assert.equal((await save([entry(0,'XL')])).statusCode,409);
+      assert.equal((await stored())[0], 'S');
+    }
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date WHERE id=$1",[items[1].roundId]);
     await getPool().query('UPDATE exam_rounds SET close_date=current_date+1 WHERE id=$1',[items[1].roundId]);
     await getPool().query('UPDATE application_items SET exam_number=NULL WHERE application_id=$1',[applicationId]);
     await getPool().query("UPDATE exam_rounds SET round_type='FINAL_X' WHERE id=$1",[items[0].roundId]);

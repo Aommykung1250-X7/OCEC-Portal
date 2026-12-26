@@ -257,8 +257,9 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
   );
 }
 
-export function EditApplicationPage({ application, onSave, navigate, examCatalog, publicAccess = false, publicCredentials = null }) {
+export function EditApplicationPage({ application, onSave, onSaveCertificatePhoto, navigate, examCatalog, publicAccess = false, publicCredentials = null }) {
   const [form, setForm] = useState(() => getApplicantEditValues(application));
+  const [withdrawOptOut, setWithdrawOptOut] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const issues = englishNameErrors(form);
   if (!form.school.trim()) issues.school = "กรุณากรอกชื่อโรงเรียน";
@@ -281,6 +282,20 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
       : !editDeadline
         ? "ยังไม่ได้กำหนดวันปิดรับการแก้ไขสำหรับรอบนี้"
         : "พ้นกำหนดแก้ไขข้อมูลแล้ว";
+
+  const publicationPreference = application.templatePublicationOptOut === true && (
+    <div className="grid gap-2">
+      <label className="flex items-start gap-3">
+        <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!withdrawOptOut}
+          disabled={!editable || saving} onChange={(event) => {
+            setWithdrawOptOut(!event.target.checked);
+            setSaved(false);
+          }} />
+        ไม่ประสงค์ให้เผยแพร่เทมเพลตแสดงความยินดีบนช่องทางสาธารณะ
+      </label>
+      <small>ยกเลิกเครื่องหมายแล้วบันทึกได้โดยไม่ต้องอัปโหลดรูปใหม่</small>
+    </div>
+  );
 
   async function submit(event) {
     event.preventDefault();
@@ -305,6 +320,7 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
         phone: form.phone.trim(),
         phoneLast4: form.phone.replace(/\D/g, "").slice(-4),
         studentInformation,
+        ...(application.templatePublicationOptOut && withdrawOptOut ? { templatePublicationOptOut: false } : {}),
       }, publicCredentials);
       if (result?.error) setError(result.error);
       else if (result?.ok) setSaved(true);
@@ -509,6 +525,19 @@ export function EditApplicationPage({ application, onSave, navigate, examCatalog
               </div>
             </div>
           </section>
+
+          {!publicAccess && onSaveCertificatePhoto ? (
+            <CertificatePhotoSection application={application}
+              availability={getCertificatePhotoAvailability(application, examCatalog)}
+              onSave={(photo) => onSaveCertificatePhoto(application.id, photo)}>
+              {publicationPreference}
+            </CertificatePhotoSection>
+          ) : publicationPreference && (
+            <section className="surface grid gap-3 p-4">
+              <h3>รูปนักเรียน</h3>
+              {publicationPreference}
+            </section>
+          )}
 
           {error ? (
             <div className="pc-results-error pc-service-alert" role="alert">
@@ -715,7 +744,9 @@ function CertificatePhotoSection({ application, availability, onSave, children }
   const isFinal = ["FINAL","FINAL_X"].includes(getApplicationRoundType(application));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const availabilityMessage = availability.editDeadline
+  const availabilityMessage = application.status !== "confirmed"
+    ? "เปลี่ยนรูปได้หลังอนุมัติและอยู่ในช่วงแก้ไขข้อมูลเท่านั้น"
+    : availability.editDeadline
     ? `จัดการรูปได้ในช่วงแก้ไขข้อมูลใบสมัครถึงวันที่ ${formatThaiDate(availability.editDeadline)}`
     : "ขณะนี้อยู่นอกช่วงแก้ไขข้อมูลใบสมัคร";
   async function choosePhoto(file) {
@@ -747,9 +778,9 @@ function CertificatePhotoSection({ application, availability, onSave, children }
   }
   return (
     <section className="surface certificate-photo-section">
-      <div className="certificate-photo-copy"><span className="certificate-photo-icon"><Icon name="image" /></span><div><p className="eyebrow">{isFinal ? "รูปที่ส่งพร้อมใบสมัคร Final / Final X" : "ช่วงแก้ไขข้อมูลใบสมัคร"}</p><h2>{isFinal ? "รูปสำหรับจัดทำเกียรติบัตร" : "รูปนักเรียน (ไม่บังคับ)"}</h2><p>{isFinal ? "รูปนี้เป็นข้อมูลบังคับของใบสมัคร สามารถเปลี่ยนรูปภาพได้" : HEAT_PHOTO_DESCRIPTION}</p><small>รองรับ JPG, PNG หรือ WebP · ไม่เกิน 10 MB · จัดเก็บใน Google Drive</small></div></div>
+      <div className="certificate-photo-copy"><span className="certificate-photo-icon"><Icon name="image" /></span><div><p className="eyebrow">{isFinal ? "รูปที่ส่งพร้อมใบสมัคร Final / Final X" : "ช่วงแก้ไขข้อมูลใบสมัคร"}</p><h2>{isFinal ? "รูปสำหรับจัดทำเกียรติบัตร" : "รูปนักเรียน (ไม่บังคับ)"}</h2><p>{isFinal ? "เปลี่ยนรูปได้เมื่อใบสมัครได้รับอนุมัติและยังอยู่ในช่วงแก้ไขข้อมูล" : HEAT_PHOTO_DESCRIPTION}</p><small>รองรับ JPG, PNG หรือ WebP · ไม่เกิน 10 MB · จัดเก็บใน Google Drive</small></div></div>
       {photo?.url ? <>
-        <div className="certificate-photo-preview"><img src={photo.url} alt={`รูปนักเรียนของ ${application.candidate}`} /><span><strong>{photo.name}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canRemove ? <Button variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={() => onSave(null)}>ลบรูป</Button> : null}</div>
+        <div className="certificate-photo-preview"><img src={photo.url} alt={`รูปนักเรียนของ ${application.candidate}`} /><span><strong>{photo.name}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canRemove ? <Button type="button" variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={() => onSave(null)}>ลบรูป</Button> : null}</div>
         {!availability.canUpload ? <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถแก้ไขรูปได้</strong><p>{availabilityMessage}</p></div></div> : null}
       </> : availability.canUpload ? <label className="file-drop file-drop-inline certificate-photo-upload"><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /><span className="file-drop-icon"><Icon name="upload" /></span><span className="file-drop-copy"><strong>{busy ? "กำลังอัปโหลดรูปภาพ…" : (isFinal ? "เพิ่มรูปภาพสำหรับเกียรติบัตร" : "เพิ่มรูปนักเรียน (ไม่บังคับ)")}</strong><small>รูปจะถูกจัดเก็บในโฟลเดอร์ Google Drive ตามรายการสอบและรอบ</small></span><span className="file-select-label">เลือกไฟล์</span></label> : <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถอัปโหลดรูปได้</strong><p>{availabilityMessage}</p></div></div>}
       {error ? <p className="inline-error certificate-photo-error" role="alert"><Icon name="info" size={15} />{error}</p> : null}

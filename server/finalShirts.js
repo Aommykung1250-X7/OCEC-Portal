@@ -1,7 +1,7 @@
 import { FINAL_SHIRT_SIZES, FINAL_SHIRT_IMAGE_LABELS } from '../shared/finalShirts.js';
 import { getPool, transaction } from './db.js';
 import { decodeCenterPosterUpload } from './centerPoster.js';
-import { assertApplicationAccess } from './applicationAccess.js';
+import { applicationEditWindow, assertApplicationAccess } from './applicationAccess.js';
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const versionSql = "to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS version";
@@ -19,7 +19,7 @@ export async function saveFinalShirtSizes(applicationId, items, user) {
       notFoundMessage: 'ไม่พบใบสมัคร',
       forbiddenMessage: 'ไม่มีสิทธิ์จัดการไซซ์เสื้อของใบสมัครนี้',
     });
-    if (!['pending','slip_issue','approved'].includes(application.status)) throw fail('ใบสมัครนี้ยังไม่เปิดให้เปลี่ยนไซซ์เสื้อ',409);
+    if (application.status !== 'approved' || !(await applicationEditWindow(client, applicationId)).editable) throw fail('ใบสมัครนี้ยังไม่เปิดให้เปลี่ยนไซซ์เสื้อ',409);
     const context = await client.query(`SELECT ai.id,ai.shirt_size,r.round_type
       FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id
       WHERE ai.application_id=$1 ORDER BY ai.id FOR UPDATE OF ai`, [applicationId]);

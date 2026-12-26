@@ -167,7 +167,7 @@ test('signed-in user opens My Applications from account menu on desktop and mobi
 test('status cards, keyboard search, identity verification, grouped edit form, and save flow work in Pearl & Cobalt theme', async ({ page }) => {
   const pendingFixture = await createReviewFixture();
   const rejectedFixture = await createReviewFixture();
-  const approvedFixture = await createSchoolFinalFixture({ published: false, eligibleForFinal: false, middleName: 'Legacy' });
+  const approvedFixture = await createSchoolFinalFixture({ published: false, eligibleForFinal: false, middleName: 'Legacy', templatePublicationOptOut: true });
   await rejectApplicationFixture(rejectedFixture.id, 'หลักฐานการชำระเงินไม่ตรงกับยอดที่กำหนด');
 
   // Direct unauthenticated edit route requires verification in Pearl & Cobalt shell
@@ -241,6 +241,10 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await expect(page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' })).toHaveAttribute('aria-current', 'page');
     await expectNoHorizontalOverflow(page);
 
+    const optOut = page.getByRole('checkbox', { name: /ไม่ประสงค์ให้เผยแพร่/ });
+    await expect(optOut).toBeChecked();
+    await expect(page.locator('.certificate-photo-upload')).toHaveCount(0);
+    await optOut.uncheck();
     const updatedSchool = 'Pearl Cobalt Academy';
     await page.getByLabel('โรงเรียน').fill(updatedSchool);
     await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
@@ -261,6 +265,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
     await expect(page.getByLabel('โรงเรียน')).toHaveValue(updatedSchool);
+    await expect(optOut).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
   });
 });

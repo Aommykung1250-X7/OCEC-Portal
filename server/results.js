@@ -2,7 +2,7 @@ import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgres
 import { normalizeGradeKey } from '../shared/competitionGrades.js';
 import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
-import { enqueueCertificatePhotoRenameJobs } from './integrationQueue.js';
+import { enqueueCertificatePhotoRenameJobs, enqueueIntegrationJob } from './integrationQueue.js';
 
 const clean = (value, length = 255) => String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, length);
 const normalized = (value) => clean(value).toLocaleLowerCase('en');
@@ -287,6 +287,11 @@ export async function publishResultBatch(examRoundId, adminId) {
         RETURNING final.id, final.is_open`, [round.competition_id, round.year, nextRoundType]);
       openedFinalRounds = finals.rows.filter((final) => final.is_open).length;
       for (const heatItemId of eligibleRows) {
+        // One notification per published source item, even if scheduling the next round comes later.
+        await enqueueIntegrationJob(client, 'gmail.send', {
+          sourceItemId: heatItemId, resultBatchId: batch.id,
+          targetRoundId: finals.rowCount === 1 ? finals.rows[0].id : null,
+        }, `progression:${batch.id}:${heatItemId}`);
         for (const final of finals.rows) await client.query(`INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id)
           VALUES($1,$2) ON CONFLICT(heat_application_item_id,final_exam_round_id) DO NOTHING`, [heatItemId, final.id]);
       }
@@ -776,12 +781,12 @@ export async function generateExamNumbers(examRoundId, adminId) {
     if (!isHeatRoundClosedForNumbering(exam, today)) {
       throw fail('โปรดปิดรับสมัครรายการสอบนี้ก่อนสร้างเลขประจำตัวสอบ', 409);
     }
-    const items = await client.query(`SELECT ai.id,ai.exam_number,ec.code,g.sort_order,ap.last_name_en,ap.first_name_en,ap.middle_name_en,
+    const items = await client.query(`SELECT ai.id,ai.exam_number,ec.code,g.sort_order,ap.last_name_en,ap.first_name_en,
         ai.created_at
       FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
       JOIN exam_centers ec ON ec.id=ai.center_id JOIN grade_catalog g ON g.id=ai.grade_id
       WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
-      ORDER BY ec.code,g.sort_order,ap.first_name_en,ap.middle_name_en,ap.last_name_en,ai.created_at,ai.id FOR UPDATE OF ai`, [examRoundId]);
+      ORDER BY ec.code,g.sort_order,ap.first_name_en,ap.last_name_en,ai.created_at,ai.id FOR UPDATE OF ai`, [examRoundId]);
     const counters = new Map();
     const priorHeatIds = await client.query(`SELECT ai.exam_number,ec.code FROM application_items ai
         JOIN exam_centers ec ON ec.id=ai.center_id WHERE ai.exam_round_id=$1 AND ai.exam_number IS NOT NULL

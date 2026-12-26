@@ -31,6 +31,7 @@ import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/Publi
 import { PolicyPage } from "./features/home/PolicyPage.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications, createDemoResultWorkflows, demoRegistrationSchedule } from "./features/home/homeDesignFixtures.js";
+import { ProgressionEntry } from "./features/applications/ProgressionEntry.jsx";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
 import { AdminLoginPage, AdminShell, HomePage } from "./features/admin/AdminShell.jsx";
 import { AdminHomePage } from "./features/admin/AdminHomePage.jsx";
@@ -489,7 +490,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
                       </select>
                     </Field>
                   )}
-                  {isFinalRound ? <FinalPackageFields includeApplicantShirtSize competitionId={competition.id} competitionLabel={competition.short} roundType={roundType} {...packageRoundFor(competition)} value={finalValue(competition.id)} required={Boolean(finalValue(competition.id).packageCode) || !previous} disabled={lockedFormat || saving} onChange={value=>updateAdminFinalSelection(competition.id,value)}/> : <CompetitionFormatPicker competitionId={competition.id} prefix={`admin-${application.id}`} format={format}
+                  {isFinalRound ? <FinalPackageFields includeApplicantShirtSize lockApplicantShirtSize={Boolean(previous) && !isApplicationEditable(application, examCatalog)} competitionId={competition.id} competitionLabel={competition.short} roundType={roundType} {...packageRoundFor(competition)} value={finalValue(competition.id)} required={Boolean(finalValue(competition.id).packageCode) || !previous} disabled={lockedFormat || saving} onChange={value=>updateAdminFinalSelection(competition.id,value)}/> : <CompetitionFormatPicker competitionId={competition.id} prefix={`admin-${application.id}`} format={format}
                     disabled={lockedFormat || saving}
                     paperPrice={getCompetitionExamPrice(examCatalog, competition.id, roundType, "Paper-Based", competitionFees, application.year)}
                     onlinePrice={getCompetitionExamPrice(examCatalog, competition.id, roundType, "Online", competitionFees, application.year)}
@@ -2079,6 +2080,7 @@ function App() {
       try {
         const information = form.studentInformation || {};
         const profile = {
+          ...(form.templatePublicationOptOut === false ? { templatePublicationOptOut: false } : {}),
           firstNameEn: form.nameParts?.firstName || form.firstName || information.firstName || "",
           middleNameEn: information.middleName || "",
           lastNameEn: form.nameParts?.lastName || form.lastName || information.lastName || "",
@@ -2506,6 +2508,11 @@ function App() {
         if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
           return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
         }
+        if (BACKEND_ENABLED && finalRouteParams.get("next")) {
+          if (!authProfile) return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
+          return <ProgressionEntry key={window.location.search + authUserId}
+            item={finalRouteParams.get("next")} target={finalRouteParams.get("target")} />;
+        }
         if (BACKEND_ENABLED && tempInviteToken) {
           if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
             return <RegistrationFormSkeleton label="กำลังตรวจสอบลิงก์สมัครสอบ…" />;
@@ -2588,7 +2595,7 @@ function App() {
           return <EditApplicationSkeleton />;
         }
         return activeEditableApplication
-          ? <EditApplicationPage key={activeApplicationId} application={activeEditableApplication} onSave={saveApplication} navigate={navigate} examCatalog={examCatalog} publicAccess={publicEditApplication?.id === activeApplicationId} publicCredentials={publicEditCredentials} />
+          ? <EditApplicationPage key={activeApplicationId} application={activeEditableApplication} onSave={saveApplication} onSaveCertificatePhoto={saveCertificatePhoto} navigate={navigate} examCatalog={examCatalog} publicAccess={publicEditApplication?.id === activeApplicationId} publicCredentials={publicEditCredentials} />
           : (
             <div className="pc-results-wrap pc-service-wrap">
               <div className="pc-results-container">

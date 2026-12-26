@@ -15,6 +15,7 @@ export function FinalPackageFields({
   disabled = false,
   required = true,
   includeApplicantShirtSize = false,
+  lockApplicantShirtSize = false,
 }) {
   const id = useId();
   function invalid(message, key) {
@@ -93,6 +94,7 @@ export function FinalPackageFields({
             aria-label={`ไซซ์เสื้อผู้สมัคร ${competitionLabel}`}
             className={inputClass}
             required={required}
+            disabled={lockApplicantShirtSize}
             value={value.shirtSize || ''}
             onChange={(event) => onChange({ ...value, shirtSize: event.target.value })}
           >

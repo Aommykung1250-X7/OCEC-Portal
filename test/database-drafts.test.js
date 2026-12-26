@@ -989,6 +989,27 @@ if (!testUrl) {
     assert.equal(result.rows[0].n, 2);
   });
 
+  test('withdrawing template opt-out updates only the selected member and respects the deadline', async () => {
+    const applicants = ['OptFirst','OptSecond'].map(key => ({ ...candidate(key), templatePublicationOptOut: true }));
+    const batch = await createSchoolDraft({ groupName: 'Opt out', source: 'excel', applicants }, ownerId, `coordinator-${runId}@example.test`);
+    const [first,second] = batch.applicationIds;
+    const db = getPool();
+    const flags = async () => {
+      const apps = await listMyApplications(ownerId);
+      return batch.applicationIds.map(id => apps.find(app => app.id === id).templatePublicationOptOut);
+    };
+    await db.query("UPDATE applications SET status='approved',approved_at=now() WHERE school_batch_id=$1", [batch.id]);
+    await db.query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date WHERE id='bbb-heat-2569'");
+    const profile = { ...applicants[0].applicant, address: {} };
+    await updateOwnedApplicationProfile(first, profile, ownerId);
+    assert.deepEqual(await flags(), [true,true]);
+    await updateOwnedApplicationProfile(first, { ...profile, templatePublicationOptOut:false }, ownerId);
+    assert.deepEqual(await flags(), [false,true]);
+    await db.query("UPDATE exam_rounds SET edit_close_date=current_date-1 WHERE id='bbb-heat-2569'");
+    await assert.rejects(updateOwnedApplicationProfile(second, { ...applicants[1].applicant, address:{}, templatePublicationOptOut:false }, ownerId), {statusCode:409});
+    assert.deepEqual(await flags(), [false,true]);
+  });
+
   test('slip issue creates one link that expires after three days and hides its plaintext token', async () => {
     process.env.GOOGLE_INTEGRATION_ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
     const draft = await createIndividualDraft(candidate('SlipExpiry'), ownerId);
@@ -1097,7 +1118,7 @@ if (!testUrl) {
   });
 
   test('approved owner can edit profile with audit and Sheets job; pending and other owners cannot', async () => {
-    const input = candidate('Profile');
+    const input = { ...candidate('Profile'), templatePublicationOptOut: true };
     const draft = await createIndividualDraft(input, ownerId);
     const profile = {
       firstNameEn: nameFixture(`Updated${runId}`), middleNameEn: '', lastNameEn: 'Candidate', schoolName: 'Test School',
@@ -1108,7 +1129,8 @@ if (!testUrl) {
     await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'");
     await assert.rejects(updateOwnedApplicationProfile(draft.id, profile, adminId), (error) => error.statusCode === 403);
     await assert.rejects(updateOwnedApplicationProfile(draft.id, { ...profile, lastNameEn: 'John123' }, ownerId), { statusCode: 400 });
-    const updated = await updateOwnedApplicationProfile(draft.id, profile, ownerId);
+    const updated = await updateOwnedApplicationProfile(draft.id, { ...profile, templatePublicationOptOut: false }, ownerId);
+    assert.equal((await getPool().query('SELECT template_publication_opt_out FROM applications WHERE id=$1', [draft.id])).rows[0].template_publication_opt_out, false);
     assert.equal(updated.status, 'approved');
     const row = await getPool().query(`SELECT a.status,a.version,ap.first_name_en,ap.contact_email,ai.snapshot
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
@@ -1130,7 +1152,7 @@ if (!testUrl) {
   });
 
   test('public profile edit requires verified name and last four digits and records a public audit', async () => {
-    const original = candidate('PublicEdit');
+    const original = { ...candidate('PublicEdit'), templatePublicationOptOut: true };
     const draft = await createIndividualDraft(original, ownerId);
     await getPool().query("UPDATE applications SET status='approved',approved_at=now() WHERE id=$1", [draft.id]);
     await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'");
@@ -1146,11 +1168,14 @@ if (!testUrl) {
     for (let n = 1; n <= 5; n++) await assert.rejects(verify('0000'), { statusCode: n === 5 ? 429 : 403 });
     await assert.rejects(verify('5678'), { statusCode: 429 });
     await getPool().query("UPDATE public_edit_access SET blocked_until=now()-interval '1 minute' WHERE application_id=$1", [draft.id]);
-    const { accessToken } = await verify('5678');
+    const { accessToken, application } = await verify('5678');
+    assert.equal(application.templatePublicationOptOut, true);
+    profile.templatePublicationOptOut = false;
     const other = await createIndividualDraft(candidate('OtherPublic'), ownerId);
     await assert.rejects(updatePublicApplicationProfile(other.id, profile, { accessToken }), { statusCode: 403 });
     await assert.rejects(updatePublicApplicationProfile(draft.id, { ...profile, firstNameEn: 'Johnสมชาย' }, { accessToken }), { statusCode: 400 });
     const updated = await updatePublicApplicationProfile(draft.id, profile, { accessToken });
+    assert.equal(updated.application.templatePublicationOptOut, false);
     await getPool().query("UPDATE public_edit_access SET expires_at=now()-interval '1 minute' WHERE application_id=$1", [draft.id]);
     await assert.rejects(updatePublicApplicationProfile(draft.id, profile, { accessToken }), { statusCode: 403 });
     assert.equal((await getPool().query("SELECT 1 FROM integration_jobs WHERE kind='gmail.send' AND dedupe_key LIKE $1", ['%'+draft.id+'%'])).rowCount, 0);
@@ -1281,21 +1306,32 @@ if (!testUrl) {
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [first.id]);
     await getPool().query("UPDATE applications SET status='approved',submitted_at=now(),approved_at=now() WHERE id=$1", [second.id]);
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id IN ($1,$2)", [third.id, fourth.id]);
+    const ties = [];
+    for (const middle of ['Zulu','Delta','Alpha']) {
+      const extra = candidate('Number' + middle, roundId);
+      Object.assign(extra.applicant, { firstNameEn: 'Zzz', middleNameEn: middle, lastNameEn: 'Same' });
+      const draft = await createIndividualDraft(extra, ownerId);
+      await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [draft.id]);
+      const tie = await getPool().query('UPDATE application_items SET created_at=$1 WHERE application_id=$2 RETURNING id',
+        [ties.length ? '2026-01-02' : '2026-01-01', draft.id]);
+      ties.push(tie.rows[0].id);
+    }
     await assert.rejects(generateExamNumbers(roundId, adminId), (error) => error.statusCode === 409);
     await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=$1', [roundId]);
     const generated = await generateExamNumbers(roundId, adminId);
-    assert.equal(generated.assigned, 4);
-    const numbers = await getPool().query(`SELECT ai.exam_number,ap.first_name_en,ap.middle_name_en
+    assert.equal(generated.assigned, 7);
+    const numbers = await getPool().query(`SELECT ai.id,ai.exam_number,ap.first_name_en,ap.middle_name_en
       FROM application_items ai JOIN applications a ON a.id=ai.application_id
       JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.exam_round_id=$1 ORDER BY ai.exam_number`, [roundId]);
-    assert.deepEqual(numbers.rows.map(({ exam_number }) => exam_number), ['5540001', '5540002', '5540003', '5540004']);
-    assert.deepEqual(numbers.rows.map(({ first_name_en, middle_name_en }) => [first_name_en, middle_name_en || '']), [
-      [ada.applicant.firstNameEn, ''], [middleAbel.applicant.firstNameEn, 'Abel'],
-      [middleZoe.applicant.firstNameEn, 'Zoe'], [zed.applicant.firstNameEn, ''],
-    ], 'first name and then middle name take precedence over surname');
+    assert.deepEqual(numbers.rows.map(({ exam_number }) => exam_number), ['5540001', '5540002', '5540003', '5540004','5540005','5540006','5540007']);
+    assert.deepEqual(numbers.rows.slice(4).map(row => row.id), [ties[0], ...ties.slice(1).sort()]);
+    assert.deepEqual(numbers.rows.slice(0,4).map(({ first_name_en, middle_name_en }) => [first_name_en, middle_name_en || '']), [
+      [ada.applicant.firstNameEn, ''], [middleZoe.applicant.firstNameEn, 'Zoe'],
+      [middleAbel.applicant.firstNameEn, 'Abel'], [zed.applicant.firstNameEn, ''],
+    ], 'surname breaks first-name ties regardless of legacy middle names');
     const repeated = await generateExamNumbers(roundId, adminId);
     assert.equal(repeated.assigned, 0);
-    assert.equal(repeated.alreadyAssigned, 4);
+    assert.equal(repeated.alreadyAssigned, 7);
   });
 
   test('one application receives a separate Heat number on each of its three competition items', async (t) => {

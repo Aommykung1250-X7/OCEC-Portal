@@ -279,3 +279,36 @@ test('OAuth cancellation allows verification retry', async ({ page }) => {
   await expect(page).toHaveURL(/\/apply\/final/);
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
 });
+
+test('email invitation preserves its item after Google login and verifies the selected school member', async ({ page }) => {
+  const fixture = await createSchoolFinalFixture();
+  const path = '/apply/final?' + new URLSearchParams({ next: fixture.heatApplicationItemId, target: fixture.roundId });
+  await page.goto(path);
+  const login = page.getByRole('button', {name:'เข้าสู่ระบบด้วย Google'}).last();
+  await expect(login).toBeVisible();
+  await page.route('**/api/auth/google/start?*', async route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('returnTo')).toBe(path);
+    url.searchParams.set('testPersona', 'candidate');
+    await route.continue({url:url.href});
+  });
+  await login.click();
+  await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(fixture.name);
+  await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
+  await page.getByRole('button',{name:'ยืนยันและเปิดใบสมัคร'}).click();
+  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
+  await expect(page.locator('.final-source-banner')).toContainText(fixture.examNumber);
+});
+
+test('individual invitation requires its owner, including after a forwarded link', async ({page}) => {
+  const fixture = await createSchoolFinalFixture();
+  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
+  await makeHeatSelfOwned(fixture.heatApplicationId);
+  const path = '/apply/final?' + new URLSearchParams({ next:fixture.heatApplicationItemId, target:fixture.roundId });
+  await page.goto(path);
+  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
+  await page.request.post('/api/auth/logout');
+  await page.goto('/api/auth/google/start?returnTo=' + encodeURIComponent(path) + '&testPersona=coordinator');
+  await expect(page.getByRole('status').filter({hasText:'ยังไม่สามารถสมัคร'})).toBeVisible();
+  await expect(page.getByLabel('English First Name')).toHaveCount(0);
+});

@@ -108,6 +108,7 @@ export async function createPastPaperFixture() {
 
 export async function createSchoolFinalFixture({
   middleName = '',
+  templatePublicationOptOut = null,
   includeDecoyFinalRound = false,
   examNumber = null,
   award = '1ST AWARD',
@@ -130,8 +131,8 @@ export async function createSchoolFinalFixture({
     VALUES($1,$2,'Browser School','manual',75500,'approved') RETURNING id`, [coordinator.rows[0].id, `coordinator-${suffix}@example.test`]);
   const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,middle_name_en,date_of_birth,school_name,contact_email,contact_phone)
     VALUES($1,$2,$4,'2017-01-01','Browser School',$3,'0812345678') RETURNING id`, [firstName, lastName, `child-${suffix}@example.test`, middleName]);
-  const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang)
-    VALUES($1,$2,$3,'school','approved',75500) RETURNING id`, [applicant.rows[0].id, coordinator.rows[0].id, batch.rows[0].id]);
+  const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,template_publication_opt_out)
+    VALUES($1,$2,$3,'school','approved',75500,$4) RETURNING id`, [applicant.rows[0].id, coordinator.rows[0].id, batch.rows[0].id,templatePublicationOptOut]);
   const grade = await pool.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 1'");
   const center = await pool.query("SELECT id,name FROM exam_centers WHERE code='554'");
   const decoyCenter = includeDecoyFinalRound ? await pool.query("SELECT id,name FROM exam_centers WHERE code='555'") : null;

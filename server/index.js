@@ -42,7 +42,7 @@ import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIn
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
 import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
-import { bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
+import { resolveProgressionLink, bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
 import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
@@ -320,6 +320,10 @@ export function buildApp({
     await bindFinalGrantTokenToUser(token, request.user.id);
     return { bound: true, choices: await listFinalEligibilityForUser(request.user.id, token) };
   });
+  app.get('/api/applications/progression/:item', { onRequest: sensitiveNoStore, preHandler: requireUser, schema: {
+    params: { type: 'object', required: ['item'], properties: { item: { type: 'string', format: 'uuid' } } },
+    querystring: { type: 'object', properties: { target: { type: 'string', maxLength: 120 } } },
+  } }, request => resolveProgressionLink(request.params.item, request.query.target, request.user.id));
   app.get('/api/applications/final-eligibility', { onRequest: sensitiveNoStore, preHandler: requireUser }, async (request) => ({
     choices: await listFinalEligibilityForUser(request.user.id, finalGrantTokenFromRequest(request)),
   }));
@@ -811,6 +815,7 @@ export function buildApp({
   app.patch('/api/applications/:id/profile', { preHandler: requireUser, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     body: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
+      templatePublicationOptOut: { type: 'boolean', const: false },
       firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
       firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
       schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
@@ -824,6 +829,7 @@ export function buildApp({
         accessToken: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       } },
       profile: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
+        templatePublicationOptOut: { type: 'boolean', const: false },
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
         firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
         schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
