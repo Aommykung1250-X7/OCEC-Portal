@@ -120,3 +120,22 @@ test('cross-competition past papers are preserved across application, paper, and
   assert.equal(appRows.length, 1);
   assert.equal(appRows[0].cells[0], 'BBB 2026\nHKICO 2025');
 });
+
+test('publication opt-out is per applicant and remains distinct from consent and legacy blanks in Excel and CSV', async () => {
+  const apps = [true, false, null].map((choice, i) => ({
+    id: String(i), submitted: '2026-12-31T04:00Z', year: '2026', status: 'confirmed',
+    source: i === 2 ? 'self' : 'school', batchId: i === 2 ? null : 'group',
+    templatePublicationOptOut: choice, marketingConsent: true, studentInformation: {},
+    competitions: [{ id: 'bbb', short: 'BBB', roundType: 'HEAT' }],
+    pastPapers: [{ name: 'set', competitionId: 'bbb' }],
+  }));
+  const expected = [['การเผยแพร่เทมเพลตแสดงความยินดี'], ['งดเผยแพร่'], ['ไม่ได้เลือก'], ['ไม่มีข้อมูล']];
+  for (const mode of ['application', 'item', 'paper']) {
+    const opts = validateReport({ columns: ['templatePublicationOptOut'], mode, format: 'xlsx', name: 'photo' });
+    const rows = buildRows(apps, opts);
+    const [sheet] = await read(await reportFile(rows, opts));
+    assert.deepEqual(sheet.data, expected);
+    const csv = (await reportFile(rows, { ...opts, format: 'csv' })).toString().trim();
+    assert.equal(csv, expected.map(([value]) => '"' + value + '"').join('\r\n'));
+  }
+});

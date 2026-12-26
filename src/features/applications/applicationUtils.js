@@ -79,36 +79,16 @@ export function getBangkokTodayISO() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+export const HEAT_PHOTO_DESCRIPTION = "ใช้สำหรับจัดทำเทมเพลตแสดงความยินดี สามารถอัปโหลดรูปภายหลังได้เมื่อใบสมัครได้รับการอนุมัติและยังอยู่ในช่วงแก้ไขข้อมูล หากไม่ได้อัปโหลดรูป ระบบจะเว้นพื้นที่รูปภาพในเทมเพลตไว้";
+
 export function getCertificatePhotoAvailability(application, examCatalog = [], today = getBangkokTodayISO()) {
-  const roundType = getApplicationRoundType(application);
-  const examItems = (application?.competitions || []).map((competition) => {
-    const round = (examCatalog || []).find((exam) => exam.id === competition.roundId)
-      || (examCatalog || []).find((exam) => exam.competitionId === competition.id
-        && String(exam.year) === String(application?.year)
-        && getExamRoundType(exam) === roundType);
-    return {
-      closeDate: competition.closeDate || round?.closeDate || "",
-      examNumber: String(competition.examNumber || "").trim(),
-    };
-  });
-  const hasRounds = examItems.length > 0;
-  const hasCloseDates = hasRounds && examItems.every((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.closeDate));
-  const closeDate = hasCloseDates ? examItems.map((item) => item.closeDate).sort().at(-1) : "";
-  const registrationClosed = Boolean(closeDate && today > closeDate);
-  const hasAllExamNumbers = hasRounds && examItems.every((item) => item.examNumber);
-
-  if (['FINAL','FINAL_X'].includes(roundType)) {
-    const submitted=['pending','slip_issue','confirmed'].includes(application?.status);
-    return {closeDate,hasAllExamNumbers,canUpload:submitted && hasRounds,canRemove:false,status:submitted && hasRounds ? 'ready' : 'not-submitted'};
+  const hasRounds = Boolean(application?.competitions?.length);
+  if (["FINAL", "FINAL_X"].includes(getApplicationRoundType(application))) {
+    const submitted = ["pending", "slip_issue", "confirmed"].includes(application?.status);
+    return { canUpload: submitted && hasRounds, canRemove: false };
   }
-
-  return {
-    closeDate,
-    hasAllExamNumbers,
-    canUpload: registrationClosed && hasAllExamNumbers,
-    canRemove: true,
-    status: !hasCloseDates ? "missing-close-date" : !registrationClosed ? "before-close" : !hasAllExamNumbers ? "waiting-for-exam-numbers" : "ready",
-  };
+  const canUpload = hasRounds && isApplicationEditable(application, examCatalog, today);
+  return { canUpload, canRemove: canUpload, editDeadline: getApplicationEditDeadline(application, examCatalog) };
 }
 
 export function getApplicationEditDeadline(application, examCatalog) {
@@ -123,11 +103,11 @@ export function getApplicationEditDeadline(application, examCatalog) {
     .sort()[0] || "";
 }
 
-export function isApplicationEditable(application, examCatalog) {
+export function isApplicationEditable(application, examCatalog, today = getBangkokTodayISO()) {
   if (application?.status !== "confirmed") return false;
   if (typeof application?.canEdit === "boolean" && !application.canEdit) return false;
   const deadline = getApplicationEditDeadline(application, examCatalog);
-  return Boolean(deadline && getBangkokTodayISO() <= deadline);
+  return Boolean(deadline && today <= deadline);
 }
 
 export function getApplicationPhone(application) {

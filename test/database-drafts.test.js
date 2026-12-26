@@ -972,10 +972,17 @@ if (!testUrl) {
   test('school draft totals all applicants while retaining one application per person', async () => {
     const batch = await createSchoolDraft({
       groupName: '  ', source: 'excel',
-      applicants: [candidate('SchoolA'), candidate('SchoolB')],
+      applicants: [
+        { ...candidate('SchoolA'), templatePublicationOptOut: true, marketingConsent: true },
+        { ...candidate('SchoolB'), templatePublicationOptOut: false },
+      ],
     }, ownerId, `coordinator-${runId}@example.test`);
     assert.equal(batch.applicationIds.length, 2);
     assert.equal(batch.total, 2010);
+    const mine = await listMyApplications(ownerId);
+    const members = batch.applicationIds.map(id => mine.find(app => app.id === id));
+    assert.deepEqual(members.map(member => member.templatePublicationOptOut), [true, false]);
+    assert.equal(members[0].marketingConsent, true);
     const group = (await getPool().query('SELECT group_name FROM school_batches WHERE id=$1', [batch.id])).rows[0];
     assert.equal(group.group_name, 'กลุ่มผู้สมัคร #' + batch.id.slice(0,8).toUpperCase());
     const result = await getPool().query('SELECT count(*)::integer AS n FROM applications WHERE school_batch_id=$1', [batch.id]);
@@ -1156,14 +1163,14 @@ if (!testUrl) {
     assert.equal(current.contactEmail, profile.contactEmail);
   });
 
-  test('certificate photo upload checks file signature, ownership, approval, exam number, and deadline before Drive', async () => {
+  test('Heat photo upload checks signature, ownership, approval and edit deadline before Drive', async () => {
     const draft = await createIndividualDraft(candidate('Photo'), ownerId);
     const photo = { fileName: 'portrait.png', mimeType: 'image/png', dataBase64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]).toString('base64') };
     await assert.rejects(uploadCertificatePhoto(draft.id, { ...photo, dataBase64: Buffer.from('not a PNG').toString('base64') }, ownerId, ''), (error) => error.statusCode === 400);
     await assert.rejects(uploadCertificatePhoto(draft.id, photo, adminId, ''), (error) => error.statusCode === 403);
     await assert.rejects(uploadCertificatePhoto(draft.id, photo, ownerId, ''), (error) => error.statusCode === 409);
     await getPool().query("UPDATE applications SET status='approved',approved_at=now() WHERE id=$1", [draft.id]);
-    await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date + 1 WHERE id='bbb-heat-2569'");
+    await getPool().query("UPDATE exam_rounds SET edit_close_date=NULL WHERE id='bbb-heat-2569'");
     await assert.rejects(uploadCertificatePhoto(draft.id, photo, ownerId, ''), (error) => error.statusCode === 409);
     await getPool().query('UPDATE application_items SET exam_number=$2 WHERE application_id=$1', [draft.id, `PHOTO-${runId}`]);
     await getPool().query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date - 1 WHERE id='bbb-heat-2569'");

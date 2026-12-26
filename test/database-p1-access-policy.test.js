@@ -133,6 +133,12 @@ if (!testUrl) {
       }, schoolCoordA.id, schoolCoordA.email);
       const [schoolApp1Id, schoolApp2Id, schoolApp3Id] = schoolBatch.applicationIds;
       await db.query("UPDATE applications SET status='approved' WHERE school_batch_id=$1", [schoolBatch.id]);
+      // An approved batch member can add and replace a photo while registration is open.
+      const upload = () => uploadCertificatePhoto(schoolApp1Id, photoPayload, schoolCoordA.id, schoolCoordA.email);
+      const initial = await upload();
+      assert.match(initial.photo.name, /^APP-[A-F0-9]{8}_/);
+      assert.equal((await upload()).photo.name, initial.photo.name);
+      assert.equal((await removeCertificatePhoto(schoolApp1Id, schoolCoordA.id, schoolCoordA.email)).removed, 1);
       const schoolItems = (await db.query('SELECT id,application_id FROM application_items WHERE application_id=ANY($1::uuid[])', [schoolBatch.applicationIds])).rows;
       for (const row of schoolItems) {
         await db.query('UPDATE application_items SET exam_number=$1 WHERE id=$2', [`554${row.id.slice(0, 4)}`, row.id]);

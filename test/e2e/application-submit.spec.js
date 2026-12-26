@@ -115,6 +115,9 @@ test('applicant can complete and submit a Heat application from the migrated for
   });
   const photo = page.getByLabel('รูปนักเรียน', { exact: true });
   await expect(photo).not.toHaveAttribute('required');
+  const optOut = page.getByRole('checkbox', { name: /ไม่ประสงค์ให้เผยแพร่เทมเพลต/ });
+  await expect(optOut).not.toBeChecked();
+  await optOut.check();
   await expect(page.getByText('เลือกรูปนักเรียน', { exact: true })).toBeVisible();
   const photoBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   await photo.setInputFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: photoBuffer });
@@ -128,6 +131,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   }).toBe('portrait-new.png');
   await page.reload();
   await expect(review).toContainText('Tailwind Applicant');
+  await expect(optOut).toBeChecked();
   await expect(page.getByText('portrait-new.png', { exact: true })).toBeVisible();
   await expect(page.getByText('แนบหลักฐานการชำระเงินแล้ว')).toHaveCount(0);
   await page.getByLabel('แนบหลักฐานการชำระเงิน', { exact: true }).setInputFiles({
@@ -187,6 +191,8 @@ test('applicant can complete and submit a Heat application from the migrated for
   const started = Date.now();
   await page.getByRole('button', { name: 'ส่งใบสมัคร' }).click();
   const sent = await submission;
+  expect(sent.postDataJSON().templatePublicationOptOut).toBe(true);
+  expect(sent.postDataJSON().marketingConsent).toBe(false);
   if (staged) {
     expect(sent.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
     expect(sent.postDataJSON().slip).toEqual({ uploadId: expect.any(String) });

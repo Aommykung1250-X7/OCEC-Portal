@@ -104,5 +104,6 @@ export function createSchoolApplicant(id, prefill) {
     center: prefill?.center || "",
     pastPaperIds: [],
     certificatePhoto: null,
+    templatePublicationOptOut: false,
   };
 }

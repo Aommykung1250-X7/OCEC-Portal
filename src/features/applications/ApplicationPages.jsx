@@ -8,6 +8,7 @@ import { formatThaiDate } from "../../examUtils.js";
 import { getApplicationHeatResultState } from "../../application-results.js";
 import {
   EXAM_ROUND_LABELS,
+  HEAT_PHOTO_DESCRIPTION,
   getApplicantEditValues,
   getApplicationCenterSummary,
   getApplicationCompetitionCenter,
@@ -714,14 +715,9 @@ function CertificatePhotoSection({ application, availability, onSave, children }
   const isFinal = ["FINAL","FINAL_X"].includes(getApplicationRoundType(application));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const formattedCloseDate = availability.closeDate ? formatThaiDate(availability.closeDate) : "ยังไม่กำหนด";
-  const availabilityMessage = availability.status === "before-close"
-    ? `อัปโหลดได้หลังปิดรับสมัครวันที่ ${formattedCloseDate} และเมื่อมีเลขประจำตัวสอบครบแล้ว`
-    : availability.status === "waiting-for-exam-numbers"
-      ? `ปิดรับสมัครแล้ววันที่ ${formattedCloseDate} · กำลังรอเลขประจำตัวสอบครบ`
-      : availability.status === "missing-close-date"
-        ? "ยังไม่มีวันปิดรับสมัครของรายการสอบนี้ จึงยังไม่เปิดให้อัปโหลดรูป"
-        : "อัปโหลดหรือเปลี่ยนรูปได้แล้ว";
+  const availabilityMessage = availability.editDeadline
+    ? `จัดการรูปได้ในช่วงแก้ไขข้อมูลใบสมัครถึงวันที่ ${formatThaiDate(availability.editDeadline)}`
+    : "ขณะนี้อยู่นอกช่วงแก้ไขข้อมูลใบสมัคร";
   async function choosePhoto(file) {
     setError("");
     if (!file) return;
@@ -751,11 +747,11 @@ function CertificatePhotoSection({ application, availability, onSave, children }
   }
   return (
     <section className="surface certificate-photo-section">
-      <div className="certificate-photo-copy"><span className="certificate-photo-icon"><Icon name="image" /></span><div><p className="eyebrow">{isFinal ? "รูปที่ส่งพร้อมใบสมัคร Final / Final X" : "หลังปิดรับสมัครและมีเลขประจำตัวสอบ"}</p><h2>รูปสำหรับจัดทำเกียรติบัตร</h2><p>{isFinal ? "รูปนี้เป็นข้อมูลบังคับของใบสมัคร สามารถเปลี่ยนรูปภาพได้" : "ผู้สมัครหรือผู้ประสานงานโรงเรียนอัปโหลดรูปให้ OCEC ใช้จัดทำใบประกาศรางวัลได้ตามต้องการ"}</p><small>รองรับ JPG, PNG หรือ WebP · ไม่เกิน 10 MB · จัดเก็บใน Google Drive</small></div></div>
+      <div className="certificate-photo-copy"><span className="certificate-photo-icon"><Icon name="image" /></span><div><p className="eyebrow">{isFinal ? "รูปที่ส่งพร้อมใบสมัคร Final / Final X" : "ช่วงแก้ไขข้อมูลใบสมัคร"}</p><h2>{isFinal ? "รูปสำหรับจัดทำเกียรติบัตร" : "รูปนักเรียน (ไม่บังคับ)"}</h2><p>{isFinal ? "รูปนี้เป็นข้อมูลบังคับของใบสมัคร สามารถเปลี่ยนรูปภาพได้" : HEAT_PHOTO_DESCRIPTION}</p><small>รองรับ JPG, PNG หรือ WebP · ไม่เกิน 10 MB · จัดเก็บใน Google Drive</small></div></div>
       {photo?.url ? <>
-        <div className="certificate-photo-preview"><img src={photo.url} alt={`รูปภาพสำหรับเกียรติบัตรของ ${application.candidate}`} /><span><strong>{photo.name}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canUpload && !isFinal ? <Button variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={() => onSave(null)}>ลบรูป</Button> : null}</div>
-        {!availability.canUpload ? <div className="notice notice-amber"><Icon name="lock" /><div><strong>ยังแก้ไขรูปไม่ได้</strong><p>{availabilityMessage}</p></div></div> : null}
-      </> : availability.canUpload ? <label className="file-drop file-drop-inline certificate-photo-upload"><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /><span className="file-drop-icon"><Icon name="upload" /></span><span className="file-drop-copy"><strong>{busy ? "กำลังอัปโหลดรูปภาพ…" : (isFinal ? "เพิ่มรูปภาพสำหรับเกียรติบัตร" : "เพิ่มรูปภาพสำหรับเกียรติบัตร (ไม่บังคับ)")}</strong><small>รูปจะถูกจัดเก็บในโฟลเดอร์ Google Drive ตามรายการสอบและรอบ</small></span><span className="file-select-label">เลือกไฟล์</span></label> : <div className="notice notice-amber"><Icon name="lock" /><div><strong>ยังไม่เปิดให้อัปโหลดรูป</strong><p>{availabilityMessage}</p></div></div>}
+        <div className="certificate-photo-preview"><img src={photo.url} alt={`รูปนักเรียนของ ${application.candidate}`} /><span><strong>{photo.name}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canRemove ? <Button variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={() => onSave(null)}>ลบรูป</Button> : null}</div>
+        {!availability.canUpload ? <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถแก้ไขรูปได้</strong><p>{availabilityMessage}</p></div></div> : null}
+      </> : availability.canUpload ? <label className="file-drop file-drop-inline certificate-photo-upload"><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /><span className="file-drop-icon"><Icon name="upload" /></span><span className="file-drop-copy"><strong>{busy ? "กำลังอัปโหลดรูปภาพ…" : (isFinal ? "เพิ่มรูปภาพสำหรับเกียรติบัตร" : "เพิ่มรูปนักเรียน (ไม่บังคับ)")}</strong><small>รูปจะถูกจัดเก็บในโฟลเดอร์ Google Drive ตามรายการสอบและรอบ</small></span><span className="file-select-label">เลือกไฟล์</span></label> : <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถอัปโหลดรูปได้</strong><p>{availabilityMessage}</p></div></div>}
       {error ? <p className="inline-error certificate-photo-error" role="alert"><Icon name="info" size={15} />{error}</p> : null}
       {children}
     </section>

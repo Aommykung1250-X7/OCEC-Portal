@@ -577,10 +577,10 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [p.firstNameEn.trim(), p.middleNameEn?.trim() || '', p.lastNameEn.trim(), p.firstNameTh || null, p.lastNameTh || null, p.dateOfBirth, p.schoolName.trim(), p.contactEmail.trim(), p.contactPhone.trim(), p.address || {}, p.gender || null, p.certificateSchoolName?.trim() || null]);
   const registration = items.reduce((sum, item) => sum + item.fee, 0);
   const paperTotal = papers.reduce((sum, paper) => sum + paper.price_satang, 0);
-  const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent,submitted_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::timestamptz,now())) RETURNING id`,
+  const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent,template_publication_opt_out,submitted_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz,now())) RETURNING id`,
   [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, candidate.sourceHeatApplicationId || null,
-    Boolean(candidate.marketingConsent), options.acceptedAt ?? null]);
+    Boolean(candidate.marketingConsent), candidate.templatePublicationOptOut ?? null, options.acceptedAt ?? null]);
   for (const { input, round, fee, key, finalInvitationId, finalGrantId, finalSelection } of items) {
     const centerName = ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online'
       ? (String(round.venue_name || '').trim() || round.center_name)
@@ -1667,10 +1667,8 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     if (!ownerId && !publicIdentity) throw invalid('You do not have permission to edit this application', 403);
     if (target.status !== 'approved') throw invalid('Application details can only be edited after approval', 409);
 
-    const deadline = await client.query(`SELECT min(r.edit_close_date) AS edit_deadline,
-      bool_and(r.edit_close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r.edit_close_date) AS editable
-      FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.application_id=$1`, [applicationId]);
-    if (!deadline.rows[0]?.editable) throw invalid('The application edit window is closed or has not been configured', 409);
+    const deadline = await applicationEditWindow(client, applicationId);
+    if (!deadline.editable) throw invalid('The application edit window is closed or has not been configured', 409);
 
     const next = {
       firstName: String(input.firstNameEn || '').trim(), middleName: String(input.middleNameEn || '').trim(), lastName: String(input.lastNameEn || '').trim(),
@@ -1703,7 +1701,7 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     if (!isDeepStrictEqual(previousTargetAddress, next.address)) {
       targetChanges.push(['ที่อยู่', JSON.stringify(previousTargetAddress), JSON.stringify(next.address)]);
     }
-    if (!targetChanges.length) return withPublicView({ id: applicationId, status: 'approved', editDeadline: deadline.rows[0].edit_deadline });
+    if (!targetChanges.length) return withPublicView({ id: applicationId, status: 'approved', editDeadline: deadline.edit_deadline });
 
     await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
       contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
@@ -1719,7 +1717,7 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     for (const item of items.rows) {
       await enqueueIntegrationJob(client, 'sheets.sync_item', { applicationItemId: item.id }, `sheets-item:${item.id}:v${updated.rows[0].version}`);
     }
-    return withPublicView({ id: applicationId, status: 'approved', version: updated.rows[0].version, editDeadline: deadline.rows[0].edit_deadline });
+    return withPublicView({ id: applicationId, status: 'approved', version: updated.rows[0].version, editDeadline: deadline.edit_deadline });
   });
 }
 
@@ -1758,32 +1756,25 @@ async function getPhotoUploadContext(applicationId, userId, _userEmail, isAdmin)
       c.short_name,c.name AS competition_name
     FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id JOIN competitions c ON c.id=r.competition_id
     WHERE ai.application_id=$1 ORDER BY ai.id`, [applicationId]);
-  assertCertificatePhotoState(application.status,await getCertificatePhotoEligibility(getPool(), applicationId));
+  assertCertificatePhotoState(application.status, await applicationEditWindow(getPool(), applicationId));
   return { application, items: items.rows };
 }
 
-async function getCertificatePhotoEligibility(db, applicationId) {
-  const result = await db.query(`SELECT count(ai.id)::int AS item_count,
-      bool_and(r.close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date > r.close_date) AS registration_closed,
-      bool_and(ai.exam_number IS NOT NULL AND btrim(ai.exam_number) <> '') AS exam_numbers_assigned
-      ,bool_and(r.round_type IN ('FINAL','FINAL_X')) AS final_only
+async function applicationEditWindow(db, applicationId) {
+  const { rows: [window] } = await db.query(`SELECT min(r.edit_close_date) AS edit_deadline,
+      bool_and(r.edit_close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r.edit_close_date) AS editable,
+      bool_and(r.round_type IN ('FINAL','FINAL_X')) AS final_only
     FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id WHERE ai.application_id=$1`, [applicationId]);
-  return result.rows[0] || {};
+  return window;
 }
 
-function assertCertificatePhotoEligibility(eligibility) {
-  if (!eligibility.item_count) throw invalid('ใบสมัครนี้ยังไม่มีรายการสอบ',409);
-  if (!eligibility.registration_closed) throw invalid('อัปโหลดรูปสำหรับเกียรติบัตรได้หลังปิดรับสมัครเท่านั้น',409);
-  if (!eligibility.exam_numbers_assigned) throw invalid('ปิดรับสมัครแล้ว แต่ยังรอเลขประจำตัวสอบครบ กรุณาลองใหม่ภายหลัง',409);
-}
-
-function assertCertificatePhotoState(status,eligibility) {
-  if(eligibility.final_only){
-    if(!['pending','slip_issue','approved'].includes(status))throw invalid('ใบสมัครอยู่นอกช่วงเวลาที่อนุญาตให้อัปโหลดภาพ',409);
+function assertCertificatePhotoState(status, eligibility) {
+  if (eligibility.final_only) {
+    if (!['pending','slip_issue','approved'].includes(status)) throw invalid('ใบสมัครอยู่นอกช่วงเวลาที่อนุญาตให้อัปโหลดภาพ', 409);
     return;
   }
-  if(status!=='approved')throw invalid('สามารถอัปโหลดภาพได้หลังผู้ดูแลระบบอนุมัติใบสมัครแล้วเท่านั้น',409);
-  assertCertificatePhotoEligibility(eligibility);
+  if (status !== 'approved') throw invalid('สามารถอัปโหลดภาพได้หลังผู้ดูแลระบบอนุมัติใบสมัครแล้วเท่านั้น', 409);
+  if (!eligibility.editable) throw invalid('สามารถจัดการรูปนักเรียนได้เฉพาะในช่วงแก้ไขข้อมูลใบสมัครเท่านั้น', 409);
 }
 
 async function assertCertificatePhotoPermission(db, applicationId, userId, _userEmail, isAdmin) {
@@ -1793,7 +1784,7 @@ async function assertCertificatePhotoPermission(db, applicationId, userId, _user
     notFoundMessage: 'ไม่พบใบสมัคร',
     forbiddenMessage: 'ไม่มีสิทธิ์จัดการภาพของใบสมัครนี้',
   });
-  assertCertificatePhotoState(application.status,await getCertificatePhotoEligibility(db, applicationId));
+  assertCertificatePhotoState(application.status, await applicationEditWindow(db, applicationId));
 }
 
 function certificatePhotoFileName(application, item, mimeType, existingFileName = '') {
@@ -1953,7 +1944,7 @@ export async function deleteAdminApplication(applicationId, adminId, reason = ''
 async function queryApplications({ adminDetail = false, userId = null, excludeDrafts = false, applicationId = null, client = getPool() } = {}) {
   const result = await client.query(`SELECT a.id AS application_id, a.source, a.status AS application_status, a.submitted_at,
       a.approved_at, a.school_batch_id, a.registration_total_satang, a.paper_total_satang, a.non_refundable_adjustment_satang, a.total_satang,
-      a.source_heat_application_id, a.marketing_consent, a.review_note, edit_rule.edit_deadline, edit_rule.editable AS edit_window_open,
+      a.source_heat_application_id, a.marketing_consent, a.template_publication_opt_out, a.review_note, edit_rule.edit_deadline, edit_rule.editable AS edit_window_open,
       edit_history.change_history,
       ${adminDetail ? `EXISTS (SELECT 1 FROM audit_logs al WHERE al.entity_type='application'
         AND al.entity_id=a.id::text AND al.action='mark_slip_issue') AS has_slip_history,` : ''}
@@ -2018,7 +2009,7 @@ async function queryApplications({ adminDetail = false, userId = null, excludeDr
     LEFT JOIN certificate_photos cp ON cp.application_item_id=ai.id
     LEFT JOIN payment_accounts pa ON pa.id=pay.payment_account_id
     LEFT JOIN LATERAL (SELECT ps.id, ps.version, ps.file_name, ps.mime_type FROM payment_slips ps WHERE ps.payment_id=pay.id ORDER BY ps.version DESC, ps.uploaded_at DESC, ps.id DESC LIMIT 1) slip ON true
-    LEFT JOIN LATERAL (SELECT min(r2.edit_close_date) AS edit_deadline,
+    LEFT JOIN LATERAL (SELECT min(r2.edit_close_date)::text AS edit_deadline,
       bool_and(r2.edit_close_date IS NOT NULL AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= r2.edit_close_date) AS editable
       FROM application_items ai2 JOIN exam_rounds r2 ON r2.id=ai2.exam_round_id WHERE ai2.application_id=a.id) edit_rule ON true
     LEFT JOIN LATERAL (SELECT coalesce(json_agg(json_build_object('id',al.id,'editor',CASE WHEN al.action='edit_profile_public' THEN 'ผู้สมัคร (ยืนยันเบอร์โทรศัพท์)' ELSE coalesce(u.display_name,'ผู้ดูแลระบบ') END,
@@ -2048,7 +2039,7 @@ async function queryApplications({ adminDetail = false, userId = null, excludeDr
         slipIssue: row.application_status === 'slip_issue' ? (row.review_note || 'รอตรวจสอบสลิป') : '',
         submitted: row.submitted_at?.toISOString?.() || row.submitted_at,
         approvedAt: row.approved_at?.toISOString?.() || row.approved_at || '',
-        editDeadline: row.edit_deadline?.toISOString?.().slice(0, 10) || row.edit_deadline || '',
+        editDeadline: row.edit_deadline || '',
         canEdit: row.application_status === 'approved' && Boolean(row.edit_window_open),
         batchId: row.school_batch_id || '',
         groupName: row.group_name || '',
@@ -2080,6 +2071,7 @@ async function queryApplications({ adminDetail = false, userId = null, excludeDr
         studentInformation: { firstName: row.first_name_en, middleName: row.middle_name_en || '', lastName: row.last_name_en, thaiFirstName: row.first_name_th || '', thaiLastName: row.last_name_th || '', gender: row.gender || '', certificateSchoolName: row.certificate_school_name || '', dateOfBirth: row.date_of_birth?.toISOString?.().slice(0, 10) || row.date_of_birth, email: row.contact_email, phone: row.contact_phone, ...address },
         sourceHeatId: row.source_heat_application_id || '',
         marketingConsent: Boolean(row.marketing_consent),
+        templatePublicationOptOut: row.template_publication_opt_out,
         registrationFee: money(row.registration_total_satang),
         pastPapersTotal: money(row.paper_total_satang),
         nonRefundableAdjustment: money(row.non_refundable_adjustment_satang || 0),

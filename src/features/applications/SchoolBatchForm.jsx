@@ -293,7 +293,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   async function removeApplicant(applicant, position) {
     const blank = createSchoolApplicant(applicant.id, position === 1 ? prefill : undefined);
-    const hasData = applicant.declinedPapers || Object.entries(blank).some(([field, initial]) => {
+    const hasData = applicant.templatePublicationOptOut || applicant.declinedPapers || Object.entries(blank).some(([field, initial]) => {
       const value = applicant[field];
       if (typeof value === "string") return Boolean(value.trim()) && value !== initial;
       return value && typeof value === "object" && Object.values(value).some(Boolean);
@@ -384,6 +384,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         registrationFee: totals.registrationFee,
         totalPayment: totals.totalPayment,
         marketingConsent: Boolean(batch.marketingConsent),
+        templatePublicationOptOut: Boolean(applicant.templatePublicationOptOut),
         certificatePhoto: applicant.certificatePhoto || null,
         sourceHeatId: prefill?.id || "",
         batchId,
@@ -639,6 +640,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 key={activeApplicant.id}
                 value={activeApplicant.certificatePhoto || null}
                 onChange={(photo) => updateApplicant(activeApplicant.id, "certificatePhoto", photo)}
+                templatePublicationOptOut={activeApplicant.templatePublicationOptOut}
+                onTemplatePublicationOptOutChange={(checked) => updateApplicant(activeApplicant.id, "templatePublicationOptOut", checked)}
                 storePhoto={storeDraftPhoto}
                 uploadOnSelect={backendEnabled}
                 onBusyChange={setPhotoUploading}
@@ -696,6 +699,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
                       {expanded ? (
                         <div className="grid gap-3 border-t border-ocec-border p-3.5 text-sm">
+                          {applicant.templatePublicationOptOut && <p className="m-0 text-sm font-medium text-ocec-ink">งดเผยแพร่เทมเพลตแสดงความยินดีบนหน้าเว็บไซต์สาธารณะ</p>}
                           {applicant.certificatePhoto && (
                             <StudentPhotoPreview value={applicant.certificatePhoto} previewUrl={photoUrl(applicant.certificatePhoto)} />
                           )}

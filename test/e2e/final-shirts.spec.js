@@ -67,7 +67,35 @@ test('Final sizes save per exam beside certificate photos and survive reload wit
   }
 });
 
-test('HEAT omits shirts and retains its close/number gate; submitted Final and Final X can change sizes immediately', async ({page})=>{
+test('approved Heat photos can be uploaded and replaced on the edit deadline without an exam number', async ({ page }) => {
+  const fixture = await fixtureFor(page);
+  await dbRun(async db => {
+    await db.query(`UPDATE exam_rounds SET round_type='HEAT', close_date=current_date+2,
+      edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date WHERE id=$1`, [fixture.roundId]);
+    await db.query('UPDATE application_items SET exam_number=NULL WHERE application_id=$1', [fixture.id]);
+  });
+  await page.reload();
+  const section = page.locator('.certificate-photo-section');
+  await expect(section).toContainText('สามารถอัปโหลดรูปภายหลังได้เมื่อใบสมัครได้รับการอนุมัติและยังอยู่ในช่วงแก้ไขข้อมูล');
+  const file = { name: 'student.png', mimeType: 'image/png', buffer: png };
+  for (const selector of ['.certificate-photo-upload', '.certificate-photo-change']) {
+    const saved = page.waitForResponse(r => r.url().endsWith('/certificate-photo') && r.request().method() === 'POST');
+    await section.locator(selector + ' input').setInputFiles(file);
+    const response = await saved;
+    expect(response.ok(), await response.text()).toBeTruthy();
+    await expect(section.locator('.certificate-photo-preview')).toContainText('APP-' + fixture.id.slice(0, 8).toUpperCase());
+  }
+  await dbRun(async db => {
+    await db.query(`UPDATE exam_rounds SET close_date=current_date-2, edit_close_date=current_date-1 WHERE id=$1`, [fixture.roundId]);
+    await db.query("UPDATE application_items SET exam_number='5540001' WHERE application_id=$1", [fixture.id]);
+  });
+  await page.reload();
+  await expect(section).toContainText('ไม่สามารถแก้ไขรูปได้');
+  await expect(section.locator('input[type=file], .certificate-photo-remove')).toHaveCount(0);
+  expect((await page.request.delete('/api/applications/' + fixture.id + '/certificate-photo')).status()).toBe(409);
+});
+
+test('HEAT omits shirts and locks photos without an edit deadline; submitted Final and Final X can change sizes immediately', async ({page})=>{
   const fixture=await fixtureFor(page);
   await dbRun(db=>db.query("UPDATE exam_rounds SET round_type='HEAT',close_date=current_date+1 WHERE id=$1",[fixture.roundId]));
   await page.reload();

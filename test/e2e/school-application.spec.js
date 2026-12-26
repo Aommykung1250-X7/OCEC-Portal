@@ -240,8 +240,11 @@ test('school application keeps applicant changes across steps and submits the re
     expect(await zone.evaluate(el => parseFloat(getComputedStyle(el).marginTop))).toBeGreaterThanOrEqual(28);
   }
   await fillApplicationStudent(page, 'Ada');
+  const optOut = page.getByRole('checkbox', { name: /ไม่ประสงค์ให้เผยแพร่เทมเพลต/ });
+  await optOut.check();
   await page.getByRole('button', { name: 'เพิ่มสมาชิก' }).first().click();
   await expect(applicantTabs).toHaveCount(2);
+  await expect(optOut).not.toBeChecked();
   await fillApplicationStudent(page, 'Grace');
   await page.getByLabel('Email / อีเมล').fill('grace@example.test');
   const phone = page.getByLabel('Phone Number / หมายเลขโทรศัพท์');
@@ -319,7 +322,8 @@ test('school application keeps applicant changes across steps and submits the re
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
   };
-  await expect(page.getByText('ใช้สำหรับ ออก Template แสดงความยินดี')).toBeVisible();
+  await expect(page.getByText(/หากไม่ได้อัปโหลดรูป ระบบจะเว้นพื้นที่รูปภาพในเทมเพลตไว้/)).toBeVisible();
+  await expect(optOut).toBeChecked();
   await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ ...receipt, name: 'school-portrait.png' });
   await expect(page.getByText('school-portrait.png')).toBeVisible();
   await expect.poll(async () => {
@@ -349,6 +353,7 @@ test('school application keeps applicant changes across steps and submits the re
   const started = Date.now();
   await page.getByRole('button', { name: 'ส่งใบสมัคร 1 คน', exact: true }).click();
   const response = await submitted;
+  expect(response.request().postDataJSON().applicants[0].templatePublicationOptOut).toBe(true);
   expect(response.status(), await response.text()).toBe(staged ? 202 : 201);
   if (staged) {
     const body = response.request().postDataJSON();

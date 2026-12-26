@@ -46,6 +46,10 @@ test('report selection, drag order, preview and Excel work with Google offline',
   await dialog.getByRole('combobox', { name: 'รอบสอบ', exact: true }).selectOption('Heat');
   await dialog.getByRole('combobox', { name: 'สถานะใบสมัคร', exact: true }).selectOption('all');
   const table = dialog.getByRole('table', { name: 'ลำดับคอลัมน์' });
+  const publication = dialog.getByRole('checkbox', { name: 'การเผยแพร่เทมเพลตแสดงความยินดี' });
+  await publication.check();
+  await expect(dialog.locator('.oc-preview th').last()).toHaveText('การเผยแพร่เทมเพลตแสดงความยินดี');
+  await publication.uncheck();
   await expect(table.locator('tr')).toHaveCount(4);
   await table.locator('tr').nth(3).dragTo(table.locator('tr').first());
   await expect(table.locator('tr').first()).toContainText('ระดับชั้น');

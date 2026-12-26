@@ -135,6 +135,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     pastPaperIds: [],
     confirmDetails: false,
     marketingConsent: false,
+    templatePublicationOptOut: prefill?.templatePublicationOptOut === true,
   }));
   const [fileName, setFileName] = useState("");
   const [slipFile, setSlipFile] = useState(null);
@@ -681,6 +682,8 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               <CertificatePhotoForm errors={errors}
                 value={certificatePhoto}
                 onChange={setCertificatePhoto}
+                templatePublicationOptOut={form.templatePublicationOptOut}
+                onTemplatePublicationOptOutChange={(checked) => update("templatePublicationOptOut", checked)}
                 uploadOnSelect={backendEnabled}
                 onBusyChange={setPhotoUploading}
                 required={isFinal}

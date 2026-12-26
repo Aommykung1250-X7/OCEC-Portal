@@ -11,6 +11,7 @@ export const groups = {
     email: 'อีเมลติดต่อ',
     phone: 'เบอร์โทรศัพท์ติดต่อ',
     address: 'ที่อยู่',
+    templatePublicationOptOut: 'การเผยแพร่เทมเพลตแสดงความยินดี',
   },
   ข้อมูลการสอบ: {
     exam: 'รายการสอบ',

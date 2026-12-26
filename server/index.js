@@ -705,6 +705,7 @@ export function buildApp({
       } } },
       pastPaperIds: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string' } },
       expectedPastPaperPrices: { type: 'object', additionalProperties: { type: 'number', minimum: 0 }, maxProperties: 50 },
+      templatePublicationOptOut: { type: 'boolean' },
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
       certificatePhoto: certificatePhotoSchema,

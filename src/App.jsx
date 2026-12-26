@@ -1982,6 +1982,7 @@ function App() {
             ...(applicant.expectedPastPaperPrices && Object.keys(applicant.expectedPastPaperPrices).length
               ? { expectedPastPaperPrices: applicant.expectedPastPaperPrices }
               : {}),
+            templatePublicationOptOut: Boolean(applicant.templatePublicationOptOut),
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
             ...(applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
             ...(applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
@@ -2124,12 +2125,12 @@ function App() {
         ...(certificatePhoto ? { headers: { "content-type": "application/json" }, body: JSON.stringify(certificatePhoto) } : {}),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "บันทึกรูปเกียรติบัตรไม่สำเร็จ");
+      if (!response.ok) throw new Error(result.error || "บันทึกรูปนักเรียนไม่สำเร็จ");
       await refreshApplicationData();
-      notify(certificatePhoto ? "อัปโหลดภาพเกียรติบัตรไปยัง Google Drive เรียบร้อยแล้ว" : "ลบรูปเกียรติบัตรแล้ว");
+      notify(certificatePhoto ? "อัปโหลดรูปนักเรียนไปยัง Google Drive เรียบร้อยแล้ว" : "ลบรูปนักเรียนแล้ว");
       return result;
     } catch (error) {
-      notify(error?.message || "บันทึกรูปเกียรติบัตรไม่สำเร็จ");
+      notify(error?.message || "บันทึกรูปนักเรียนไม่สำเร็จ");
       throw error;
     }
   }

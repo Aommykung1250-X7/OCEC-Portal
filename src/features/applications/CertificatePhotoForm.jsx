@@ -2,6 +2,7 @@ import { UploadProgress } from './UploadProgress.jsx';
 import { optimizeRegistrationImage } from './registrationImage.js';
 import { useId, useState } from 'react';
 import { FINAL_SHIRT_SIZES } from '../../../shared/finalShirts.js';
+import { HEAT_PHOTO_DESCRIPTION } from './applicationUtils.js';
 import { readFileAsDataUrl } from './formUtils.js';
 import { FinalShirtImages } from '../../components/FinalShirtImages.jsx';
 import { Button, Icon } from '../../components/ui/index.jsx';
@@ -10,6 +11,8 @@ import { stageRegistrationFile } from '../../stagedFileSubmission.js';
 export function CertificatePhotoForm({
   value,
   onChange,
+  templatePublicationOptOut = false,
+  onTemplatePublicationOptOutChange,
   images = {},
   roundId = '',
   required = true,
@@ -82,7 +85,7 @@ export function CertificatePhotoForm({
           </h2>
         )}
         <p className="m-0 text-sm leading-relaxed text-ocec-muted">
-          {isFinal ? 'แนบรูปสำหรับเกียรติบัตรและเลือกไซซ์เสื้อก่อนส่งใบสมัคร' : 'ใช้สำหรับ ออก Template แสดงความยินดี'}
+          {isFinal ? 'แนบรูปสำหรับเกียรติบัตรและเลือกไซซ์เสื้อก่อนส่งใบสมัคร' : HEAT_PHOTO_DESCRIPTION}
         </p>
       </div>
 
@@ -125,6 +128,15 @@ export function CertificatePhotoForm({
       {error ? <p className="m-0 text-sm text-red-700" role="alert">{error}</p> : null}
 
       {errors.photo && <p id="error-photo" className="registration-error" role="alert">{errors.photo}</p>}
+      <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm font-medium leading-relaxed text-ocec-ink has-[:checked]:border-ocec-brand has-[:checked]:bg-ocec-brand-soft">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-5 shrink-0 accent-ocec-brand"
+          checked={templatePublicationOptOut}
+          onChange={(event) => onTemplatePublicationOptOutChange(event.target.checked)}
+        />
+        <span>ไม่ประสงค์ให้เผยแพร่เทมเพลตแสดงความยินดีของผู้สมัครบนหน้าแพลตฟอร์มสาธารณะ</span>
+      </label>
       {isFinal && shirtItems.length > 0 && typeof onChangeShirtSize === 'function' ? (
         <div className="grid min-w-0 gap-3 border-t border-ocec-border pt-3">
           <div className="grid gap-2 sm:grid-cols-2">

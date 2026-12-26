@@ -16,6 +16,7 @@ const studentFields = {
     'province', 'postalCode', 'phone', 'format', 'center',
   ].map((field) => [field, fieldText])),
   examEmailsByCompetition: fieldMap, grades: fieldMap, formats: fieldMap, centersByCompetition: fieldMap,
+  templatePublicationOptOut: { type: 'boolean' },
   declinedPapers: { type: "boolean" }, competitionIds: fieldList, pastPaperIds: fieldList,
 };
 
