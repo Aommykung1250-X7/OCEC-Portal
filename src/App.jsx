@@ -1364,6 +1364,11 @@ function App() {
   }, [page, activeApplicationId, publicEditApplication, publicEditCredentials]);
 
   function notify(message) {
+    // Background saves must not replace feedback from a user action.
+    if (message === "บันทึกฉบับร่างแล้ว") {
+      setToast((current) => current || message);
+      return;
+    }
     setToast(message);
     setToastSequence((sequence) => sequence + 1);
   }
