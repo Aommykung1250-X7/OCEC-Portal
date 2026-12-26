@@ -1,0 +1,1 @@
+ALTER TABLE google_workspace_connection ADD COLUMN delivery_root_folder_id text;

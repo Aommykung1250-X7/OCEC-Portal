@@ -10,7 +10,7 @@ import { loadCatalog, saveCatalogSnapshot } from '../server/catalog.js';
 import { app } from '../server/index.js';
 import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } from '../server/integrationQueue.js';
 import { processIntegrationJob } from '../server/integrationWorker.js';
-import { checkWorkspaceHealth, addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
+import { checkApplicationCopies, checkWorkspaceHealth, addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
 import pg from 'pg';
 import { applyFinalIds, generateExamNumbers, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
 
@@ -284,7 +284,16 @@ if (!testUrl) {
       assert.equal(folders.root.name, 'OCEC Portal');
       assert.equal(folders.slips.name, 'Payment Slips');
       assert.equal(concurrentFolders.root.id, folders.root.id);
-      assert.equal(driveFolderRecords.size, 4, 'concurrent first-time setup should create one root and three child folders');
+      assert.equal(driveFolderRecords.size, 5, 'concurrent setup creates one root and four children');
+      assert.equal(folders.deliveries.name, 'Mock & Past-Paper');
+      assert.deepEqual(folders.deliveries.parents, [folders.root.id]);
+      assert.equal(concurrentFolders.deliveries.id, folders.deliveries.id);
+      await getPool().query('UPDATE google_workspace_connection SET delivery_root_folder_id=NULL');
+      assert.equal((await googleWorkspaceStatus()).foldersInitialized, false);
+      assert.equal((await initializeGoogleDriveFolders()).deliveries.id, folders.deliveries.id);
+      driveFolderRecords.delete(folders.deliveries.id);
+      assert.notEqual((await initializeGoogleDriveFolders()).deliveries.id, folders.deliveries.id);
+      assert.equal(driveFolderRecords.size, 5);
       const uploaded = await uploadGoogleDriveFile({ category: 'slips', uploadedAt: '2026-01-02T10:00:00.000Z',
         name: 'slip.png', mimeType: 'image/png', buffer: Buffer.from('mock slip bytes') });
       assert.equal(uploaded.id, 'mock-slip-file-1');
@@ -533,6 +542,8 @@ if (!testUrl) {
     const requests = [];
     let folderNumber = 1;
     let sheetsUnavailable = false;
+    let canEdit = true;
+    let connectedEmail = testEmail;
     Object.assign(process.env, {
       GOOGLE_INTEGRATION_CLIENT_ID: 'mock-sheets-client', GOOGLE_INTEGRATION_CLIENT_SECRET: 'mock-sheets-secret',
       GOOGLE_INTEGRATION_REDIRECT_URI: 'https://portal.example.test/api/admin/google-workspace/callback',
@@ -545,7 +556,7 @@ if (!testUrl) {
       requests.push({ pathname, method, body: options.body });
       if (target.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'mock-sheets-access', refresh_token: 'mock-sheets-refresh', expires_in: 3600,
         scope: GOOGLE_WORKSPACE_REQUIRED_SCOPES.join(' ') });
-      if (target.hostname === 'openidconnect.googleapis.com') return Response.json({ email: testEmail, email_verified: true });
+      if (target.hostname === 'openidconnect.googleapis.com') return Response.json({ email: connectedEmail, email_verified: true });
       if (pathname === '/drive/v3/files' && method === 'POST') return Response.json({ id: `mock-sheets-folder-${folderNumber++}`, ...JSON.parse(options.body) });
       if (pathname === '/drive/v3/files') return Response.json({ files: [] });
       if (pathname.startsWith('/drive/v3/files/mock-sheets-folder-') && method === 'GET') return Response.json({ id: pathname.split('/').at(-1), mimeType: 'application/vnd.google-apps.folder' });
@@ -557,7 +568,9 @@ if (!testUrl) {
         return Response.json({ spreadsheetId: `${isMock ? 'mock-delivery' : 'mock-workbook'}-${runId}`, spreadsheetUrl: `https://sheets.google.test/${isMock ? 'mock-delivery-' : ''}${runId}`,
           properties: { title: request.properties.title }, sheets: [{ properties: { sheetId: isMock ? 8 : 7, title } }] });
       }
-      if (pathname.startsWith(`/drive/v3/files/`) && (pathname.endsWith(`-${runId}`)) && method === 'GET') return Response.json({ id: pathname.split('/').at(-1), parents: [] });
+      if (pathname.startsWith('/drive/v3/files/') && (pathname.endsWith(`-${runId}`) || pathname.endsWith('/legacy-mock')) && method === 'GET')
+        return Response.json({ id: pathname.split('/').at(-1), parents: [], ownedByMe: true, mimeType: 'application/vnd.google-apps.spreadsheet',
+          capabilities: { canEdit, canModifyContent: canEdit } });
       if (pathname.startsWith(`/drive/v3/files/`) && (pathname.endsWith(`-${runId}`)) && method === 'PATCH') return Response.json({ id: pathname.split('/').at(-1) });
       if (pathname === `/v4/spreadsheets/mock-workbook-${runId}` && method === 'GET') return Response.json({ sheets: [{ properties: { sheetId: 7, title: `BBB - Heat ${year}`, gridProperties: { rowCount: 1000, columnCount: 37 } } }] });
       if (pathname === `/v4/spreadsheets/mock-workbook-${runId}/developerMetadata:search`) {
@@ -637,6 +650,19 @@ if (!testUrl) {
       assert.equal(applicationMetadata[0].metadataValue, item.rows[0].id);
       assert.ok(!sheetRows[0].includes(item.rows[0].id));
       await getPool().query("UPDATE applicants SET school_name='Updated Test School' WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)", [draft.id]);
+      connectedEmail = 'other-' + testEmail;
+      const reconnect = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      await completeGoogleWorkspaceAuthorization(adminId, 'mock-code', reconnect.searchParams.get('state'));
+      assert.equal((await googleWorkspaceStatus()).foldersInitialized, false);
+      canEdit = false;
+      const beforeSync = requests.length;
+      await assert.rejects(syncGoogleWorkspaceSheetItem(item.rows[0].id), { code: 'SHEET_ACCESS_REQUIRED' });
+      await assert.rejects(checkApplicationCopies({ year, repair: true }), { code: 'SHEET_ACCESS_REQUIRED' });
+      assert.ok(!requests.slice(beforeSync).some(r => r.pathname.startsWith('/v4/spreadsheets')));
+      canEdit = true;
+      connectedEmail = testEmail;
+      const originalAccount = new URL(await createGoogleWorkspaceAuthorizationUrl(adminId));
+      await completeGoogleWorkspaceAuthorization(adminId, 'mock-code', originalAccount.searchParams.get('state'));
       const updated = await syncGoogleWorkspaceSheetItem(item.rows[0].id);
       assert.equal(updated.outcome, 'updated');
       assert.equal(sheetRows.length, 1, 'web edits update the existing Google row');

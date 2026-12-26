@@ -798,29 +798,17 @@ function GoogleDriveConnectionCard() {
       const response = await fetch('/api/admin/google-workspace/initialize-drive', { method: 'POST', credentials: 'same-origin' });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "เตรียมโฟลเดอร์ Google Drive ไม่สำเร็จ");
-      await refreshStatus(); setMessage("สร้างโฟลเดอร์ OCEC Portal ใน Google Drive แล้ว");
+      await refreshStatus(); setMessage("ตรวจสอบครบ 4 โฟลเดอร์แล้ว รวมถึง Mock & Past-Paper");
     } catch (error) { setMessage(error.message || "เตรียมโฟลเดอร์ Google Drive ไม่สำเร็จ"); }
-    finally { setBusy(false); }
-  }
-  async function organizePaymentSlips() {
-    setBusy(true); setMessage("");
-    try {
-      const response = await fetch('/api/admin/google-workspace/organize-payment-slips', { method: 'POST', credentials: 'same-origin' });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "จัดระเบียบสลิปใน Google Drive ไม่สำเร็จ");
-      const firstFailure = result.failures?.[0];
-      const failureNote = firstFailure ? ` · ตัวอย่างข้อผิดพลาด${firstFailure.slipId ? ` (${firstFailure.slipId})` : ""}: ${firstFailure.message}` : "";
-      setMessage(`ตรวจ ${result.total} ไฟล์ · จัดเข้าปีแล้ว ${result.moved} · อัปโหลดจากข้อมูลเดิม ${result.uploaded} · ข้าม ${result.skipped} · ผิดพลาด ${result.failed}${failureNote}`);
-    } catch (error) { setMessage(error.message || "จัดระเบียบสลิปใน Google Drive ไม่สำเร็จ"); }
     finally { setBusy(false); }
   }
   const missingWorkspaceScopes = (status?.missingScopes || []).filter((scope) => scope.includes("gmail.send") || scope.includes("spreadsheets"));
   const scopeLabels = missingWorkspaceScopes.map((scope) => scope.includes("gmail.send") ? "Gmail API" : "Google Sheets API").filter((label, index, labels) => labels.indexOf(label) === index);
   return <section className="surface sync-demo-control google-drive-connection">
-    <div><span className="sync-demo-icon"><Icon name="upload" /></span><div><strong>บัญชี Google สำหรับ Drive, Gmail และ Sheets</strong><p>{status?.connected ? `${googleHealthLabel(status)} · ${status.accountEmail}` : status?.configured ? "เชื่อมต่อบัญชีเพื่อใช้งาน" : "การเชื่อมต่อ Google ยังไม่พร้อมใช้งาน"}</p>{status?.connected ? <small>{status.foldersInitialized ? "โฟลเดอร์ Drive พร้อมใช้" : "ยังไม่มีโฟลเดอร์ Drive"}{scopeLabels.length ? ` · ให้สิทธิ์ ${scopeLabels.join(" และ ")} แล้วเชื่อมต่อใหม่` : " · สิทธิ์ Gmail และ Sheets พร้อมใช้งาน"}</small> : null}{message ? <small role="status">{message}</small> : null}</div></div>
+    <div><span className="sync-demo-icon"><Icon name="upload" /></span><div><strong>บัญชี Google สำหรับ Drive, Gmail และ Sheets</strong><p>{status?.connected ? `${googleHealthLabel(status)} · ${status.accountEmail}` : status?.configured ? "เชื่อมต่อบัญชีเพื่อใช้งาน" : "การเชื่อมต่อ Google ยังไม่พร้อมใช้งาน"}</p>{status?.connected ? <small>{status.foldersInitialized ? "โฟลเดอร์ Drive พร้อมใช้" : "โปรดเตรียมโฟลเดอร์ Drive ให้ครบ"}{scopeLabels.length ? ` · ให้สิทธิ์ ${scopeLabels.join(" และ ")} แล้วเชื่อมต่อใหม่` : " · สิทธิ์ Gmail และ Sheets พร้อมใช้งาน"}</small> : null}{message ? <small role="status">{message}</small> : null}</div></div>
     {status?.connected ? <div className="final-id-row-actions">
-      {!status.foldersInitialized ? <Button variant="outline" disabled={busy} onClick={prepareFolders}>{busy ? "กำลังเตรียม…" : "เตรียมโฟลเดอร์ Drive"}</Button> : <span className="schedule-open">Drive พร้อมใช้งาน</span>}
-      <Button variant="outline" disabled={busy} onClick={organizePaymentSlips}>{busy ? "กำลังจัดระเบียบสลิป…" : "รวมสลิปเดิมตามปี"}</Button>
+      {status.foldersInitialized && <span className="schedule-open">Drive พร้อมใช้งาน</span>}
+      <Button variant="outline" disabled={busy} onClick={prepareFolders}>{status.foldersInitialized ? "ตรวจสอบและเตรียมโฟลเดอร์ Drive" : "เตรียมโฟลเดอร์ Drive"}</Button>
       <Button variant="outline" disabled={busy} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : scopeLabels.length ? "เชื่อมต่ออีกครั้งเพื่อเพิ่มสิทธิ์" : "เชื่อมบัญชี Google ใหม่"}</Button>
       <Button variant="outline" disabled={busy} onClick={disconnectGoogle}>ยกเลิกการเชื่อมต่อ</Button>
     </div> : <Button variant="outline" disabled={busy || !status?.configured} onClick={connectGoogle}>{busy ? "กำลังเชื่อม…" : "เชื่อมบัญชี Google"}</Button>}

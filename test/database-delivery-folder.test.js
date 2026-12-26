@@ -47,6 +47,7 @@ test('Mock and Past Papers share a Drive folder and repair combined names withou
   const values = row => row.values.map(c => c.userEnteredValue.stringValue);
   globalThis.fetch = async (url, options = {}) => {
     const { pathname, searchParams } = new URL(url);
+    if (pathname === '/drive/v3/files/delivery-folder') return Response.json(folders[0]);
     if (pathname === '/drive/v3/files') {
       if (options.method === 'POST') {
         const folder = { ...JSON.parse(options.body), id: 'delivery-folder' };
@@ -73,7 +74,9 @@ test('Mock and Past Papers share a Drive folder and repair combined names withou
         book.parents = [searchParams.get('addParents')];
         moves.push(id);
       }
-      return Response.json({ id, parents: book.parents });
+      if (book.blocked) return new Response(null, { status: book.blocked });
+      return Response.json({ id, parents: book.parents, ownedByMe: !book.shared, trashed: book.trashed,
+        mimeType: 'application/vnd.google-apps.spreadsheet', capabilities: { canEdit: true, canModifyContent: !book.readOnly } });
     }
     if (pathname.endsWith('values:batchGet')) {
       return Response.json({ valueRanges: searchParams.getAll('ranges').map(range => {
@@ -122,4 +125,17 @@ test('Mock and Past Papers share a Drive folder and repair combined names withou
   assert.deepEqual(row.slice(1, 3), ['Manual correction', '']);
   assert.equal(moves.length, 3);
   assert.equal(paper.rows.length, 1);
+  paper.parents = ['other-account'];
+  paper.shared = true;
+  for (const failure of [{ blocked: 403 }, { blocked: 404 }, { readOnly: true }, { trashed: true }]) {
+    Object.assign(paper, failure);
+    const denied = await sync('papers');
+    assert.equal(denied.failed, 1);
+    assert.match(denied.results[0].message, /ชีทเดิม/);
+    delete paper[Object.keys(failure)[0]];
+  }
+  assert.equal((await sync('papers')).skipped, 1);
+  assert.deepEqual(paper.parents, ['other-account']);
+  assert.equal(books.size, 2);
+  assert.equal(moves.length, 3);
 });

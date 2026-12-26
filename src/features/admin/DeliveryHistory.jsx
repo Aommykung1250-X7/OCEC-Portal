@@ -10,9 +10,9 @@ export function DeliveryResult({ result }) {
   return (
     <div className="delivery-result">
       <span>เพิ่มใหม่ <b>{result.inserted}</b> · ข้ามรายการเดิม <b>{result.skipped}</b></span>
-      {!!result.failed && <strong role="alert">ตรวจสอบไม่สำเร็จ {result.failed} รายการ ลองซิงค์ช่วงเดิมอีกครั้ง</strong>}
+      {!!result.failed && <strong role="alert">ตรวจสอบไม่สำเร็จ {result.failed} รายการ</strong>}
       {result.results.map(row => row.failed
-        ? <strong key={row.competition}>{row.competition} ซิงค์ไม่สำเร็จ</strong>
+        ? <strong key={row.competition}>{row.competition} · {row.message || "ซิงค์ไม่สำเร็จ ลองซิงค์ช่วงเดิมอีกครั้ง"}</strong>
         : <span key={row.spreadsheetUrl}>
             <a href={row.spreadsheetUrl} target="_blank" rel="noreferrer">{row.competition} {row.tab} · เพิ่ม {row.inserted} <ExternalLink size={13} /></a>
             {row.legacyUrl && <a href={row.legacyUrl} target="_blank" rel="noreferrer">ไฟล์เดิม {row.legacy} รายการ</a>}

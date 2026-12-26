@@ -18,6 +18,10 @@ test('admin can cancel or confirm a Google Workspace disconnect and reconnect', 
   expect((await check()).queued).toBe(0);
   const card = page.locator('.google-drive-connection');
   await expect(card).toBeVisible();
+  await expect(card.getByRole('button', { name: 'รวมสลิปเดิมตามปี' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'เตรียมโฟลเดอร์ Drive' }).click();
+  await expect(card.getByRole('status')).toContainText('Mock & Past-Paper');
+  await expect(card.getByRole('button', { name: 'ตรวจสอบและเตรียมโฟลเดอร์ Drive' })).toBeEnabled();
   const files = page.getByText('ไฟล์ที่ Google Sheet สร้างแล้ว', { exact: true });
   await expect(files.locator('..')).toHaveJSProperty('open', false);
   await files.click();

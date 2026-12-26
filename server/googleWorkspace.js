@@ -168,7 +168,7 @@ export async function googleWorkspaceStatus() {
     checkedAt: connection && health?.key === connection.encrypted_refresh_token ? health.checkedAt : null,
     accountEmail: connection?.account_email || null,
     connectedAt: connection?.connected_at || null,
-    foldersInitialized: Boolean(connection?.drive_root_folder_id && connection?.slip_root_folder_id && connection?.certificate_photo_root_folder_id && connection?.spreadsheet_root_folder_id),
+    foldersInitialized: Boolean(connection?.drive_root_folder_id && connection?.slip_root_folder_id && connection?.certificate_photo_root_folder_id && connection?.spreadsheet_root_folder_id && connection?.delivery_root_folder_id),
     scopes: grantedScopes,
     missingScopes: GOOGLE_SCOPES.filter((scope) => scope.startsWith('https://') && !grantedScopes.includes(scope)),
   };
@@ -273,6 +273,7 @@ export async function completeGoogleWorkspaceAuthorization(adminUserId, code, st
         drive_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.drive_root_folder_id ELSE NULL END,
         slip_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.slip_root_folder_id ELSE NULL END,
         certificate_photo_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.certificate_photo_root_folder_id ELSE NULL END,
+        delivery_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.delivery_root_folder_id ELSE NULL END,
         spreadsheet_root_folder_id=CASE WHEN google_workspace_connection.account_email=excluded.account_email THEN google_workspace_connection.spreadsheet_root_folder_id ELSE NULL END,
         account_email=excluded.account_email, encrypted_refresh_token=excluded.encrypted_refresh_token,
         granted_scopes=excluded.granted_scopes, connected_by=excluded.connected_by,
@@ -452,17 +453,17 @@ async function initializeGoogleDriveFoldersUnlocked(connection, client, lease) {
   if (!connection) throw new Error('Connect a Google account before initializing Drive folders');
   const request = workerGoogleRequest(lease);
   const root = await ensureDriveFolder('', ROOT_FOLDER_NAME, connection.drive_root_folder_id, client, request);
-  const [slips, photos, sheets] = await Promise.all([
-    ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id, client, request),
-    ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id, client, request),
-    ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id, client, request),
-  ]);
+  // Each request uses the same PostgreSQL client holding the folder lock.
+  const slips = await ensureDriveFolder(root.id, FOLDER_NAMES.slips, connection.slip_root_folder_id, client, request);
+  const photos = await ensureDriveFolder(root.id, FOLDER_NAMES.photos, connection.certificate_photo_root_folder_id, client, request);
+  const sheets = await ensureDriveFolder(root.id, FOLDER_NAMES.sheets, connection.spreadsheet_root_folder_id, client, request);
+  const deliveries = await ensureDriveFolder(root.id, FOLDER_NAMES.deliveries, connection.delivery_root_folder_id, client, request);
   const saveFolders = (db) => db.query(`UPDATE google_workspace_connection SET drive_root_folder_id=$1, slip_root_folder_id=$2,
-    certificate_photo_root_folder_id=$3, spreadsheet_root_folder_id=$4, updated_at=now()
-    WHERE singleton=true AND encrypted_refresh_token=$5`, [root.id, slips.id, photos.id, sheets.id, connection.encrypted_refresh_token]);
+    certificate_photo_root_folder_id=$3, spreadsheet_root_folder_id=$4, delivery_root_folder_id=$5, updated_at=now()
+    WHERE singleton=true AND encrypted_refresh_token=$6`, [root.id, slips.id, photos.id, sheets.id, deliveries.id, connection.encrypted_refresh_token]);
   if (lease) await lease.commit(saveFolders);
   else await saveFolders(client);
-  return { root, slips, photos, sheets };
+  return { root, slips, photos, sheets, deliveries };
 }
 
 export async function initializeGoogleDriveFolders({ lockClient = null, transactionLock = false, lease = null } = {}) {
@@ -762,8 +763,28 @@ async function createSpreadsheet(title, firstSheetTitle, sheetsRootId, request =
   return response;
 }
 
-async function moveSpreadsheetToFolder(spreadsheetId, sheetsRootId, request) {
-  const file = await request(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?fields=id,parents`);
+async function checkSpreadsheetAccess(id, request, { readOnly = false } = {}) {
+  const fields = 'id,parents,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent)';
+  let file;
+  try {
+    file = await request(`${DRIVE_API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${fields}`);
+  } catch (error) {
+    if (![403, 404].includes(error.googleStatus)) throw error;
+  }
+  const usable = file?.id === id && !file.trashed && file.mimeType === 'application/vnd.google-apps.spreadsheet';
+  if (!usable || (!readOnly && (!file.capabilities?.canEdit || !file.capabilities?.canModifyContent))) {
+    const message = !usable
+      ? 'เปิดชีทเดิมไม่ได้ โปรดตรวจสอบไฟล์และสิทธิ์ของบัญชี Google ที่เชื่อมอยู่ หรือเชื่อมบัญชีเดิม'
+      : 'บัญชี Google ที่เชื่อมอยู่แก้ไขชีทเดิมไม่ได้ โปรดให้สิทธิ์แก้ไขหรือเชื่อมบัญชีเดิม';
+    throw Object.assign(new Error(message), { code: 'SHEET_ACCESS_REQUIRED', statusCode: 409 });
+  }
+  return file;
+}
+
+async function moveSpreadsheetToFolder(spreadsheetId, sheetsRootId, request, existingFile = null) {
+  const file = existingFile || await checkSpreadsheetAccess(spreadsheetId, request);
+  // Shared workbooks can be editable without belonging to this account.
+  if (!file.ownedByMe) return;
   if (file.parents?.includes(sheetsRootId)) return;
   const params = new URLSearchParams({ addParents: sheetsRootId, fields: 'id,parents' });
   if (file.parents?.length) params.set('removeParents', file.parents.join(','));
@@ -781,7 +802,11 @@ async function ensureSpreadsheetAndTab(round, lease) {
   const tabResult = await getPool().query(`SELECT t.sheet_id, t.title, s.drive_file_id, s.spreadsheet_url
     FROM google_workspace_sheet_tabs t JOIN google_workspace_spreadsheets s ON s.academic_year=t.academic_year
     WHERE t.exam_round_id=$1`, [round.id]);
-  if (tabResult.rowCount) return { ...tabResult.rows[0], spreadsheetId: tabResult.rows[0].drive_file_id };
+  if (tabResult.rowCount) {
+    const tab = tabResult.rows[0];
+    await checkSpreadsheetAccess(tab.drive_file_id, request);
+    return { ...tab, spreadsheetId: tab.drive_file_id };
+  }
 
   const title = sheetTabTitle(round);
   const existingWorkbook = await getPool().query('SELECT * FROM google_workspace_spreadsheets WHERE academic_year=$1', [round.year]);
@@ -793,9 +818,10 @@ async function ensureSpreadsheetAndTab(round, lease) {
     const found = await request(`${DRIVE_API}/files?${query}`);
     if (found.files?.length > 1) throw new Error(`Multiple workbooks named ${name}; select the correct workbook before syncing`);
     const priorId = found.files?.[0]?.id;
+    const priorFile = priorId && await checkSpreadsheetAccess(priorId, request);
     const created = priorId ? await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(priorId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`)
       : await createSpreadsheet(name, title, sheets.id, request);
-    if (priorId) await moveSpreadsheetToFolder(priorId, sheets.id, request);
+    if (priorId) await moveSpreadsheetToFolder(priorId, sheets.id, request, priorFile);
     const saved = await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
       VALUES($1,$2,$3,$4) ON CONFLICT(academic_year) DO UPDATE SET academic_year=excluded.academic_year
       RETURNING *`, [round.year, created.spreadsheetId, created.properties?.title || `OCEC Applications ${round.year}`, created.spreadsheetUrl]));
@@ -810,6 +836,7 @@ async function ensureSpreadsheetAndTab(round, lease) {
     return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: first?.sheetId, title: first?.title };
   }
 
+  await checkSpreadsheetAccess(workbook.drive_file_id, request);
   const metadata = await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(workbook.drive_file_id)}?fields=sheets.properties`);
   const match = metadata.sheets?.find((sheet) => sheet.properties?.title === title)?.properties;
   let sheetId = match?.sheetId;
@@ -1082,8 +1109,13 @@ async function ensureDeliveryFolder() {
   // Mock and past-paper syncs have separate year locks but share one Drive folder.
   return withDriveFolderLock('google-drive-root-folders-initialization', null, false, async client => {
     const connection = await getConnection(client);
-    const rootId = connection?.drive_root_folder_id || (await initializeGoogleDriveFoldersUnlocked(connection, client)).root.id;
-    return ensureDriveFolder(rootId, FOLDER_NAMES.deliveries, null, client);
+    if (!connection?.drive_root_folder_id) return (await initializeGoogleDriveFoldersUnlocked(connection, client)).deliveries;
+    const folder = await ensureDriveFolder(connection.drive_root_folder_id, FOLDER_NAMES.deliveries, connection.delivery_root_folder_id, client);
+    if (folder.id !== connection.delivery_root_folder_id) {
+      await client.query(`UPDATE google_workspace_connection SET delivery_root_folder_id=$1, updated_at=now()
+        WHERE singleton=true AND encrypted_refresh_token=$2`, [folder.id, connection.encrypted_refresh_token]);
+    }
+    return folder;
   });
 }
 
@@ -1110,6 +1142,7 @@ async function appendDeliveries(year, kind, group, folderId) {
       FROM google_workspace_mock_sheet_tabs t JOIN google_workspace_mock_spreadsheets s USING(academic_year)
       WHERE t.academic_year=$1 AND t.competition=$2`, [year,first.exam])).rows[0];
     if (legacy) {
+      await checkSpreadsheetAccess(legacy.drive_file_id, googleRequest, { readOnly: true });
       const old = await googleRequest(`${SHEETS_API}/spreadsheets/${encodeURIComponent(legacy.drive_file_id)}/values/${sheetRange(legacy.title,'H2:H')}`);
       for (const [id] of old.values || []) legacyIds.add(id);
       legacyUrl = legacy.spreadsheet_url + '#gid=' + legacy.sheet_id;
@@ -1204,7 +1237,8 @@ export async function addFilteredApplicationsToMockSheet(filters, actorId = null
         results.push(...await appendDeliveries(year, kind, group, folder.id));
       } catch (error) {
         console.error('Delivery sync failed', error.message);
-        results.push({ competition: group[0].exam, selected: group.length, failed: true });
+        results.push({ competition: group[0].exam, selected: group.length, failed: true,
+          ...(error.code === 'SHEET_ACCESS_REQUIRED' && { message: error.message }) });
       }
     }
     const inserted = results.reduce((n, result) => n + (result.inserted || 0), 0);
@@ -1267,6 +1301,11 @@ export async function checkApplicationCopies({year,competition,repair=false}={})
   for(const y of years) {
     await withSheetYearLock(y,async()=>{
       const rows=await applicationRowsForSheets(null,{year:y,competition});
+      if (repair && rows.length) {
+        const { rows: [workbook] } = await getPool().query(
+          'SELECT drive_file_id FROM google_workspace_spreadsheets WHERE academic_year=$1', [y]);
+        if (workbook) await checkSpreadsheetAccess(workbook.drive_file_id, googleRequest);
+      }
       const result=await checkYear(rows,googleRequest,rowValues,repair);
       for(const k of Object.keys(totals)) totals[k]+=result[k];
     });

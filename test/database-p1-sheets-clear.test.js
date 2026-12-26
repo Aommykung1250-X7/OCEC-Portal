@@ -79,6 +79,10 @@ function createStatefulSheetsMock() {
       return Response.json({ access_token: 'mock-access-token', expires_in: 3600 });
     }
     const body = typeof options.body === 'string' && options.body.trim().startsWith('{') ? JSON.parse(options.body) : {};
+    if (target.pathname === '/drive/v3/files/' + state.spreadsheetId) {
+      return Response.json({ id: state.spreadsheetId, mimeType: 'application/vnd.google-apps.spreadsheet',
+        capabilities: { canEdit: true, canModifyContent: true } });
+    }
     if (target.hostname === 'sheets.googleapis.com') {
       const path = decodeURIComponent(target.pathname);
       if (target.searchParams.get('fields')?.includes('sheets.properties')) {
