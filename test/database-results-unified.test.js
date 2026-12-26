@@ -58,6 +58,14 @@ if (!databaseUrl) {
 
     // Keep this catalog separate from other suites when they share a test database.
     const fixtureYear = '2567';
+    const priorVisibility = (await db.query('SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true')).rows[0] || null;
+    await db.query(
+      `INSERT INTO public_visibility_settings(singleton, results_years, status_years)
+       VALUES(true, ARRAY['2026', '2024'], $1)
+       ON CONFLICT(singleton) DO UPDATE SET results_years=EXCLUDED.results_years`,
+      [priorVisibility?.status_years ?? null],
+    );
+    try {
     const bbbHeatId = `bbb-heat-u-${run}`;
     const bbbFinalId = `bbb-final-u-${run}`;
     const bbbFinalXId = `bbb-finalx-u-${run}`;
@@ -189,6 +197,12 @@ if (!databaseUrl) {
     assert.equal(meritRes.json().results[0].nextRound.eligible, false);
     assert.equal(meritRes.json().results[0].nextRound.canApply, false);
     assert.equal(meritRes.json().results[0].nextRound.actionLabel, '');
+    } finally {
+      await db.query(
+        'UPDATE public_visibility_settings SET results_years=$1, status_years=$2 WHERE singleton=true',
+        [priorVisibility?.results_years ?? null, priorVisibility?.status_years ?? null],
+      );
+    }
   });
 
   test('Final & Final X allow selecting a new destination-round grade while preserving source grade/results, reject unsupported grades & unauthorized accounts, and support card-bound school verification + bind-grant', async () => {

@@ -336,8 +336,8 @@ function previewExams(app) {
     : [{ label: app.exam, grade: app.grade }];
 }
 
-export function EditVerifyPage({ exams, competitions, catalogLoaded, applications, onVerified, navigate, backendEnabled }) {
-  const rounds = openEditRoundOptions(exams, competitions);
+export function EditVerifyPage({ exams, competitions, catalogLoaded, applications, onVerified, navigate, backendEnabled, publicStatusYears = null }) {
+  const rounds = openEditRoundOptions(exams, competitions, publicStatusYears);
   const [round, setRound] = useState("");
   const [name, setName] = useState("");
   const [results, setResults] = useState(null);

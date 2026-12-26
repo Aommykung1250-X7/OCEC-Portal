@@ -53,6 +53,7 @@ export const RELEASE_MIGRATIONS = Object.freeze([
   '042_delivery_folder.sql',
   '043_template_publication_opt_out.sql',
   '044_retention_runs.sql',
+  '045_public_year_visibility.sql',
 ]);
 
 export const LATEST_RELEASE_MIGRATION = RELEASE_MIGRATIONS[RELEASE_MIGRATIONS.length - 1];

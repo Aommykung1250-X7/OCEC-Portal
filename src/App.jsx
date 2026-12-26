@@ -957,6 +957,19 @@ function App() {
   const [pastPaperCatalog, setPastPaperCatalog] = useState(BACKEND_ENABLED ? [] : DEMO_PAST_PAPERS);
   const [pastPaperSaleSettings, setPastPaperSaleSettings] = useState(BACKEND_ENABLED ? [] : DEMO_PAST_PAPER_SALE_SETTINGS);
   const [paymentAccounts, setPaymentAccounts] = useState(BACKEND_ENABLED ? [] : DEFAULT_PAYMENT_ACCOUNTS);
+  const [publicVisibility, setPublicVisibility] = useState(() => {
+    if (BACKEND_ENABLED) return null;
+    const demoYears = [...new Set(demoExamCatalog.map((exam) => formatGregorianCompetitionYear(exam.year)).filter(Boolean))]
+      .sort(compareCompetitionYearsDescending);
+    return {
+      resultsYears: demoYears,
+      statusYears: demoYears,
+      resultsConfigured: true,
+      statusConfigured: true,
+      availableYears: demoYears,
+    };
+  });
+  const [publicStatusYears, setPublicStatusYears] = useState(null);
   const [catalogRevision, setCatalogRevision] = useState(1);
   const [savedCatalogSnapshot, setSavedCatalogSnapshot] = useState(null);
   const [catalogSaveState, setCatalogSaveState] = useState({ status: "idle", error: "" });
@@ -1168,7 +1181,7 @@ function App() {
   const lastCatalogPage = useRef(page);
   useEffect(() => {
     if (!BACKEND_ENABLED || !authChecked || tempInviteToken ||
-        !['home','results','applications','apply-heat','apply-final','final-confirm'].includes(page)) return;
+        !['home','results','applications','apply-heat','apply-final','final-confirm','edit-verify'].includes(page)) return;
     let current;
     let last = 0;
     function refresh() {
@@ -1212,8 +1225,11 @@ function App() {
   const resultPublished = BACKEND_ENABLED ? progressionResultsPublished : publishedHeatResults.length > 0;
   const effectiveExamCatalog = getFinalRegistrationCatalog(examCatalog, applications, publishedHeatResults, calendarDay);
   const registrationOpen = effectiveExamCatalog.some((exam) => exam.isOpen);
-  const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, paymentAccounts };
-  const generalOptionsSnapshot = { competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog };
+  const publicVisibilityValue = publicVisibility
+    ? { resultsYears: publicVisibility.resultsYears || [], statusYears: publicVisibility.statusYears || [] }
+    : null;
+  const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, paymentAccounts, publicVisibility: publicVisibilityValue };
+  const generalOptionsSnapshot = { competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, publicVisibility: publicVisibilityValue };
   const catalogSignature = JSON.stringify(catalogSnapshot);
   const generalOptionsSignature = JSON.stringify(generalOptionsSnapshot);
   const paymentAccountsSignature = JSON.stringify(paymentAccounts);
@@ -1221,7 +1237,8 @@ function App() {
   latestGeneralSignatureRef.current = generalOptionsSignature;
   latestPaymentAccountsSignatureRef.current = paymentAccountsSignature;
   const catalogDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && catalogSignature !== JSON.stringify(savedCatalogSnapshot);
-  const generalOptionsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && generalOptionsSignature !== JSON.stringify({ competitions: savedCatalogSnapshot.competitions, grades: savedCatalogSnapshot.grades, centers: savedCatalogSnapshot.centers });
+  const publicVisibilityDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && JSON.stringify(publicVisibilityValue) !== JSON.stringify(savedCatalogSnapshot.publicVisibility ?? null);
+  const generalOptionsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && generalOptionsSignature !== JSON.stringify({ competitions: savedCatalogSnapshot.competitions, grades: savedCatalogSnapshot.grades, centers: savedCatalogSnapshot.centers, publicVisibility: savedCatalogSnapshot.publicVisibility ?? null });
   const paymentAccountsDirty = BACKEND_ENABLED && Boolean(savedCatalogSnapshot) && paymentAccountsSignature !== JSON.stringify(savedCatalogSnapshot.paymentAccounts);
   const dirtyExamIds = savedCatalogSnapshot ? examCatalog.filter((exam) => JSON.stringify(exam) !== JSON.stringify(savedCatalogSnapshot.exams.find((saved) => saved.id === exam.id))).map((exam) => exam.id) : [];
   const catalogPage = page === "admin-round" || page === "admin-form-options";
@@ -1515,15 +1532,24 @@ function App() {
     setFinalShirtImages(catalog.finalShirtImages || {});
     if (Array.isArray(catalog.pastPapers)) setPastPaperCatalog(catalog.pastPapers);
     if (Array.isArray(catalog.pastPaperSaleSettings)) setPastPaperSaleSettings(catalog.pastPaperSaleSettings);
+    if (catalog.publicVisibility) {
+      setPublicVisibility(catalog.publicVisibility);
+      setPublicStatusYears(Array.isArray(catalog.publicVisibility.statusYears) ? catalog.publicVisibility.statusYears : []);
+    } else if (Array.isArray(catalog.publicStatusYears)) {
+      setPublicStatusYears(catalog.publicStatusYears);
+    }
     setPaymentAccounts(catalog.paymentAccounts);
     setCatalogRevision(Number(catalog.revision || 1));
-    setSavedCatalogSnapshot({
+    setSavedCatalogSnapshot((current) => ({
       exams: catalog.exams,
       competitions: catalog.competitions || DEFAULT_COMPETITION_CATALOG,
       grades: catalog.grades.map((grade) => grade.label),
       centers: catalog.centers,
       paymentAccounts: catalog.paymentAccounts,
-    });
+      publicVisibility: catalog.publicVisibility
+        ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [] }
+        : (current?.publicVisibility ?? null),
+    }));
     lastFailedCatalogSignatureRef.current = "";
     setAutoSaveRequested(false);
     setCatalogSaveState({ status: "idle", error: "" });
@@ -1642,9 +1668,15 @@ function App() {
     lastFailedCatalogSignatureRef.current = "";
     setCatalogSaveState({ status: "saving", error: "" });
     try {
+      const payload = {
+        competitions: competitionCatalog,
+        centers: centerCatalog,
+        expectedRevision: catalogRevision,
+        ...(publicVisibilityValue && (publicVisibilityDirty || !silent) ? { publicVisibility: publicVisibilityValue } : {}),
+      };
       const response = await fetch('/api/admin/catalog/options', {
         method: 'PUT', credentials: 'same-origin', headers: catalogIfMatchHeader(),
-        body: JSON.stringify({ competitions: competitionCatalog, centers: centerCatalog, expectedRevision: catalogRevision }),
+        body: JSON.stringify(payload),
       });
       const result = await response.json().catch(() => ({}));
       if (response.status === 409 || response.status === 412 || response.status === 428) {
@@ -1664,6 +1696,10 @@ function App() {
         setCenterCatalog(catalog.centers);
         setPastPaperCatalog(catalog.pastPapers || []);
         setPastPaperSaleSettings(catalog.pastPaperSaleSettings || []);
+        if (catalog.publicVisibility) {
+          setPublicVisibility(catalog.publicVisibility);
+          setPublicStatusYears(Array.isArray(catalog.publicVisibility.statusYears) ? catalog.publicVisibility.statusYears : []);
+        }
         setAutoSaveRequested(false);
       }
       setSavedCatalogSnapshot((current) => ({
@@ -1672,6 +1708,9 @@ function App() {
         grades: catalog.grades.map((grade) => grade.label),
         centers: catalog.centers,
         paymentAccounts: current?.paymentAccounts || catalog.paymentAccounts,
+        publicVisibility: catalog.publicVisibility
+          ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [] }
+          : (current?.publicVisibility ?? null),
       }));
       setCatalogSaveState({ status: "saved", error: "" });
       if (!silent) notify("บันทึกข้อมูลตัวเลือกแล้ว");
@@ -2581,15 +2620,32 @@ function App() {
         return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
-        return <StatusLookupPage applications={applications} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
+        return (
+          <StatusLookupPage
+            applications={BACKEND_ENABLED ? applications : applications.filter((item) => (publicVisibility?.statusYears || []).includes(formatGregorianCompetitionYear(item.year)))}
+            navigate={navigate}
+            backendEnabled={BACKEND_ENABLED}
+          />
+        );
       case "edit-method":
         return <EditMethodPage navigate={navigate} />;
       case "edit-verify":
-        return <EditVerifyPage exams={effectiveExamCatalog} competitions={competitionCatalog} catalogLoaded={catalogLoaded} applications={applications} onVerified={(application, credentials) => {
-          setPublicEditApplication(application);
-          setPublicEditCredentials(credentials);
-          navigate("edit-application", application.id);
-        }} navigate={navigate} backendEnabled={BACKEND_ENABLED} />;
+        return (
+          <EditVerifyPage
+            exams={effectiveExamCatalog}
+            competitions={competitionCatalog}
+            catalogLoaded={catalogLoaded}
+            publicStatusYears={BACKEND_ENABLED ? publicStatusYears : (publicVisibility?.statusYears ?? null)}
+            applications={BACKEND_ENABLED ? applications : applications.filter((item) => (publicVisibility?.statusYears || []).includes(formatGregorianCompetitionYear(item.year)))}
+            onVerified={(application, credentials) => {
+              setPublicEditApplication(application);
+              setPublicEditCredentials(credentials);
+              navigate("edit-application", application.id);
+            }}
+            navigate={navigate}
+            backendEnabled={BACKEND_ENABLED}
+          />
+        );
       case "edit-application":
         if (BACKEND_ENABLED && !activeEditableApplication && (!authChecked || (authProfile && loadStatus === "loading"))) {
           return <EditApplicationSkeleton />;
@@ -2624,7 +2680,7 @@ function App() {
       case "results":
         return (
           <PublicResultsPage
-            resultRows={demoPublishedResultRows}
+            resultRows={BACKEND_ENABLED ? demoPublishedResultRows : demoPublishedResultRows.filter((row) => (publicVisibility?.resultsYears || []).includes(formatGregorianCompetitionYear(row.year)))}
             navigate={navigate}
             examCatalog={effectiveExamCatalog}
             competitionCatalog={competitionCatalog}
@@ -2671,7 +2727,7 @@ function App() {
       case "admin-round":
         return <AdminRoundPage selectedCompetitionId={selectedAdminCompetitionId} applications={applications} examCatalog={effectiveExamCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-form-options":
-        return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
+        return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} publicVisibility={publicVisibility} setPublicVisibility={setPublicVisibility} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
         return <AdminResultsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
       case "admin-final-ids":

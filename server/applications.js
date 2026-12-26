@@ -22,6 +22,7 @@ import { formatCompetitionRoundTitle } from '../shared/competitionDisplay.js';
 import { consumeStagedFile, prepareStagedFile, stagedStorageEnabled } from './stagedUploads.js';
 import { readBucketObject } from './objectBucket.js';
 import { submitWithReceipt } from './applicationSubmissionReceipts.js';
+import { getEffectivePublicStatusYearValues } from './publicVisibility.js';
 
 const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const duplicateKey = (applicant, roundId) => createHash('sha256').update([
@@ -2227,6 +2228,8 @@ const publicApplicationStatus = (status) => status === 'approved' ? 'confirmed' 
 export async function searchPublicApplicationStatuses(name) {
   const normalizedName = normalize(name);
   if (normalizedName.length < 3) throw invalid('โปรดระบุชื่อภาษาอังกฤษอย่างน้อย 3 ตัวอักษร');
+  const visibleStatusYears = await getEffectivePublicStatusYearValues();
+  if (!visibleStatusYears.length) return [];
   const escapedName = normalizedName.replace(/[!%_]/g, '!$&');
   const result = await getPool().query(`SELECT a.status AS application_status,a.review_note,a.submitted_at,
       concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate,
@@ -2238,7 +2241,11 @@ export async function searchPublicApplicationStatuses(name) {
     FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
     WHERE a.status <> 'draft' AND a.deleted_at IS NULL
       AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g')) LIKE $1 ESCAPE '!'
-    ORDER BY a.submitted_at DESC LIMIT 100`, [`%${escapedName}%`]);
+      AND EXISTS (
+        SELECT 1 FROM application_items ai_vis JOIN exam_rounds r_vis ON r_vis.id=ai_vis.exam_round_id
+        WHERE ai_vis.application_id=a.id AND r_vis.year=ANY($2::text[])
+      )
+    ORDER BY a.submitted_at DESC LIMIT 100`, [`%${escapedName}%`, visibleStatusYears]);
   return result.rows.map((row) => ({
     candidate: row.candidate,
     exam: row.exam,
@@ -2299,13 +2306,15 @@ const editRoundLabel = `concat_ws(' ', c.short_name,
   ${editYear})`;
 
 export async function listPublicEditRounds() {
-  const { exams, competitions } = await loadPublicCatalog();
-  return openEditRoundOptions(exams, competitions);
+  const { exams, competitions, publicStatusYears } = await loadPublicCatalog();
+  return openEditRoundOptions(exams, competitions, publicStatusYears);
 }
 
 export async function searchPublicEditApplications(candidateName, roundId) {
   const name = normalize(candidateName);
   if (!name.includes(' ')) throw invalid('กรุณากรอกชื่อและนามสกุลภาษาอังกฤษให้ครบ');
+  const visibleStatusYears = await getEffectivePublicStatusYearValues();
+  if (!visibleStatusYears.length) return [];
   // Filter applications, not individual items. Keep every exam on a matching application.
   const result = await getPool().query(`SELECT a.id, a.status,
       concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate,
@@ -2318,18 +2327,25 @@ export async function searchPublicEditApplications(candidateName, roundId) {
     JOIN competitions c ON c.id=r.competition_id JOIN grade_catalog g ON g.id=ai.grade_id
     WHERE a.status <> 'draft' AND a.deleted_at IS NULL
       AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g'))=$1
-    GROUP BY a.id,ap.id HAVING $2::text IS NULL OR bool_or(r.id=$2)
-    ORDER BY a.submitted_at DESC LIMIT 100`, [name, roundId || null]);
+    GROUP BY a.id,ap.id HAVING ($2::text IS NULL OR bool_or(r.id=$2)) AND bool_or(r.year=ANY($3::text[]))
+    ORDER BY a.submitted_at DESC LIMIT 100`, [name, roundId || null, visibleStatusYears]);
   return result.rows.map(row => ({ ...row, status: publicApplicationStatus(row.status) }));
 }
 
 export async function verifyPublicEditAccess({ applicationId, candidateName, phoneLast4 }) {
   const result = await transaction(async client => {
+    const visibleStatusYears = await getEffectivePublicStatusYearValues(client);
+    if (!visibleStatusYears.length) return null;
     // Serialize attempts across all clients. Return failed attempts so the transaction commits them.
     const { rows: [row] } = await client.query(`SELECT a.version,ap.contact_phone,
       concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en) AS candidate
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
-      WHERE a.id=$1 AND a.deleted_at IS NULL AND a.status='approved' FOR UPDATE OF a,ap`, [applicationId]);
+      WHERE a.id=$1 AND a.deleted_at IS NULL AND a.status='approved'
+        AND EXISTS (
+          SELECT 1 FROM application_items ai_vis JOIN exam_rounds r_vis ON r_vis.id=ai_vis.exam_round_id
+          WHERE ai_vis.application_id=a.id AND r_vis.year=ANY($2::text[])
+        )
+      FOR UPDATE OF a,ap`, [applicationId, visibleStatusYears]);
     if (!row || normalize(row.candidate) !== normalize(candidateName)) return null;
     const { rows: [state] } = await client.query(`SELECT blocked_until > now() AS blocked,
       ARRAY(SELECT t FROM unnest(failures) t WHERE t > now()-interval '15 minutes') AS recent
