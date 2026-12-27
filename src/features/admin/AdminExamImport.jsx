@@ -74,7 +74,7 @@ function MatchTable({ rows, final, renderAction }) {
 
 export function AdminExamImport({
   final = false, navigate, notify, examCatalog, scope, onScopeChange, target, applications,
-  workflow, busy, loading, locked, onFile, onCommit, renderAction, children,
+  workflow, busy, loading, locked, onFile, onCommit, renderAction, children, filePanel, reviewPanel, settingsActions, workspaceBody,
 }) {
   const years = [...new Set(examCatalog.map(round => formatGregorianCompetitionYear(round.year)).filter(Boolean))]
     .sort(compareCompetitionYearsDescending);
@@ -126,6 +126,7 @@ export function AdminExamImport({
         <button aria-pressed={!final} disabled={busy} onClick={() => final && navigate('admin-results')}><Medal size={20} />ผลสอบ</button>
         <button aria-pressed={final} disabled={busy} onClick={() => !final && navigate('admin-final-ids')}><GraduationCap size={20} />เลขประจำตัว Final</button>
       </nav>
+      {workspaceBody ?? <>
       <div className="import-pair">
         <div className="import-settings">
           <div className="exam-import-filters">
@@ -140,7 +141,7 @@ export function AdminExamImport({
             </label>
             <label>รอบสอบ
               <span className="import-select">
-                <select aria-label={final ? 'เลือกรายการสอบและรอบ Final' : 'เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ'}
+                <select id={final ? undefined : 'result-round-select'} aria-label={final ? 'เลือกรายการสอบและรอบ Final' : 'เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ'}
                   value={target?.id || ''} disabled={busy || !options.length}
                   onChange={e => change({ [final ? 'finalRound' : 'resultRound']: e.target.value })}>
                   <option value="">เลือกรอบสอบ</option>
@@ -157,8 +158,9 @@ export function AdminExamImport({
             {target ? <div><strong>{roundLabel(target)}</strong><p>ยืนยันใบสมัครแล้ว {fmt(confirmed)} คน</p></div>
               : options.length ? 'เลือกรอบสอบก่อนอัปโหลดไฟล์' : 'ยังไม่มีรอบสอบที่ตรงกับตัวเลือกนี้'}
           </div>
+          {settingsActions}
         </div>
-        <div className="import-file">
+        {filePanel ?? <div className="import-file">
           <div className="import-file-head">
             <h2>{final ? 'ไฟล์เลขประจำตัวสอบ' : 'ไฟล์ผลสอบ'}</h2>
             <button onClick={template}><Download size={16} />ดาวน์โหลดไฟล์ตัวอย่าง</button>
@@ -178,9 +180,9 @@ export function AdminExamImport({
             <input type="file" aria-label="นำเข้าไฟล์" disabled={disabled} accept=".xlsx,.csv"
               onChange={e => { onFile(e.target.files[0]); e.target.value = ''; }} />
           </label>
-        </div>
+        </div>}
       </div>
-      <section className="import-review">
+      {reviewPanel ?? <section className="import-review">
         <div className="import-review-head">
           <h2><FileCheck2 size={20} />ตรวจสอบการจับคู่</h2>
           <button disabled={!canCommit} onClick={onCommit}><Check size={17} />{locked ? action + 'แล้ว' : action}</button>
@@ -194,7 +196,8 @@ export function AdminExamImport({
           <p>เริ่มจากไฟล์ตัวอย่างของรอบนี้ หรือเตรียมคอลัมน์ดังนี้</p>
           <div>{headers.map(c => <span key={c}>{c}</span>)}</div>
         </div>}
-      </section>
+      </section>}
+      </>}
     </section>
   </div>;
 }

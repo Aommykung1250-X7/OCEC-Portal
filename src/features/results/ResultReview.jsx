@@ -363,10 +363,10 @@ export function ResultReview({
         <div className="res-toolbar">
           <div>
             <h2 style={{ margin: 0, fontSize: 18 }}>
-              ขั้นตอนที่ 2–3 · ตรวจสอบและจับคู่ผลสอบ
+              ตรวจสอบและจับคู่ผลสอบ
             </h2>
             <small style={{ color: '#486581' }}>
-              {draft.roundTitle} · ไฟล์รางวัล: {draft.coverage === 'winners' ? 'เฉพาะผู้ได้รางวัล (winners)' : 'ครบทุกคน (all)'}
+              {draft.roundTitle}
             </small>
           </div>
           <div className="res-actions-row">

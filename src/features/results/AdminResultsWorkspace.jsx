@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PageHeading } from '../../components/ui/index.jsx';
+import { AdminExamImport } from '../admin/AdminExamImport.jsx';
 import { ResultImport } from './ResultImport.jsx';
 import { ResultReview } from './ResultReview.jsx';
 import { ResultSummary } from './ResultSummary.jsx';
@@ -8,6 +8,7 @@ import { fetchLatestDraft, fetchRoundVersions } from './resultDraftApi.js';
 import './result-workflow.css';
 
 export function AdminResultsWorkspace({
+  navigate, applications = [],
   examCatalog = [],
   competitionCatalog = [],
   scope = {},
@@ -32,7 +33,7 @@ export function AdminResultsWorkspace({
   const [versions, setVersions] = useState([]);
   const [baseVersionId, setBaseVersionId] = useState(null);
 
-  const selectedRoundId = scope?.resultRound || initialUrlState.round || '';
+  const selectedRoundId = scope.resultRound ?? initialUrlState.round;
   const selectedRound = useMemo(
     () => examCatalog.find((r) => r.id === selectedRoundId) || null,
     [examCatalog, selectedRoundId],
@@ -51,7 +52,7 @@ export function AdminResultsWorkspace({
 
   // Propagate URL round into parent scope if parent scope wasn't set yet
   useEffect(() => {
-    if (initialUrlState.round && !scope?.resultRound) {
+    if (initialUrlState.round && scope.resultRound == null) {
       onScopeChange?.((curr) => ({ ...curr, resultRound: initialUrlState.round }));
     }
   }, [initialUrlState.round, scope?.resultRound, onScopeChange]);
@@ -82,8 +83,12 @@ export function AdminResultsWorkspace({
     refreshRoundContext(selectedRoundId);
   }, [selectedRoundId, refreshRoundContext]);
 
-  function handleSelectRound(nextRoundId) {
-    onScopeChange?.((curr) => ({ ...curr, resultRound: nextRoundId }));
+  function changeScope(next) {
+    onScopeChange(next);
+    if (next.resultRound === selectedRoundId) return;
+    setExistingDraft(null);
+    setExistingReview(null);
+    setVersions([]);
     setActiveDraft(null);
     setActiveReview(null);
     setBaseVersionId(null);
@@ -121,62 +126,59 @@ export function AdminResultsWorkspace({
     setStep('history');
   }
 
-  return (
-    <div className="page-stack">
-      <PageHeading
-        eyebrow="ระบบประกาศผลสอบและสิทธิ์รอบถัดไป"
-        title="จัดการผลสอบ (Import · Review · Publish)"
-      />
+  const shell = {
+    applications, navigate, notify, examCatalog, scope: {...scope, resultRound:selectedRoundId},
+    target:selectedRound, onScopeChange:changeScope,
+  };
+  if (step === 'import') return (
+    <ResultImport
+      key={selectedRoundId}
+      shell={shell}
+      existingDraft={existingDraft}
+      versions={versions}
+      baseVersionId={baseVersionId}
+      onClearBaseVersion={() => setBaseVersionId(null)}
+      onResumeDraft={handleResumeDraft}
+      onOpenHistory={() => setStep('history')}
+      onDraftReady={handleDraftReady}
+      notify={notify}
+    />
+  );
 
-      <nav className="res-stepper" aria-label="ขั้นตอนการจัดการผลสอบ">
+  return <AdminExamImport {...shell} workspaceBody={<>
+      <nav className="import-filters" aria-label="ขั้นตอนการจัดการผลสอบ">
         <button
           type="button"
-          className={`res-step-btn${step === 'import' ? ' is-active' : ''}`}
+          aria-pressed={step === 'import'}
           onClick={() => setStep('import')}
         >
           1. นำเข้าไฟล์
         </button>
         <button
           type="button"
-          className={`res-step-btn${step === 'review' ? ' is-active' : ''}`}
+          aria-pressed={step === 'review'}
           disabled={!activeDraft}
           onClick={() => setStep('review')}
         >
-          2–3. ตรวจสอบและจับคู่
+          2. ตรวจสอบและจับคู่
         </button>
         <button
           type="button"
-          className={`res-step-btn${step === 'summary' ? ' is-active' : ''}`}
+          aria-pressed={step === 'summary'}
           disabled={!activeDraft}
           onClick={() => setStep('summary')}
         >
-          4. สรุปและประกาศผล
+          3. สรุปและประกาศผล
         </button>
         <button
           type="button"
-          className={`res-step-btn${step === 'history' ? ' is-active' : ''}`}
+          aria-pressed={step === 'history'}
           disabled={!selectedRound}
           onClick={() => setStep('history')}
         >
           ประวัติเวอร์ชันและผูกบัญชี ({versions.length})
         </button>
       </nav>
-
-      {step === 'import' ? (
-        <ResultImport
-          rounds={examCatalog}
-          selectedRoundId={selectedRoundId}
-          onSelectRound={handleSelectRound}
-          existingDraft={existingDraft}
-          versions={versions}
-          baseVersionId={baseVersionId}
-          onClearBaseVersion={() => setBaseVersionId(null)}
-          onResumeDraft={handleResumeDraft}
-          onOpenHistory={() => setStep('history')}
-          onDraftReady={handleDraftReady}
-          notify={notify}
-        />
-      ) : null}
 
       {step === 'review' && activeDraft ? (
         <ResultReview
@@ -213,6 +215,5 @@ export function AdminResultsWorkspace({
           notify={notify}
         />
       ) : null}
-    </div>
-  );
+  </>} />;
 }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Icon } from '../../components/ui/index.jsx';
-import { readWorkbook, worksheetRows } from '../../excel.js';
-import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from '../../competitionDisplay.js';
+import { Button } from '../../components/ui/index.jsx';
+import { downloadWorkbook, readWorkbook, worksheetRows } from '../../excel.js';
+import { Download, UploadCloud, FileCheck2, FileSpreadsheet, Check, History } from 'lucide-react';
+import { AdminExamImport } from '../admin/AdminExamImport.jsx';
+import { fields as reportFields, presets, RESULT_ROSTER } from '../../../shared/reportFields.js';
 import { mapSheet, suggestColumnMapping } from '../../../shared/resultColumns.js';
 import {
   fetchColumnTemplate,
@@ -53,9 +55,7 @@ function applyTemplateOverSuggested(headers, suggested, templateMapping) {
 }
 
 export function ResultImport({
-  rounds = [],
-  selectedRoundId = '',
-  onSelectRound,
+  shell,
   existingDraft = null,
   versions = [],
   baseVersionId = null,
@@ -65,8 +65,7 @@ export function ResultImport({
   onDraftReady,
   notify,
 }) {
-  const [yearFilter, setYearFilter] = useState('');
-  const [coverage, setCoverage] = useState('');
+  const selectedRound = shell.target;
   const [roster, setRoster] = useState(createEmptyFileState);
   const [awards, setAwards] = useState(createEmptyFileState);
   const [templates, setTemplates] = useState({ roster: null, awards: null });
@@ -74,22 +73,6 @@ export function ResultImport({
   const [uploadProgress, setUploadProgress] = useState(null);
   const [submitError, setSubmitError] = useState('');
   const [savingTemplate, setSavingTemplate] = useState('');
-
-  const availableYears = useMemo(() => {
-    const set = new Set(rounds.map((r) => formatGregorianCompetitionYear(r.year)).filter(Boolean));
-    return [...set].sort((a, b) => Number(b) - Number(a));
-  }, [rounds]);
-
-  const filteredRounds = useMemo(() => (
-    yearFilter
-      ? rounds.filter((r) => formatGregorianCompetitionYear(r.year) === yearFilter)
-      : rounds
-  ), [rounds, yearFilter]);
-
-  const selectedRound = useMemo(
-    () => rounds.find((r) => r.id === selectedRoundId) || null,
-    [rounds, selectedRoundId],
-  );
 
   // Load saved column templates when competition changes
   useEffect(() => {
@@ -195,14 +178,13 @@ export function ResultImport({
     return mapSheet('awards', awards.cells, awards.mapping, { sheetName: awards.sheetName });
   }, [awards.cells, awards.mapping, awards.sheetName]);
 
-  const hasFiles = Boolean(roster.fileName || awards.fileName);
+  const hasFiles = Boolean(roster.fileName && awards.fileName);
   const totalMappingErrors = rosterMapped.errors.length + awardsMapped.errors.length
     + (roster.parseError ? 1 : 0) + (awards.parseError ? 1 : 0);
   const canStartMatching = Boolean(
     selectedRound
-    && coverage
     && hasFiles
-    && (rosterMapped.rows.length > 0 || awardsMapped.rows.length > 0)
+    && rosterMapped.rows.length > 0 && awardsMapped.rows.length > 0
     && totalMappingErrors === 0
     && !uploading,
   );
@@ -215,7 +197,7 @@ export function ResultImport({
     try {
       const result = await uploadDraftInChunks({
         roundId: selectedRound.id,
-        coverage,
+        coverage: 'all',
         baseVersionId: baseVersionId || (versions[0]?.id || null),
         rosterMeta: roster.fileName
           ? { fileName: roster.fileName, sheetName: roster.sheetName, mapping: roster.mapping }
@@ -238,42 +220,59 @@ export function ResultImport({
 
   const baseVersion = baseVersionId ? versions.find((v) => v.id === baseVersionId) : null;
 
-  function renderFileSection(side, title, subtitle, state, fields, mapped) {
-    const inputId = `result-upload-${side}`;
+  async function template(side) {
+    const headers = side === 'roster'
+      ? presets[RESULT_ROSTER].columns.map(key => reportFields[key])
+      : ['CANDIDATE NO', 'GRADE', 'SCHOOL NAME', 'CANDIDATE NAME', 'AWARD'];
+    try {
+      await downloadWorkbook([{ name: 'Import', rows: [headers] }], `ocec-results-${side}.xlsx`);
+    } catch (error) {
+      notify?.(error.message || 'ดาวน์โหลดไฟล์ตัวอย่างไม่สำเร็จ');
+    }
+  }
+
+  const files = [
+    {side:'roster', title:'รายชื่อผู้เข้าสอบ', state:roster, fields:ROSTER_FIELDS, mapped:rosterMapped},
+    {side:'awards', title:'ผลรางวัล', state:awards, fields:AWARDS_FIELDS, mapped:awardsMapped},
+  ];
+  const disabled = !selectedRound || uploading;
+
+  function filePicker({side,title,state,mapped}) {
+    return <div className="import-file" key={side}>
+      <div className="import-file-head">
+        <h2>{title}</h2>
+        <button onClick={()=>template(side)} aria-label={`ดาวน์โหลดไฟล์ตัวอย่าง${title}`}><Download size={16}/>ตัวอย่าง</button>
+      </div>
+      <label className={'results-import-file-drop' + (disabled ? ' file-disabled' : '')}
+        onDragOver={event=>event.preventDefault()}
+        onDrop={event=>{
+          event.preventDefault();
+          if (!disabled) handleFileSelect(side,event.dataTransfer.files[0]);
+        }}>
+        {state.fileName ? <FileSpreadsheet size={30}/> : <UploadCloud size={30}/>}
+        <span className="file-drop-copy"><strong>{state.fileName || 'ลากไฟล์มาวาง หรือคลิกเลือกไฟล์'}</strong></span>
+        <span className="file-select-label">{state.fileName
+          ? (state.parseError || mapped.errors.length ? 'ตรวจสอบไฟล์ด้านล่าง' : `${mapped.rows.length.toLocaleString()} แถว · เปลี่ยนไฟล์`)
+          : 'Excel (.xlsx) หรือ CSV ไม่เกิน 25 MB'}</span>
+        <input type="file" data-testid={`upload-${side}`} aria-label={`นำเข้า${title}`} disabled={disabled} accept=".xlsx,.csv"
+          onChange={event=>{
+            if (event.target.files[0]) handleFileSelect(side,event.target.files[0]);
+            event.target.value='';
+          }}/>
+      </label>
+    </div>;
+  }
+
+  function fileDetails({side,title,state,fields,mapped}) {
     return (
-      <section className="res-card" aria-label={title}>
-        <div className="res-card-head">
-          <div>
-            <h3>{title}</h3>
-            <small style={{ color: '#486581' }}>{subtitle}</small>
-          </div>
-          {state.fileName && selectedRound ? (
-            <Button
-              variant="outline"
-              disabled={savingTemplate === side}
-              onClick={() => handleSaveTemplate(side)}
-            >
-              {savingTemplate === side ? 'กำลังบันทึกแม่แบบ...' : 'บันทึกแม่แบบคอลัมน์'}
-            </Button>
-          ) : null}
+      <section className="res-card" key={side} aria-label={title}>
+        <div className="import-file-head">
+          <h2>{title} · {mapped.rows.length.toLocaleString()} แถว</h2>
+          {state.headers.length > 0 && <button disabled={savingTemplate === side || uploading}
+            onClick={() => handleSaveTemplate(side)}>
+            {savingTemplate === side ? 'กำลังบันทึกแม่แบบ...' : 'บันทึกแม่แบบคอลัมน์'}
+          </button>}
         </div>
-
-        <div className="res-field">
-          <label htmlFor={inputId}>เลือกไฟล์ Excel (.xlsx) หรือ CSV (.csv)</label>
-          <input
-            id={inputId}
-            data-testid={`upload-${side}`}
-            type="file"
-            accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            onChange={(e) => handleFileSelect(side, e.target.files?.[0] || null)}
-          />
-          {state.fileName ? (
-            <small style={{ color: '#065f46', fontWeight: 600 }}>
-              ไฟล์ที่เลือก: {state.fileName} · พบข้อมูล {mapped.rows.length.toLocaleString()} แถว
-            </small>
-          ) : null}
-        </div>
-
         {state.parseError ? (
           <div className="res-banner is-danger" role="alert">{state.parseError}</div>
         ) : null}
@@ -377,155 +376,39 @@ export function ResultImport({
     );
   }
 
-  return (
-    <div className="res-flow">
-      <section className="res-card">
-        <div className="res-card-head">
-          <div>
-            <h2>ขั้นตอนที่ 1 · เลือกรอบสอบและนำเข้าไฟล์ผลสอบ</h2>
-            <small style={{ color: '#486581' }}>
-              จับคู่จากไฟล์รายชื่อผู้เข้าสอบจริงและไฟล์ผลรางวัลเท่านั้น ไม่แก้ไขใบสมัครเดิมและรองรับผู้เข้าสอบเปลี่ยนชั้นหรือ Walk-in
-            </small>
-          </div>
-          {selectedRound && versions.length > 0 ? (
-            <Button variant="outline" onClick={onOpenHistory}>
-              ประวัติเวอร์ชัน ({versions.length}) และผูกบัญชี
-            </Button>
-          ) : null}
-        </div>
 
-        <div className="res-grid-2">
-          <div className="res-field">
-            <label htmlFor="result-year-filter">กรองปีการแข่งขัน</label>
-            <select
-              id="result-year-filter"
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
-            >
-              <option value="">ทุกปีการศึกษา</option>
-              {availableYears.map((y) => (
-                <option key={y} value={y}>ปี {y}</option>
-              ))}
-            </select>
-          </div>
-          <div className="res-field">
-            <label htmlFor="result-round-select">รายการและรอบสอบที่ต้องการจัดการผลสอบ *</label>
-            <select
-              id="result-round-select"
-              value={selectedRoundId}
-              onChange={(e) => {
-                onSelectRound?.(e.target.value);
-                setSubmitError('');
-              }}
-            >
-              <option value="">— เลือกรอบสอบ (Heat / Final / Final X) —</option>
-              {filteredRounds.map((round) => (
-                <option key={round.id} value={round.id}>
-                  {formatCompetitionRoundTitle(round.shortName || round.competitionId?.toUpperCase(), round)} ({round.id})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {baseVersion ? (
-          <div className="res-banner is-info">
-            <span>
-              กำลังอัปโหลดไฟล์ชุดใหม่เพื่อสร้างเวอร์ชันต่อจาก <strong>ฉบับที่ {baseVersion.number}</strong>
-            </span>
-            <Button variant="outline" onClick={onClearBaseVersion}>ยกเลิกการอ้างอิง</Button>
-          </div>
-        ) : null}
-
-        {existingDraft ? (
-          <div className="res-banner is-warn">
-            <div>
-              <strong>พบฉบับร่างที่ยังค้างอยู่ในรอบนี้</strong>
-              <div>
-                สถานะ: {existingDraft.status === 'open' ? 'พร้อมตรวจสอบและจับคู่' : 'กำลังอัปโหลด'} ·
-                บันทึกครั้งล่าสุด Revision {existingDraft.revision}
-              </div>
-            </div>
-            <Button onClick={onResumeDraft}>เปิดฉบับร่างเดิมต่อ</Button>
-          </div>
-        ) : null}
-      </section>
-
-      {selectedRound ? (
-        <>
-          <div className="res-grid-2">
-            {renderFileSection(
-              'roster',
-              'ไฟล์ที่ 1 · รายชื่อผู้เข้าสอบจริง (Roster)',
-              'รายชื่อผู้เข้าสอบจริงตามหน้าห้องสอบ/ระบบสอบ (ใช้เลขสอบและระดับชั้นวันสอบจริง)',
-              roster,
-              ROSTER_FIELDS,
-              rosterMapped,
-            )}
-            {renderFileSection(
-              'awards',
-              'ไฟล์ที่ 2 · ผลรางวัล (Awards)',
-              'ไฟล์ประกาศรางวัลจากคณะกรรมการ สามารถอัปโหลดได้ทั้งแบบครบทุกคนหรือเฉพาะผู้ได้รางวัล',
-              awards,
-              AWARDS_FIELDS,
-              awardsMapped,
-            )}
-          </div>
-
-          <section className="res-card">
-            <div className="res-card-head">
-              <h3>ความครอบคลุมของไฟล์ผลรางวัล <span style={{ color: '#dc2626' }}>*</span></h3>
-            </div>
-            <div className="res-coverage-options" role="radiogroup" aria-label="ความครอบคลุมของไฟล์ผลรางวัล">
-              <label className={`res-coverage-option${coverage === 'all' ? ' is-selected' : ''}`}>
-                <input
-                  type="radio"
-                  name="result-coverage"
-                  value="all"
-                  checked={coverage === 'all'}
-                  onChange={() => setCoverage('all')}
-                />
-                <span>
-                  <strong>มีครบทุกคนที่เข้าสอบ (All Examinees)</strong>
-                  <small>ผู้เข้าสอบทุกคนในรายชื่อควรมีแถวในไฟล์ผลรางวัล หากไม่พบถือเป็นรายการที่ต้องตรวจสอบ</small>
-                </span>
-              </label>
-              <label className={`res-coverage-option${coverage === 'winners' ? ' is-selected' : ''}`}>
-                <input
-                  type="radio"
-                  name="result-coverage"
-                  value="winners"
-                  checked={coverage === 'winners'}
-                  onChange={() => setCoverage('winners')}
-                />
-                <span>
-                  <strong>มีเฉพาะผู้ที่ได้รางวัล (Winners Only)</strong>
-                  <small>รายชื่อที่ไม่มีในไฟล์รางวัลสามารถกำหนดสถานะ “ไม่ได้รับรางวัล” หรือ “ขาดสอบ” แบบกลุ่มในขั้นตอนถัดไปได้</small>
-                </span>
-              </label>
-            </div>
-
-            {submitError ? (
-              <div className="res-banner is-danger" role="alert">{submitError}</div>
-            ) : null}
-
-            <div className="res-toolbar">
-              <small style={{ color: '#486581' }}>
-                {uploadProgress
-                  ? `กำลังอัปโหลดข้อมูล ${uploadProgress.completedParts}/${uploadProgress.totalParts} ส่วน...`
-                  : `พร้อมนำเข้า: รายชื่อ ${rosterMapped.rows.length.toLocaleString()} แถว · ผลรางวัล ${awardsMapped.rows.length.toLocaleString()} แถว`}
-              </small>
-              <Button
-                disabled={!canStartMatching}
-                onClick={handleStartMatching}
-              >
-                <Icon name="check" size={16} />
-                <span>{uploading ? 'กำลังจับคู่ข้อมูล...' : 'เริ่มตรวจสอบและจับคู่ผลสอบ'}</span>
-              </Button>
-            </div>
-          </section>
-        </>
-      ) : null}
+  const settingsActions = selectedRound && (versions.length || existingDraft) ? (
+    <div className="import-filters">
+      {existingDraft?.status === 'open' && <button disabled={uploading} onClick={onResumeDraft}>เปิดฉบับร่างเดิมต่อ</button>}
+      {versions.length > 0 && <button disabled={uploading} onClick={onOpenHistory}><History size={16}/> ประวัติและผูกบัญชี ({versions.length})</button>}
     </div>
+  ) : null;
+  const reviewPanel = (
+    <section className="import-review">
+      <div className="import-review-head">
+        <h2><FileCheck2 size={20}/>ตรวจสอบการจับคู่</h2>
+        <button disabled={!canStartMatching} onClick={handleStartMatching}>
+          <Check size={17}/>{uploading ? 'กำลังจับคู่ข้อมูล…' : 'เริ่มตรวจสอบและจับคู่ผลสอบ'}
+        </button>
+      </div>
+      {baseVersion && <div className="res-banner is-info">
+        <span>นำเข้าไฟล์ชุดใหม่ต่อจากฉบับที่ {baseVersion.number}</span>
+        <Button variant="outline" onClick={onClearBaseVersion}>ยกเลิกการอ้างอิง</Button>
+      </div>}
+      {submitError && <div className="res-banner is-danger" role="alert">{submitError}</div>}
+      {uploadProgress && <p role="status">กำลังอัปโหลด {uploadProgress.completedParts}/{uploadProgress.totalParts} ส่วน</p>}
+      {!roster.fileName && !awards.fileName ? <div className="import-empty">
+        <FileSpreadsheet size={32}/>
+        <h3>จับคู่ด้วยเลขประจำตัวสอบ</h3>
+        <p>ใช้รายชื่อจากเมนูรายงาน “{RESULT_ROSTER}” คู่กับไฟล์ผลรางวัลของผู้เข้าสอบทุกคน</p>
+        <div>{['เลขประจำตัวสอบ','ชื่อผู้สมัคร','โรงเรียน','ระดับชั้น','รางวัล'].map(label=><span key={label}>{label}</span>)}</div>
+      </div> : <>
+        {!hasFiles && <p role="status">กรุณาแนบไฟล์{roster.fileName ? 'ผลรางวัล' : 'รายชื่อผู้เข้าสอบ'}เพื่อจับคู่ข้อมูล</p>}
+        <div className={hasFiles ? 'res-grid-2' : 'res-flow'}>{files.filter(f=>f.state.fileName).map(fileDetails)}</div>
+      </>}
+    </section>
   );
+  return <AdminExamImport {...shell} busy={uploading} settingsActions={settingsActions}
+    filePanel={<div className="result-file-pair">{files.map(filePicker)}</div>}
+    reviewPanel={reviewPanel}/>;
 }

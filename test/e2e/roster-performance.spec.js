@@ -22,7 +22,6 @@ for (const size of [100,1000,5000,10000,20000]) {
       const header='ID,Name,School,Grade';
       await page.getByTestId('upload-roster').setInputFiles(file('roster.csv',[header,...data]));
       await page.getByTestId('upload-awards').setInputFiles(file('award.csv',[header+',Award',...data.slice(1).map(r=>r+',MERIT')]));
-      await page.locator('input[name="result-coverage"][value="winners"]').check();
       await page.getByRole('button',{name:'เริ่มตรวจสอบและจับคู่ผลสอบ'}).click();
       await expect(page.getByTestId('unresolved-counter')).toHaveText('รอตรวจสอบ 1',{timeout:60000});
       mark('importMatchMs');

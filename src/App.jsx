@@ -2759,6 +2759,8 @@ function App() {
       case "admin-results":
         return (
           <AdminResultsWorkspace
+            navigate={navigate}
+            applications={applications}
             examCatalog={effectiveExamCatalog}
             competitionCatalog={competitionCatalog}
             scope={examImportScope}

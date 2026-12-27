@@ -199,7 +199,7 @@ export function ResultSummary({
       <section className="res-card">
         <div className="res-card-head">
           <div>
-            <h2>ขั้นตอนที่ 4 · สรุป ตรวจสอบผลกระทบ และประกาศผลสอบ</h2>
+            <h2>สรุป ตรวจสอบผลกระทบ และประกาศผลสอบ</h2>
             <small style={{ color: '#486581' }}>
               {draft.roundTitle}
               {previous ? ` · กำลังประกาศฉบับที่ ${previous.number + 1} (ต่อจากฉบับที่ ${previous.number})` : ' · ประกาศผลฉบับที่ 1'}

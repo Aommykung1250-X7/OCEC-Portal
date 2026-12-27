@@ -46,13 +46,19 @@ test('Step 1–3 import, conflict resolution, reload persistence, leading-zero E
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/results')}&testPersona=admin`);
-    await expect(page.getByRole('heading', { name: /จัดการผลสอบ/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'นำเข้าข้อมูลสอบ' })).toBeVisible();
 
+    await expect(page.getByText('ความครอบคลุมของไฟล์ผลรางวัล')).toHaveCount(0);
+    await expect(page.getByTestId('upload-roster')).toBeDisabled();
+    await page.getByRole('button', {name:'เลขประจำตัว Final',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'ไฟล์เลขประจำตัวสอบ'})).toBeVisible();
+    await page.getByRole('button', {name:'ผลสอบ',exact:true}).click();
     // Select our isolated round
     await page.locator('#result-round-select').selectOption(roundId);
 
     // Upload roster & awards CSV files
     await page.getByTestId('upload-roster').setInputFiles(rosterCsv);
+    await expect(page.getByRole('button',{name:'เริ่มตรวจสอบและจับคู่ผลสอบ'})).toBeDisabled();
     await page.getByTestId('upload-awards').setInputFiles(awardsCsv);
 
     // Verify 5-row preview preserves leading zero '001'
@@ -63,7 +69,6 @@ test('Step 1–3 import, conflict resolution, reload persistence, leading-zero E
     await expect(page.locator('.toast')).toContainText('บันทึกแม่แบบคอลัมน์');
 
     // Select coverage = all and start matching
-    await page.locator('input[name="result-coverage"][value="all"]').check();
     await page.getByRole('button', { name: 'เริ่มตรวจสอบและจับคู่ผลสอบ' }).click();
 
     // Step 2-3 Review: 1 conflict (001 name mismatch), 1 exact (003)

@@ -9,40 +9,31 @@
   box-sizing: border-box;
 }
 
-.res-stepper {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 14px;
-  background: #ffffff;
-  border: 1px solid #d9e2ec;
+.admin-import-workspace .result-file-pair {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.admin-import-workspace .result-file-pair .results-import-file-drop {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-import-workspace .result-file-pair .file-drop-copy {
+  max-width: 100%;
+}
+
+.admin-import-workspace .import-review .res-card {
+  border-color: var(--outline);
   border-radius: 14px;
+  padding: 14px;
 }
 
-.res-step-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  border: 1px solid #d9e2ec;
-  background: #f8fafc;
-  color: #334e68;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.res-step-btn.is-active {
-  background: #103b73;
-  border-color: #103b73;
-  color: #ffffff;
-}
-
-.res-step-btn:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
+@media (max-width: 580px) {
+  .admin-import-workspace .result-file-pair { grid-template-columns: minmax(0,1fr); }
 }
 
 .res-card {
@@ -149,41 +140,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 10px;
-}
-
-.res-coverage-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.res-coverage-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1.5px solid #cbd5e1;
-  background: #f8fafc;
-  cursor: pointer;
-}
-
-.res-coverage-option.is-selected {
-  border-color: #103b73;
-  background: #eff6ff;
-}
-
-.res-coverage-option strong {
-  display: block;
-  font-size: 14px;
-  color: #102a43;
-}
-
-.res-coverage-option small {
-  display: block;
-  font-size: 12.5px;
-  color: #486581;
-  margin-top: 2px;
 }
 
 .res-table-scroll {
@@ -390,8 +346,7 @@
 
 @media (max-width: 820px) {
   .res-grid-2,
-  .res-compare-grid,
-  .res-coverage-options {
+  .res-compare-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

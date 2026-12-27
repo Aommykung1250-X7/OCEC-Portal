@@ -48,7 +48,6 @@ test('Unresolved draft disables publish while v1 stays live, v2 diff & single-pe
     await page.locator('#result-round-select').selectOption(roundId);
     await page.getByTestId('upload-roster').setInputFiles(rosterV1);
     await page.getByTestId('upload-awards').setInputFiles(awardsV1);
-    await page.locator('input[name="result-coverage"][value="all"]').check();
     await page.getByRole('button', { name: 'เริ่มตรวจสอบและจับคู่ผลสอบ' }).click();
     await expect(page.getByTestId('unresolved-counter')).toHaveText('รอตรวจสอบ 0');
     await page.getByRole('button', { name: 'ไปสรุปและประกาศผล →' }).click();
@@ -67,7 +66,6 @@ test('Unresolved draft disables publish while v1 stays live, v2 diff & single-pe
     await page.getByRole('button', { name: 'นำเข้าไฟล์ชุดใหม่' }).click();
     await page.getByTestId('upload-roster').setInputFiles(rosterV2);
     await page.getByTestId('upload-awards').setInputFiles(awardsV2);
-    await page.locator('input[name="result-coverage"][value="all"]').check();
     await page.getByRole('button', { name: 'เริ่มตรวจสอบและจับคู่ผลสอบ' }).click();
     await expect(page.getByTestId('unresolved-counter')).toHaveText('รอตรวจสอบ 1');
 

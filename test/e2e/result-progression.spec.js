@@ -131,7 +131,6 @@ test('Exam-day grade change keeps HEAT app untouched, walk-in claims FINAL once 
     await expect(adminPage.locator('#result-round-select')).toHaveValue(roundId);
     await adminPage.getByTestId('upload-roster').setInputFiles(rosterPath);
     await adminPage.getByTestId('upload-awards').setInputFiles(awardsPath);
-    await adminPage.locator('input[name="result-coverage"][value="all"]').check();
     await adminPage.getByRole('button', { name: 'เริ่มตรวจสอบและจับคู่ผลสอบ' }).click();
     await expect(adminPage.getByTestId('unresolved-counter')).toHaveText('รอตรวจสอบ 0');
     await adminPage.getByRole('button', { name: 'ไปสรุปและประกาศผล →' }).click();
