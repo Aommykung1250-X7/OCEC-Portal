@@ -891,7 +891,7 @@ export function AdminRoundPage({
                             disabled={isBusy}
                             onClick={() => setHeatNumberDialogExam(exam)}
                           >
-                            สร้างเลขประจำตัวสอบ
+                            ตรวจสอบข้อมูล
                           </Button>
                         ) : null}
                       </>

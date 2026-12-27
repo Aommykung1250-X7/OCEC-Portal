@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CircleCheck, Clock3, AlertCircle, UserRound } from 'lucide-react';
+import { ArrowRight, Camera, CircleCheck, Clock3, AlertCircle, UserRound } from 'lucide-react';
 import { ReceiptCardSkeleton } from '../../components/ui/Skeleton.jsx';
 
 export function RegistrationReceiptPage({ id, authProfile, authChecked = true, onSignIn, onOpen }) {
@@ -49,6 +49,12 @@ export function RegistrationReceiptPage({ id, authProfile, authChecked = true, o
         <h1 id="receipt-title">
           {!authProfile ? 'ตรวจสอบคำขอส่งใบสมัคร' : complete ? 'ส่งใบสมัครสำเร็จ' : failed ? 'บันทึกใบสมัครไม่สำเร็จ' : 'รับคำขอแล้ว กำลังดำเนินการ'}
         </h1>
+        {authProfile && receipt && !failed && !problem && (
+          <p className="receipt-reminder">
+            <Camera size={23} aria-hidden="true" />
+            <strong>กรุณาบันทึกหน้าจอหน้านี้เพื่อเป็นหลักฐานการสมัครสอบ</strong>
+          </p>
+        )}
         <p className="receipt-reference">เลขอ้างอิงคำขอ <strong>{id}</strong></p>
         {!authProfile ? (
           <button className="pc-results-submit-btn" onClick={onSignIn}>เข้าสู่ระบบด้วย Google</button>

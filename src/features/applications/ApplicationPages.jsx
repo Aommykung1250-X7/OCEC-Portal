@@ -1,3 +1,4 @@
+import { isRegistrationEmail } from "../../../shared/registrationEmail.js";
 import { englishNameErrors } from "../../../shared/englishNames.js";
 import { formatGregorianCompetitionYear, getCompetitionDisplayMeta, formatCompetitionRoundTitle } from "../../competitionDisplay.js";
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
@@ -263,7 +264,7 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
   const [attempted, setAttempted] = useState(false);
   const issues = englishNameErrors(form);
   if (!form.school.trim()) issues.school = "กรุณากรอกชื่อโรงเรียน";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) issues.email = "กรุณากรอกอีเมลติดต่อให้ถูกต้อง";
+  if (!isRegistrationEmail(form.email.trim())) issues.email = "กรุณากรอกอีเมลติดต่อให้ถูกต้อง";
   if (form.phone.replace(/\D/g, "").length < 4) issues.phone = "กรุณากรอกหมายเลขโทรศัพท์อย่างน้อย 4 หลัก";
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);

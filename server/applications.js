@@ -1,3 +1,4 @@
+import { isRegistrationEmail } from "../shared/registrationEmail.js";
 import { isReadableUpload, uploadErrorMessage } from './uploadIntegrity.js';
 import { checkEnglishNames } from "../shared/englishNames.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, openEditRoundOptions } from '../shared/competitionDisplay.js';
@@ -1165,13 +1166,8 @@ export async function reviewApplication(applicationId, review, adminUserId) {
       }
       await client.query("UPDATE payments SET status='slip_issue' WHERE id=$1", [payment.id]);
       if (prior.school_batch_id) await client.query("UPDATE school_batches SET status='slip_issue' WHERE id=$1", [prior.school_batch_id]);
-      const token = randomBytes(32).toString('base64url');
-      await client.query(`UPDATE slip_replacement_tokens SET used_at=coalesce(used_at,now()),revoked_at=now()
-        WHERE payment_id=$1 AND used_at IS NULL AND revoked_at IS NULL`, [payment.id]);
-      await client.query(`INSERT INTO slip_replacement_tokens(token_hash,payment_id,recipient_email,expires_at)
-        VALUES($1,$2,$3,now()+interval '3 days')`, [hashToken(token), payment.id, prior.school_batch_id ? prior.coordinator_email : prior.contact_email]);
-      const replacementUrl = portalUrl(`/slip-replacement?token=${encodeURIComponent(token)}`);
       const recipient = prior.school_batch_id ? prior.coordinator_email : prior.contact_email;
+      const { token, replacementUrl } = await issueSlipLink(client, payment.id, recipient);
       const relatedApplications = await loadReviewEmailApplications(client, applicationId, prior.school_batch_id);
       const slipEmail = slipIssueEmail({
         applications: relatedApplications,
@@ -1349,7 +1345,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
       };
       if (profileInput.firstNameEn != null || profileInput.lastNameEn != null || profileInput.middleNameEn != null) checkEnglishNames(nextProfile);
       if (!nextProfile.firstName || !nextProfile.lastName || !nextProfile.school || !nextProfile.email || !nextProfile.phone) throw invalid('โปรดกรอกชื่อ นามสกุล โรงเรียน อีเมล และหมายเลขโทรศัพท์');
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextProfile.email)) throw invalid('รูปแบบอีเมลติดต่อไม่ถูกต้อง');
+      if (!isRegistrationEmail(nextProfile.email)) throw invalid('รูปแบบอีเมลติดต่อไม่ถูกต้อง');
       if (nextProfile.phone.replace(/\D/g, '').length < 4) throw invalid('หมายเลขโทรศัพท์ต้องมีตัวเลขอย่างน้อย 4 หลัก');
 
       if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 30) throw invalid('โปรดระบุรายการสอบอย่างน้อย 1 รายการ');
@@ -1389,7 +1385,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
         if (!['paper','online'].includes(format)) throw invalid('รูปแบบการสอบไม่ถูกต้อง');
         if (format === 'online') {
           if (round.selected_center_code !== '500') throw invalid('การสอบรูปแบบ Online Exam ต้องเลือกศูนย์สอบ Online : Home Base');
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(itemInput.examEmail || '').trim())) throw invalid(`กรอกอีเมลเข้าสอบให้ถูกต้องสำหรับ ${round.short_name}`);
+          if (!isRegistrationEmail(String(itemInput.examEmail || '').trim())) throw invalid(`กรอกอีเมลเข้าสอบให้ถูกต้องสำหรับ ${round.short_name}`);
         } else if (!overseas) {
           if (round.selected_center_code === '500') throw invalid('การสอบรูปแบบ Paper-Based ต้องเลือกศูนย์สอบที่กำหนด');
           const sameCenter = retained && prior.center_id === itemInput.centerId;
@@ -2129,12 +2125,45 @@ export async function getAdminApplication(applicationId) {
   return (await queryApplications({ applicationId, excludeDrafts: true, adminDetail: true }))[0] || null;
 }
 
+async function issueSlipLink(client, paymentId, recipient) {
+  const token = randomBytes(32).toString('base64url');
+  await client.query(`UPDATE slip_replacement_tokens SET used_at=now(),revoked_at=now()
+    WHERE payment_id=$1 AND used_at IS NULL AND revoked_at IS NULL`, [paymentId]);
+  const { rows: [link] } = await client.query(`INSERT INTO slip_replacement_tokens(token_hash,payment_id,recipient_email,expires_at)
+    VALUES($1,$2,$3,now()+interval '3 days') RETURNING expires_at`, [hashToken(token), paymentId, recipient]);
+  return { token, replacementUrl: portalUrl(`/slip-replacement?token=${encodeURIComponent(token)}`), expiresAt: link.expires_at };
+}
+
+export async function createAdminSlipLink(applicationId, paymentId, adminId) {
+  return transaction(async (client) => {
+    // Lock the active token before the payment, as in replacePaymentSlip.
+    await client.query(`SELECT 1 FROM slip_replacement_tokens
+      WHERE payment_id=$1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE`, [paymentId]);
+    const { rows: [payment] } = await client.query(`SELECT p.school_batch_id,
+        CASE WHEN p.school_batch_id IS NULL THEN ap.contact_email ELSE sb.coordinator_email END AS recipient
+      FROM payments p JOIN applications a ON a.id=$1 AND
+        (p.application_id=a.id OR p.school_batch_id=a.school_batch_id)
+      JOIN applicants ap ON ap.id=a.applicant_id
+      LEFT JOIN school_batches sb ON sb.id=p.school_batch_id
+      WHERE p.id=$2 AND p.status='slip_issue' AND a.status='slip_issue' AND a.deleted_at IS NULL
+      FOR UPDATE OF p,a`, [applicationId, paymentId]);
+    if (!payment) throw invalid('ใบสมัครหรือยอดชำระนี้ไม่ได้อยู่ระหว่างรอสลิปใหม่', 409);
+    const { replacementUrl, expiresAt } = await issueSlipLink(client, paymentId, payment.recipient);
+    await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
+      SELECT $1,'application',id::text,'create_slip_link',jsonb_build_object('paymentId',$2::uuid)
+      FROM applications WHERE (id=$3 OR school_batch_id=$4) AND status='slip_issue' AND deleted_at IS NULL`,
+    [adminId, paymentId, applicationId, payment.school_batch_id]);
+    return { replacementUrl, expiresAt };
+  });
+}
+
 export async function listSlipIssueHistory(applicationId) {
   // Each affected application gets an audit entry in the same transaction as the
   // replacement token. PostgreSQL now() is shared by those writes, including older issues.
   const result = await getPool().query(`SELECT al.created_at AS "createdAt",
       al.after_data->>'reviewNote' AS reason, t.recipient_email AS recipient,
-      CASE WHEN j.last_error LIKE 'MANUAL_REVIEW_REQUIRED:%' THEN 'manual' ELSE j.status END AS status,
+      CASE WHEN al.action='create_slip_link' THEN 'not_sent'
+        WHEN j.last_error LIKE 'MANUAL_REVIEW_REQUIRED:%' THEN 'manual' ELSE j.status END AS status,
       j.completed_at AS "sentAt", t.expires_at AS "expiresAt",
       CASE WHEN replaced.id IS NOT NULL THEN 'replaced' WHEN t.revoked_at IS NOT NULL THEN 'revoked'
         WHEN t.expires_at <= now() THEN 'expired' WHEN t.used_at IS NULL AND t.token_hash IS NOT NULL THEN 'active' END AS "linkStatus"
@@ -2146,7 +2175,7 @@ export async function listSlipIssueHistory(applicationId) {
     LEFT JOIN audit_logs replaced ON replaced.entity_type='application' AND replaced.entity_id=al.entity_id
       AND replaced.action='replace_payment_slip' AND replaced.created_at=t.used_at
       AND replaced.after_data->>'paymentId'=t.payment_id::text
-    WHERE al.entity_type='application' AND al.action='mark_slip_issue' AND al.entity_id=$1::uuid::text
+    WHERE al.entity_type='application' AND al.action IN ('mark_slip_issue','create_slip_link') AND al.entity_id=$1::uuid::text
     ORDER BY al.created_at DESC,al.id DESC`, [applicationId]);
   return result.rows;
 }

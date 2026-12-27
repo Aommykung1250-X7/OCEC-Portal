@@ -188,7 +188,7 @@ function Header({ menuOpen, setMenuOpen, expanded, toggle, authProfile, onSignOu
           onChange={(e) => { if (query && !e.target.value) openList({}, true); }}
           defaultValue={query}
           aria-label="ค้นหาใบสมัคร"
-          placeholder="ค้นหาใบสมัคร"
+          placeholder="ค้นหาใบสมัครหรือเลขอ้างอิง"
         />
         <kbd><Command size={13} />K</kbd>
       </form>
@@ -314,6 +314,7 @@ export function AdminShell(props) {
     if (await navigate(targetPage, '') === false) return;
     setDrawerOrigin(targetPage);
     update((current) => ({
+      searchVersion: (current.searchVersion || 0) + 1,
       year: allYears ? '' : current.year,
       filters: nextFilters,
       page: 0,
@@ -383,7 +384,7 @@ export function AdminShell(props) {
             <Dialog title="คู่มือการใช้งาน" close={() => showGuide(false)}>
               <div className="help">
                 <h3>ค้นหาใบสมัคร</h3>
-                <p>กด Ctrl K หรือ ⌘ K พิมพ์ชื่อผู้สมัคร ชื่อกลุ่ม โรงเรียน หรือเลขประจำตัวสอบ แล้วกด Enter เพื่อค้นหาทุกปี</p>
+                <p>กด Ctrl K หรือ ⌘ K วางเลขอ้างอิงคำขอ หรือพิมพ์ชื่อผู้สมัคร ชื่อกลุ่ม โรงเรียน หรือเลขประจำตัวสอบ แล้วกด Enter เพื่อค้นหาทุกปี</p>
                 <h3>ตรวจใบสมัคร</h3>
                 <p>เลือกผู้สมัครในรายการ ตรวจยอดและหลักฐานก่อนยืนยัน หากพบปัญหาให้ระบุเหตุผลเพื่อแจ้งผู้สมัคร</p>
                 <h3>ส่งออกรายงาน</h3>

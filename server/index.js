@@ -1,9 +1,10 @@
+import { isRegistrationEmail } from "../shared/registrationEmail.js";
 import { checkEnglishNames } from "../shared/englishNames.js";
 import { copyOverview } from './sheetChecks.js';
 import { checkApplicationCopies } from './googleWorkspace.js';
 import { registerReports } from "./reports.js";
 import { deliveryHistory } from './deliverySheets.js';
-import { enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
+import { adminRegistrationStatus, enqueueRegistration, registrationQueueStatus, startRegistrationWorker } from './registrationQueue.js';
 import Fastify from 'fastify';
 import { proxyPolicy } from './config.js';
 import { createHash } from 'node:crypto';
@@ -41,7 +42,7 @@ import { currentUser, registerAuthRoutes, requireAdmin, requireUser } from './au
 import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIndividualDraft, createSchoolDraft, deleteAdminApplication, deleteApplicationAdminNote, downloadCertificatePhoto, listPublicEditRounds, searchPublicEditApplications, verifyPublicEditAccess, getSlipReplacementStatus, listAllApplications, listApplicationAdminNotes, listMyApplications, loadAdminPaymentSlip, removeCertificatePhoto, replacePaymentSlip, reviewApplication, searchPublicApplicationStatuses, submitIndividualApplication, submitSchoolBatch, updateAdminApplication, updateApplicationAdminNote, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from './applications.js';
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
-import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
+import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, removeHeatDuplicate, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
 import { resolveProgressionLink, bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
@@ -53,7 +54,7 @@ import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegist
 import { checkDatabaseReadiness } from './migrate.js';
 import { loadRegistrationDraft, pinSchoolDraftPhoto, readSchoolDraftPhoto, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
 import { parseCertificatePhoto } from './applications.js';
-import { getAdminApplication, listSlipIssueHistory } from './applications.js';
+import { createAdminSlipLink, getAdminApplication, listSlipIssueHistory } from './applications.js';
 import { listEligibleFinalIdApplicationItems } from './results.js';
 import { adminReviewQueueQuerySchema, listAdminReviewQueue } from './adminReviewQueue.js';
 import { registerStagedUploadRoutes, stagedStorageEnabled } from './stagedUploads.js';
@@ -136,7 +137,10 @@ export function buildApp({
   trustedProxies = proxyPolicy(),
   appOrigin = process.env.NODE_ENV === 'production' ? process.env.APP_ORIGIN : null,
 } = {}) {
-  const app = Fastify({ logger, bodyLimit: 16 * 1024 * 1024, trustProxy: trustedProxies });
+  const app = Fastify({
+    logger, bodyLimit: 16 * 1024 * 1024, trustProxy: trustedProxies,
+    ajv: { customOptions: { formats: { 'registration-email': isRegistrationEmail } } },
+  });
   // Startup validation reports invalid origins without echoing the configured URL.
   const allowedOrigin = URL.parse(appOrigin)?.origin;
   app.addHook('onRequest', async (request, reply) => {
@@ -568,9 +572,18 @@ export function buildApp({
     async (request) => ({ results: await listPublishedResults({ ownerId: request.user.id, applicationId: request.params.id }) }));
   app.get('/api/applications/mine/results', { onRequest: sensitiveNoStore, preHandler: requireUser },
     async (request) => ({ results: await listPublishedResults({ ownerId: request.user.id }) }));
-  app.get('/api/admin/exams/:id/exam-numbers/preview', { preHandler: requireAdmin, schema: {
+  app.get('/api/admin/exams/:id/exam-numbers/preview', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
   } }, async (request) => getHeatExamNumberPreview(request.params.id));
+  app.delete('/api/admin/exams/:id/exam-numbers/duplicates/:applicationId', {
+    onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: {
+      params: { type: 'object', required: ['id','applicationId'], properties: {
+        id: { type: 'string', minLength: 1, maxLength: 120 }, applicationId: { type: 'string', format: 'uuid' },
+      } },
+      body: { type: 'object', additionalProperties: false, required: ['confirm','version'],
+        properties: { confirm: { const: true }, version: { type: 'integer', minimum: 1 } } },
+    },
+  }, async request => removeHeatDuplicate(request.params.id, request.params.applicationId, request.body.version));
   app.post('/api/admin/exams/:id/exam-numbers', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
     body: { type: 'object', additionalProperties: false, required: ['confirm'], properties: { confirm: { const: true } } },
@@ -700,11 +713,11 @@ export function buildApp({
       applicant: { type: 'object', additionalProperties: false, required: ['firstNameEn', 'lastNameEn', 'dateOfBirth', 'schoolName', 'contactEmail', 'contactPhone'], properties: {
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
         firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 }, gender: { type: 'string', maxLength: 40 }, certificateSchoolName: { type: 'string', maxLength: 255 }, dateOfBirth: { type: 'string', format: 'date' },
-        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', pattern: REGISTRATION_PHONE_PATTERN.source },
+        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'registration-email' }, contactPhone: { type: 'string', pattern: REGISTRATION_PHONE_PATTERN.source },
         address: { type: 'object', additionalProperties: { type: 'string' }, maxProperties: 20 },
       } },
       items: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', additionalProperties: false, required: ['roundId', 'gradeId', 'format'], properties: {
-        roundId: { type: 'string', minLength: 1 }, gradeId: { type: 'string', minLength: 1 }, format: { type: 'string', enum: ['paper', 'online'] }, centerId: { type: 'string', minLength: 1 }, examEmail: { type: 'string', format: 'email' },
+        roundId: { type: 'string', minLength: 1 }, gradeId: { type: 'string', minLength: 1 }, format: { type: 'string', enum: ['paper', 'online'] }, centerId: { type: 'string', minLength: 1 }, examEmail: { type: 'string', format: 'registration-email' },
         ...finalBookingItemProperties,
       } } },
       pastPaperIds: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string' } },
@@ -818,7 +831,7 @@ export function buildApp({
       templatePublicationOptOut: { type: 'boolean', const: false },
       firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
       firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
-      schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
+      schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'registration-email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
       address: { type: 'object', additionalProperties: { type: 'string', maxLength: 255 }, maxProperties: 20 },
     } },
   } }, async (request) => ({ application: await updateOwnedApplicationProfile(request.params.id, request.body, request.user.id) }));
@@ -832,7 +845,7 @@ export function buildApp({
         templatePublicationOptOut: { type: 'boolean', const: false },
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
         firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
-        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
+        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'registration-email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
         address: { type: 'object', additionalProperties: { type: 'string', maxLength: 255 }, maxProperties: 20 },
       } },
     } },
@@ -841,6 +854,10 @@ export function buildApp({
     const { application, ...updated } = await updatePublicApplicationProfile(request.params.id, profile, identity);
     return { updated, application };
   });
+
+  app.get('/api/admin/registration-queue/:id', {
+    onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: idParams },
+  }, async (request) => adminRegistrationStatus(request.params.id));
 
   app.get('/api/admin/applications', { preHandler: requireAdmin }, async () => ({ applications: await listAllApplications() }));
   registerApplicationReviewEvents(app);
@@ -851,6 +868,14 @@ export function buildApp({
       const application = await getAdminApplication(request.params.id);
       return application ? { application } : reply.code(404).send({ error: 'ไม่พบใบสมัคร' });
     });
+  app.post('/api/admin/applications/:id/slip-link', {
+    onRequest: sensitiveNoStore, preHandler: requireAdmin,
+    schema: {
+      params: idParams,
+      body: { type: 'object', additionalProperties: false, required: ['paymentId'],
+        properties: { paymentId: { type: 'string', format: 'uuid' } } },
+    },
+  }, async (request) => createAdminSlipLink(request.params.id, request.body.paymentId, request.user.id));
   app.get('/api/admin/applications/:id/slip-history', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: idParams } },
     async (request) => ({ history: await listSlipIssueHistory(request.params.id) }));
   app.get('/api/admin/applications/:id/notes', { preHandler: requireAdmin, schema: {
@@ -878,7 +903,7 @@ export function buildApp({
         firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 },
         firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
         lastNameEn: { type: 'string', minLength: 1, maxLength: 120 }, schoolName: { type: 'string', minLength: 1, maxLength: 255 },
-        contactEmail: { type: 'string', format: 'email', maxLength: 255 }, contactPhone: { type: 'string', minLength: 4, maxLength: 30 },
+        contactEmail: { type: 'string', format: 'registration-email', maxLength: 255 }, contactPhone: { type: 'string', minLength: 4, maxLength: 30 },
         address: { type: 'object', additionalProperties: { type: 'string', maxLength: 255 }, maxProperties: 20 },
       } },
       items: { type: 'array', minItems: 1, maxItems: 30, items: { type: 'object', additionalProperties: false,

@@ -240,7 +240,62 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   );
 }
 
+const submissionTime = new Intl.DateTimeFormat('th-TH-u-ca-gregory', {
+  timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'medium',
+});
+
+function applicantType(row) {
+  return row.source === 'school' ? 'กลุ่ม' : 'รายบุคคล';
+}
+
+function NumberingApplicants({ preview, onRemove, disabled }) {
+  if (!preview.applicants.length) return <p>ยังไม่มีใบสมัครในรอบนี้</p>;
+  return (
+    <>
+      {preview.duplicateCount > 0 ? (
+        <p className="m-0 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+          <strong>พบชื่อซ้ำ {preview.duplicateCount} ใบสมัคร</strong> · ตรวจสอบว่าเป็นคนเดียวกันก่อนกด × ที่ใบสมัครที่ต้องการลบ เหลือไว้ชื่อละ 1 ใบ
+        </p>
+      ) : <p className="m-0 text-sm font-semibold text-emerald-800">ไม่พบชื่อซ้ำ</p>}
+      <div className="min-h-36 min-w-0 overflow-auto rounded-xl border border-slate-200" tabIndex={0} role="region" aria-label="รายชื่อผู้สมัคร">
+        <table className="min-w-[810px] w-full border-separate border-spacing-0 text-left text-sm">
+          <thead className="sticky top-0 z-10 bg-slate-100 text-[#324569]">
+            <tr>{['วันและเวลาสมัคร', 'ชื่อ', 'นามสกุล', 'ประเภทการสมัคร', 'ชั้น / ศูนย์สอบ', 'เลขประจำตัวสอบ', ''].map(label =>
+              <th key={label} className="whitespace-nowrap px-3 py-3 font-semibold">{label}</th>)}</tr>
+          </thead>
+          <tbody>
+            {preview.applicants.map(row => (
+              <tr key={row.applicationId} className={row.duplicate ? 'bg-amber-50' : 'bg-white'}>
+                <td className="border-t border-slate-200 px-3 py-2 tabular-nums">
+                  {submissionTime.format(new Date(row.submittedAt))}
+                  <small className="block text-slate-500">{row.applicationId.slice(0,8).toUpperCase()}</small>
+                </td>
+                <td className="border-t border-slate-200 px-3 py-2 font-semibold">{row.firstName}
+                  {row.duplicate && <small className="block text-amber-800">ชื่อซ้ำ</small>}
+                </td>
+                <td className="border-t border-slate-200 px-3 py-2">{row.lastName}</td>
+                <td className="border-t border-slate-200 px-3 py-2">{applicantType(row)}
+                  <small className="block text-slate-600">{row.school}</small>
+                </td>
+                <td className="border-t border-slate-200 px-3 py-2">{row.grade}<small className="block text-slate-600">{row.center}</small></td>
+                <td className="border-t border-slate-200 px-3 py-2">{row.examNumber || '—'}</td>
+                <td className="sticky right-0 border-t border-slate-200 bg-inherit px-2 py-1">
+                  {row.duplicate && <button type="button" disabled={disabled} title="ลบใบสมัครซ้ำ"
+                    className="grid size-10 cursor-pointer place-items-center rounded-full text-red-700 hover:bg-red-100"
+                    aria-label={`ลบใบสมัคร ${row.firstName} ${row.lastName} ${row.applicationId.slice(0,8)}`}
+                    onClick={() => onRemove(row)}><Icon name="close" size={19} /></button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
+  const [removing, setRemoving] = useState(null);
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -256,6 +311,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
       if (!response.ok) throw new Error(data.error || "โหลดสรุปจำนวนผู้สมัครไม่สำเร็จ");
       setPreview(data);
     } catch (loadError) {
+      setPreview(null);
       setError(loadError?.message || "โหลดสรุปจำนวนผู้สมัครไม่สำเร็จ");
     } finally {
       setLoading(false);
@@ -265,6 +321,28 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
   useEffect(() => {
     void loadPreview();
   }, [exam.id]);
+
+  async function removeDuplicate() {
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/admin/exams/${encodeURIComponent(exam.id)}/exam-numbers/duplicates/${removing.applicationId}`, {
+        method: "DELETE", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirm: true, version: removing.version }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "ลบใบสมัครไม่สำเร็จ");
+      setResult(null);
+      notify?.(data.sheetRows ? `ลบใบสมัครแล้ว กำลังลบ ${data.sheetRows} แถวใน Google Sheets` : "ลบใบสมัครแล้ว");
+      await loadPreview();
+    } catch (err) {
+      await loadPreview();
+      setError(err.message);
+    } finally {
+      setRemoving(null);
+      setSubmitting(false);
+    }
+  }
 
   async function confirmGenerate() {
     setSubmitting(true);
@@ -283,6 +361,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
       await loadPreview();
       onGenerated?.(data);
     } catch (genError) {
+      await loadPreview();
       setError(genError?.message || "สร้างเลขประจำตัวสอบไม่สำเร็จ");
     } finally {
       setSubmitting(false);
@@ -290,20 +369,32 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-label="สร้างเลขประจำตัวสอบ Heat">
-      <div className="grid max-h-[90dvh] w-full max-w-2xl gap-4 overflow-y-auto rounded-2xl border border-[#e2e8f4] bg-white p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 grid grid-cols-1 place-items-center bg-slate-950/55 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="ตรวจสอบข้อมูลก่อนออกเลขประจำตัวสอบ">
+      <div className="flex max-h-[94dvh] min-w-0 w-full max-w-6xl flex-col gap-3 overflow-y-auto rounded-2xl border border-[#e2e8f4] bg-white p-3 sm:p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow m-0">ออกเลขประจำตัวสอบ Heat</p>
+            <p className="eyebrow m-0">ตรวจสอบข้อมูลก่อนออกเลขประจำตัวสอบ Heat</p>
             <h3 className="m-0 mt-1 text-lg font-bold text-[#0f1b44]">{exam.title} · ปีการศึกษา {formatGregorianCompetitionYear(exam.year)}</h3>
           </div>
-          <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" onClick={onClose} />
+          <Button variant="text" icon="close" ariaLabel="ปิดหน้าต่าง" disabled={submitting} onClick={onClose} />
         </div>
 
-        <p className="m-0 text-xs leading-relaxed text-[#5a6782]">
-          ออกเลขให้ทุกใบสมัครที่ส่งแล้วและยังไม่มีเลข ยกเว้นใบสมัครที่ปฏิเสธหรือลบแล้ว
-        </p>
-
+        {removing ? (
+          <div role="alertdialog" aria-label="ยืนยันลบใบสมัครถาวร" className="grid gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950">
+            <strong className="text-base">ลบใบสมัครของ {removing.firstName} {removing.lastName} ถาวรหรือไม่</strong>
+            <div>{submissionTime.format(new Date(removing.submittedAt))} · {applicantType(removing)} · {removing.school} · {removing.grade} · {removing.center}</div>
+            <div className="break-all">เลขใบสมัคร {removing.applicationId}</div>
+            <div>ลบทั้งใบสมัคร รวม {removing.exams.length} รายการสอบ และแถวที่เกี่ยวข้องใน Google Sheets กู้คืนไม่ได้</div>
+            <strong>{removing.exams.join(' · ')}</strong>
+            {removing.examNumber && <div>เลขประจำตัวสอบ {removing.examNumber} จะถูกยกเลิก</div>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" disabled={submitting} onClick={() => setRemoving(null)}>ยกเลิก</Button>
+              <Button className="!bg-red-700 !text-white" disabled={submitting} onClick={removeDuplicate}>
+                {submitting ? 'กำลังลบ…' : 'ยืนยันลบถาวร'}
+              </Button>
+            </div>
+          </div>
+        ) : (<>
         {loading ? (
           <p className="m-0 text-xs text-[#5a6782]">กำลังนับผู้สมัคร…</p>
         ) : preview ? (
@@ -323,32 +414,11 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
               </div>
             </div>
 
-            {preview.centers.length ? (
-              <div className="overflow-x-auto rounded-xl border border-[#e2e8f4]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[#dce4f5] bg-[#f5f8ff] text-[#3d4f70]">
-                      <th className="px-3 py-2 font-semibold">ศูนย์สอบ</th>
-                      <th className="px-3 py-2 text-right font-semibold">ส่งแล้ว</th>
-                      <th className="px-3 py-2 text-right font-semibold">มีเลขแล้ว</th>
-                      <th className="px-3 py-2 text-right font-semibold">จะออกเพิ่ม</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.centers.map((center) => (
-                      <tr key={center.centerId} className="border-b border-[#e8eef8] last:border-b-0">
-                        <td className="px-3 py-2 font-medium text-[#0f1b44]">{center.centerCode} · {center.centerName}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{center.submitted}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-[#5a6782]">{center.alreadyAssigned}</td>
-                        <td className="px-3 py-2 text-right font-bold tabular-nums text-[#1d39a8]">{center.toAssign}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="m-0 rounded-xl border border-dashed border-[#dce4f5] bg-[#f8fafe] p-3 text-xs text-[#5a6782]">ยังไม่มีใบสมัครที่ส่งเข้าในรอบนี้</p>
-            )}
+            <NumberingApplicants preview={preview} disabled={submitting || !preview.roundClosed} onRemove={setRemoving} />
+            <details className="text-xs text-slate-600">
+              <summary className="cursor-pointer">สรุปตามศูนย์สอบ ({preview.centers.length})</summary>
+              {preview.centers.map(center => <p key={center.centerId}>{center.centerCode} · {center.centerName} · ส่งแล้ว {center.submitted} · มีเลขแล้ว {center.alreadyAssigned} · จะออกเพิ่ม {center.toAssign}</p>)}
+            </details>
           </>
         ) : null}
 
@@ -362,10 +432,11 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[#e8eef8] pt-3">
           <Button variant="outline" onClick={onClose} disabled={submitting}>ปิด</Button>
-          <Button icon="check" disabled={submitting || loading || !preview?.roundClosed} onClick={confirmGenerate}>
-            {submitting ? "กำลังสร้างเลขประจำตัวสอบ…" : preview?.toAssign ? `ยืนยันออกเลขเพิ่ม ${preview.toAssign} ราย` : "ยืนยันตรวจสอบและออกเลข"}
+          <Button icon="check" disabled={submitting || loading || !preview?.roundClosed || !preview?.toAssign || preview.duplicateCount > 0} onClick={confirmGenerate}>
+            {submitting ? "กำลังออกเลข…" : "ออกเลขประจำตัวสอบ"}
           </Button>
         </div>
+        </>)}
       </div>
     </div>
   );

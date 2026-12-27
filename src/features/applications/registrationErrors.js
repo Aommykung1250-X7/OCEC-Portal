@@ -1,10 +1,9 @@
+import { isRegistrationEmail } from "../../../shared/registrationEmail.js";
 import { useState } from "react";
 import { englishNameErrors } from "../../../shared/englishNames.js";
 import { REGISTRATION_PHONE_PATTERN, REGISTRATION_PHONE_ERROR } from "../../../shared/registrationPhone.js";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 import { isCivilDate } from "../../examUtils.js";
-
-const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function studentErrors(student) {
   const errors = englishNameErrors(student);
@@ -18,7 +17,7 @@ export function studentErrors(student) {
   if (!isCivilDate(student.dateOfBirth) || student.dateOfBirth > getBangkokTodayISO()) errors.dateOfBirth = "กรุณาเลือกวันเกิดจากปฏิทิน";
   if (!student.schoolName) errors.schoolName = "กรุณาเลือกโรงเรียน";
   if (student.schoolName === "Other" && !student.certificateSchoolName?.trim()) errors.certificateSchoolName = "กรุณากรอกชื่อโรงเรียนภาษาอังกฤษ";
-  if (!email.test(student.email)) errors.email = "กรุณากรอกอีเมลให้ถูกต้อง";
+  if (!isRegistrationEmail(student.email)) errors.email = "กรุณากรอกอีเมลให้ถูกต้อง";
   if (!REGISTRATION_PHONE_PATTERN.test(student.phone)) errors.phone = REGISTRATION_PHONE_ERROR;
   return errors;
 }
@@ -34,7 +33,7 @@ export function examErrors(student, competitions, { format, centers, center, exa
     }
     if (!item.grades.includes(student.grades[id])) errors["grade"+id] = "กรุณาเลือกระดับชั้นที่เปิดรับในแต่ละรายการสอบ";
     if (format(id) === "Online") {
-      if (!email.test(examEmail(id).trim())) errors["email"+id] = "กรุณากรอกอีเมลเข้าสอบที่ถูกต้องสำหรับ " + item.short;
+      if (!isRegistrationEmail(examEmail(id).trim())) errors["email"+id] = "กรุณากรอกอีเมลเข้าสอบที่ถูกต้องสำหรับ " + item.short;
     } else if (!isFinal && !centers(id).some(c => c.name === center(id))) {
       errors["center"+id] = "กรุณาเลือกศูนย์สอบที่เปิดสำหรับ " + item.short;
     }

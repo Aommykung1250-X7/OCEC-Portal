@@ -16,7 +16,7 @@ import { RegistrationFormSkeleton } from "../../components/ui/Skeleton.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
-import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, getSlipMimeType } from "./formUtils.js";
+import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, validateSlipFile } from "./formUtils.js";
 import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { SchoolBatchForm } from "./SchoolBatchForm.jsx";
@@ -276,17 +276,11 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   async function selectSlip(file) {
     if (!file) return;
-    const fileType = getSlipMimeType(file);
-    if (!fileType) {
+    const { mimeType: fileType, error } = validateSlipFile(file);
+    if (error) {
       setFileName("");
       setSlipFile(null);
-      setFileError("รองรับไฟล์ JPG, PNG และ PDF เท่านั้น");
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setFileName("");
-      setSlipFile(null);
-      setFileError("ขนาดไฟล์ต้องไม่เกิน 10 MB");
+      setFileError(error);
       return;
     }
     setSlipUploading(true);
@@ -374,6 +368,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     return {};
   }
   const { errors, show, attributes, clear } = useRegistrationErrors(step, "self", validate);
+  const slipError = fileError || errors.slip;
 
   async function submit(event) {
     event.preventDefault();
@@ -709,14 +704,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             <PaymentAccountCards accounts={paymentAccounts} formGroup={paymentFormGroup} notify={notify} />
             <div className="refund-warning my-3 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><Icon className="mt-0.5 shrink-0" name="info" /><div className="flex min-w-0 flex-col gap-1"><strong className="text-xs font-bold tracking-wide">REGISTRATION FEES: NON-REFUNDABLE</strong><span className="text-sm leading-relaxed text-amber-900">ค่าธรรมเนียมการสมัครขอสงวนสิทธิ์ไม่คืนเงินทุกกรณี กรุณาตรวจสอบข้อมูลให้เรียบร้อยก่อนชำระเงิน</span></div></div>
             <label className={`file-drop file-drop-inline registration-slip mt-3 flex min-h-[72px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-3 text-left text-ocec-muted transition-colors hover:border-ocec-accent hover:bg-ocec-brand-soft focus-within:ring-4 focus-within:ring-ocec-accent/20${slipFile?.dataUrl ? " slip-file-ready border-emerald-400 bg-emerald-50" : ""}`}>
-              <input type="file" {...attributes("slip")} disabled={slipUploading || isSubmitting} accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
+              <input type="file" aria-invalid={slipError ? true : undefined} aria-describedby={slipError ? "error-slip" : undefined} disabled={slipUploading || isSubmitting} accept="image/jpeg,image/png,application/pdf,.pdf" onChange={(event) => { selectSlip(event.target.files?.[0]); event.target.value = ""; }} aria-label="แนบหลักฐานการชำระเงิน" />
               <span className="file-drop-icon grid size-9 shrink-0 place-items-center rounded-lg bg-ocec-brand-soft text-ocec-brand"><Icon name={slipFile?.dataUrl ? "check" : "upload"} /></span>
               <span className="file-drop-copy flex min-w-0 flex-1 flex-col gap-1" aria-live="polite"><strong className="truncate text-sm font-semibold text-ocec-ink">{slipFile?.dataUrl ? "แนบหลักฐานการชำระเงินแล้ว" : fileName || "แนบหลักฐานการชำระเงิน"}</strong>{slipFile?.dataUrl ? <small className="slip-file-name break-words text-xs leading-snug text-ocec-muted" title={fileName}>{fileName} · พร้อมส่งพร้อมใบสมัคร</small> : null}<small className="text-xs leading-snug text-ocec-muted">รองรับ JPG, PNG หรือ PDF · ไม่เกิน 10 MB · ผู้ดูแลระบบจะเห็นหลักฐานการชำระเงินในใบสมัคร</small></span>
               <span className="file-select-label shrink-0 rounded-full border border-ocec-border bg-white px-3 py-2 text-xs font-semibold text-ocec-brand">{slipFile?.dataUrl ? "เปลี่ยนไฟล์" : "เลือกไฟล์"}</span>
             </label>
-            {fileError && !errors.slip ? <p className="inline-error mt-2 flex items-start gap-2 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{fileError}</p> : null}
             <UploadProgress progress={slipProgress} label="หลักฐานการชำระเงิน" />
-            {errors.slip && <p className="registration-error" role="alert" id="error-slip">{errors.slip}</p>}
+            {slipError && <p className="registration-error" role="alert" id="error-slip">{slipError}</p>}
             <label className="confirm-check mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-white p-3 text-sm leading-relaxed text-ocec-muted-strong"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" required {...attributes("confirm")} checked={form.confirmDetails} onChange={(event) => { update("confirmDetails", event.target.checked); setSelectionError(""); setPaymentError(""); }} /><span>ข้าพเจ้ารับทราบและตรวจสอบข้อมูลเรียบร้อยแล้ว และต้องการยืนยันส่งแบบฟอร์มนี้ <b className="text-red-600">*</b></span></label>
             {errors.confirm && <p className="registration-error" role="alert" id="error-confirm">{errors.confirm}</p>}
             <label className="confirm-check confirm-check-optional mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm leading-relaxed text-ocec-muted"><input className="mt-1 size-4 shrink-0 accent-ocec-brand" type="checkbox" checked={form.marketingConsent} onChange={(event) => update("marketingConsent", event.target.checked)} /><span>ข้าพเจ้ายินยอมให้ OCEC Thailand เผยแพร่ชื่อผู้สมัคร ผลการแข่งขัน และรางวัล ผ่านช่องทางประชาสัมพันธ์อย่างเป็นทางการของ OCEC Thailand และรายการแข่งขัน</span></label>

@@ -98,7 +98,32 @@ export function Choose({ label, value, values, onChange, children, cls = '' }) {
   );
 }
 
+function ReceiptResult({ receipt, list }) {
+  const messages = {
+    loading: ['กำลังตรวจสอบเลขอ้างอิง'],
+    pending: ['กำลังดำเนินการ', 'ระบบได้รับคำขอแล้ว'],
+    processing: ['กำลังดำเนินการ', 'ระบบได้รับคำขอแล้ว'],
+    failed: ['สมัครไม่สำเร็จ', receipt.error],
+    not_found: ['ไม่พบเลขอ้างอิง', 'กรุณาตรวจสอบเลขอ้างอิงอีกครั้ง'],
+    error: ['ตรวจสอบเลขอ้างอิงไม่ได้', 'กรุณากด Enter เพื่อค้นหาอีกครั้ง'],
+    completed: [
+      list.length && list.every(row => row.status === 'pending') ? 'สมัครสำเร็จ (รอตรวจสลิป)' : 'สมัครสำเร็จ',
+      list.length ? 'เลือกชื่อผู้สมัครเพื่อดูรายละเอียดและสถานะการตรวจสอบ' : 'ไม่พบใบสมัครในรายการปัจจุบัน กรุณาตรวจสอบตัวกรอง',
+    ],
+  };
+  const [title, detail] = messages[receipt.status];
+  const color = ['failed', 'not_found', 'error'].includes(receipt.status)
+    ? 'bg-red-50 text-red-800' : 'bg-blue-50 text-blue-900';
+  return (
+    <div role="status" className={`mx-4 my-3 rounded-xl px-4 py-3 text-sm wrap-anywhere ${color}`}>
+      <strong className="block text-base">{title}</strong>
+      {detail}
+    </div>
+  );
+}
+
 export function Applications({
+  receipt,
   exams,
   days,
   list,
@@ -116,7 +141,7 @@ export function Applications({
   const pages = Math.max(1, Math.ceil(list.length / 10));
   const showExamNumber = filters.round.startsWith('Final') && !(expanded && filters.status === 'pending');
   const start = expanded ? page * 10 : 0;
-  const slice = list.slice(start, start + (expanded ? 10 : 5));
+  const slice = receipt ? list : list.slice(start, start + (expanded ? 10 : 5));
   const filter = (key, value) => change({ ...filters, [key]: value });
   const active = Object.keys(filters).filter((key) => filters[key] !== clearFilters[key]);
   const labels = {
@@ -196,7 +221,8 @@ export function Applications({
           <button onClick={reset}>ล้างทั้งหมด</button>
         </div>
       )}
-      <div className="report-scroll"><table>
+      {receipt && <ReceiptResult receipt={receipt} list={list} />}
+      {(!receipt || slice.length > 0) && <div className="report-scroll"><table>
         <thead>
           <tr>
             {[
@@ -252,8 +278,8 @@ export function Applications({
             </tr>
           ))}
         </tbody>
-      </table></div>
-      {!slice.length ? (
+      </table></div>}
+      {receipt ? null : !slice.length ? (
         <div className="empty">
           <Search />
           <h3>ไม่พบใบสมัครที่ตรงกัน</h3>

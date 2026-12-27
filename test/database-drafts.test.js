@@ -6,14 +6,14 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { getPool } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { getAdminApplication, listSlipIssueHistory, verifyPublicEditAccess, listPublicEditRounds, searchPublicEditApplications, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
+import { createApplicationAdminNote, createAdminSlipLink, getAdminApplication, listSlipIssueHistory, verifyPublicEditAccess, listPublicEditRounds, searchPublicEditApplications, createIndividualDraft, createSchoolDraft, getPublicApplicationForEdit, getSlipReplacementStatus, listAllApplications, listMyApplications, reviewApplication, searchPublicApplicationStatuses, updateAdminApplication, updateOwnedApplicationProfile, updatePublicApplicationProfile, uploadCertificatePhoto } from '../server/applications.js';
 import { loadCatalog, saveCatalogSnapshot } from '../server/catalog.js';
 import { app } from '../server/index.js';
 import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } from '../server/integrationQueue.js';
 import { processIntegrationJob } from '../server/integrationWorker.js';
 import { checkApplicationCopies, checkWorkspaceHealth, addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
 import pg from 'pg';
-import { applyFinalIds, generateExamNumbers, getHeatExamNumberPreview, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
+import { removeHeatDuplicate, applyFinalIds, generateExamNumbers, getHeatExamNumberPreview, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
 
@@ -1084,6 +1084,18 @@ if (!testUrl) {
       ['ยอดไม่ถูกต้อง', 'pending', 'active'], ['ภาพสลิปไม่ชัด', 'completed', 'revoked'],
     ]);
     assert.ok(updated[1].sentAt);
+    const paymentId = payment.rows[0].id;
+    await getPool().query("UPDATE slip_replacement_tokens SET expires_at=now()-interval '1 minute' WHERE payment_id=$1", [paymentId]);
+    const manual = await createAdminSlipLink(sibling, paymentId, adminId);
+    const linkToken = new URL(manual.replacementUrl).searchParams.get('token');
+    assert.equal((await getSlipReplacementStatus(linkToken)).applicationCount, 2);
+    assert.ok(Math.abs(manual.expiresAt.getTime() - Date.now() - 3 * 86400000) < 5000);
+    const manualHistory = await listSlipIssueHistory(batch.applicationIds[0]);
+    assert.equal(manualHistory[0].status, 'not_sent');
+    assert.equal(manualHistory[0].linkStatus, 'active');
+    assert.ok(!JSON.stringify(manualHistory).includes(linkToken));
+    const emails = await getPool().query("SELECT id FROM integration_jobs WHERE dedupe_key LIKE $1", [`slip-replacement:${paymentId}:%`]);
+    assert.equal(emails.rowCount, 2);
     const statuses = await getPool().query('SELECT status FROM applications WHERE school_batch_id=$1', [batch.id]);
     assert.ok(statuses.rows.every((row) => row.status === 'slip_issue'));
   });
@@ -1301,6 +1313,71 @@ if (!testUrl) {
     assert.equal(heatResult.rows[0].award, '1ST AWARD');
     assert.equal(heatResult.rows[0].eligible_for_final, true);
     await assert.rejects(importFinalIds(publishedHeat.finalRoundId, 'again.xlsx', [{ candidateNo: 'F-2', schoolName: 'Test School', candidateName: 'Other' }], adminId), (error) => error.statusCode === 409);
+  });
+
+  test('Heat duplicates block numbering and only the selected application is permanently removed', async () => {
+    const roundId = `bbb-dup-test-${runId}`;
+    await getPool().query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,
+      is_open,paper_price_satang,online_price_satang)
+      VALUES($1,'bbb','BBB Number Test','2569','HEAT',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,
+      (now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,true,75500,65500)`, [roundId]);
+    await getPool().query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [roundId, gradeId]);
+    await getPool().query("INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,'center-554')", [roundId]);
+    const db = getPool();
+    const primary = await createIndividualDraft(candidate('Primary',roundId),ownerId);
+    const group = await createSchoolDraft({ schoolName:'Test School',source:'manual',
+      applicants:[candidate('Second',roundId),candidate('Third',roundId)] },ownerId,'owner@example.test');
+    const [remove,other] = group.applicationIds;
+    const payment = await db.query('INSERT INTO payments(school_batch_id,expected_satang) VALUES($1,150000) RETURNING id',[group.id]);
+    await db.query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=ANY($1)",[[primary.id,remove,other]]);
+    await db.query(`UPDATE applicants SET first_name_en=upper($2) WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)`,
+      [remove,candidate('Primary',roundId).applicant.firstNameEn]);
+    await createApplicationAdminNote(remove,'Duplicate',adminId);
+    const receiptId = randomUUID();
+    await db.query(`INSERT INTO registration_queue(id,owner_id,kind,request_id,request_hash,status,result)
+      VALUES($1,$2,'school',gen_random_uuid(),'fixture','completed',$3)`,[receiptId,ownerId,{batch:group}]);
+    const extra = await createIndividualDraft(candidate('Fourth', roundId), ownerId);
+    await db.query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=$1',[roundId]);
+    const preview = await getHeatExamNumberPreview(roundId);
+    assert.deepEqual(preview.applicants.map(row=>row.duplicate),[true,true,false]);
+    await assert.rejects(generateExamNumbers(roundId,adminId),/ซ้ำ/);
+    await assert.rejects(removeHeatDuplicate(roundId,other,1),/ไม่ซ้ำ/);
+    await assert.rejects(removeHeatDuplicate(roundId,remove,999),/เปลี่ยนแปลง/);
+    const selected = preview.applicants.find(row=>row.applicationId===remove);
+    const {rows:[target]} = await db.query('SELECT applicant_id FROM applications WHERE id=$1',[remove]);
+    const {rows:[item]} = await db.query('SELECT id FROM application_items WHERE application_id=$1',[remove]);
+    await db.query(`INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
+      VALUES('2199',$1,'sheet','sheet')`,[roundId]);
+    await db.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title) VALUES($1,'2199',1,'tab')`,[roundId]);
+    await db.query('INSERT INTO google_workspace_sheet_rows(application_item_id,exam_round_id,spreadsheet_row) VALUES($1,$2,2)',[item.id,roundId]);
+    const result = await removeHeatDuplicate(roundId,remove,selected.version);
+    assert.equal(result.sheetRows,1);
+    const job = await db.query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1',['sheets-delete:'+item.id]);
+    assert.equal(job.rows[0].payload.deleteRow,true);
+    assert.equal((await db.query('SELECT * FROM applications WHERE id=$1',[remove])).rowCount,0);
+    assert.equal((await db.query('SELECT * FROM applicants WHERE id=$1',[target.applicant_id])).rowCount,0);
+    assert.equal((await db.query('SELECT * FROM application_admin_note_history WHERE application_id=$1',[remove])).rowCount,0);
+    assert.equal((await db.query('SELECT * FROM payments WHERE id=$1',[payment.rows[0].id])).rowCount,1);
+    const receipt = await db.query('SELECT result FROM registration_queue WHERE id=$1',[receiptId]);
+    assert.deepEqual(receipt.rows[0].result.batch.applicationIds,[other]);
+    await assert.rejects(removeHeatDuplicate(roundId,primary.id,1),/ไม่ซ้ำ/);
+    assert.equal((await generateExamNumbers(roundId,adminId)).assigned,2);
+    await db.query('UPDATE applicants SET first_name_en=$2 WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)',
+      [other,candidate('Primary',roundId).applicant.firstNameEn]);
+    await removeHeatDuplicate(roundId,other,1);
+    assert.equal((await db.query('SELECT * FROM school_batches WHERE id=$1',[group.id])).rowCount,0);
+    assert.equal((await db.query('SELECT id FROM registration_queue WHERE id=$1',[receiptId])).rowCount,0);
+    await db.query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1",[extra.id]);
+    await db.query('UPDATE applicants SET first_name_en=$2 WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)',
+      [extra.id,candidate('Primary',roundId).applicant.firstNameEn]);
+    const slip = await db.query(`INSERT INTO payments(application_id,expected_satang) VALUES($1,75500) RETURNING id`, [extra.id]);
+    await db.query(`INSERT INTO payment_slips(payment_id,file_name,mime_type,drive_file_id)
+      VALUES($1,'slip.png','image/png',$2)`,[slip.rows[0].id,runId]);
+    await removeHeatDuplicate(roundId,extra.id,1);
+    assert.equal((await db.query('SELECT id FROM payment_slips WHERE payment_id=$1',[slip.rows[0].id])).rowCount,0);
+    assert.equal((await db.query('SELECT id FROM integration_jobs WHERE dedupe_key=$1',['drive-delete-orphan:'+runId])).rowCount,1);
+    assert.equal((await getHeatExamNumberPreview(roundId)).alreadyAssigned,1);
+    await db.query('DELETE FROM integration_jobs WHERE dedupe_key=ANY($1)', [['drive-delete-orphan:'+runId,'sheets-delete:'+item.id]]);
   });
 
   test('closed Heat round numbers pending and approved applicants once per center', async () => {

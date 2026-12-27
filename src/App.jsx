@@ -1,3 +1,4 @@
+import { isRegistrationEmail } from "../shared/registrationEmail.js";
 import { englishNameErrors } from "../shared/englishNames.js";
 import { SheetDashboard } from './features/admin/SheetDashboard.jsx';
 import { AdminMockPapersPage } from './features/admin/AdminMockPapersPage.jsx';
@@ -43,7 +44,7 @@ import { ApplicationFormPage } from "./features/applications/ApplicationFormPage
 import { ApplicantProfileFields } from "./features/applications/FormFields.jsx";
 import { CompetitionFormatPicker, PaymentAccountCards } from "./features/applications/FormOptions.jsx";
 import { DEMO_PAST_PAPER_SALE_SETTINGS, DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
-import { getCompetitionExamEmailValue, getCompetitionExamPrice, getSlipMimeType, readFileAsDataUrl } from "./features/applications/formUtils.js";
+import { getCompetitionExamEmailValue, getCompetitionExamPrice, validateSlipFile, readFileAsDataUrl } from "./features/applications/formUtils.js";
 import { EditMethodPage, EditVerifyPage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
 import { PublicResultsPage } from "./features/results/ResultsPages.jsx";
 import {
@@ -214,9 +215,8 @@ function SlipReplacementPage() {
     const selection = ++slipSelection.current;
     setSlipFile(null);
     setFileError(""); setError("");
-    const mimeType = getSlipMimeType(file);
-    if (!mimeType) { setFileError("รองรับไฟล์ JPG, PNG หรือ PDF เท่านั้น"); return; }
-    if (file.size > 10 * 1024 * 1024) { setFileError("ไฟล์มีขนาดเกิน 10 MB"); return; }
+    const { mimeType, error } = validateSlipFile(file);
+    if (error) { setFileError(error); return; }
     try {
       const dataBase64 = await readFileAsDataUrl(file);
       if (selection === slipSelection.current) setSlipFile({ fileName: file.name, mimeType, dataBase64 });
@@ -378,7 +378,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
     const nameError = Object.values(englishNameErrors(profile))[0];
     if (nameError) { setError(nameError); return; }
     if (!school.trim()) { setError("โปรดกรอกชื่อโรงเรียน"); return; }
-    if (!email.trim()) { setError("โปรดกรอกอีเมลติดต่อของผู้สมัคร"); return; }
+    if (!isRegistrationEmail(email.trim())) { setError("โปรดกรอกอีเมลติดต่อของผู้สมัครให้ถูกต้อง"); return; }
     if (!phone.trim()) { setError("โปรดกรอกหมายเลขโทรศัพท์ของผู้สมัคร"); return; }
     if (!competitions.length) { setError("โปรดเลือกรายการสอบอย่างน้อย 1 รายการ"); return; }
     if (competitions.some((item) => !grades[item.id])) { setError("โปรดเลือกระดับชั้นให้ครบในทุกรายการที่สมัคร"); return; }
@@ -390,7 +390,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
       && !savedCompetitions.some((previous) => previous.id === item.id && previous.centerId === centers[item.id]
         && !isOnlineCenter(previous.centerSnapshot || { id: previous.centerId, code: previous.centerCode, name: previous.center })));
     if (missingCenter) { setError(`โปรดเลือกศูนย์สอบที่เปิดให้บริการสำหรับรายการ ${missingCenter.short || missingCenter.name}`); return; }
-    const invalidOnlineEmail = competitions.find((item) => formatFor(item.id) === "Online" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(examEmailForCompetition(item.id).trim()));
+    const invalidOnlineEmail = competitions.find((item) => formatFor(item.id) === "Online" && !isRegistrationEmail(examEmailForCompetition(item.id).trim()));
     if (invalidOnlineEmail) { setError(`โปรดกรอกอีเมลเข้าสอบที่ถูกต้องสำหรับรายการ ${invalidOnlineEmail.short || invalidOnlineEmail.name}`); return; }
     if (additionalDue > 0 && !additionalSlip) { setError("โปรดแนบหลักฐานการชำระเงินเพิ่มเติมเพื่อบันทึกยอดชำระส่วนที่เพิ่มขึ้น"); return; }
     const onlineCenter = centerCatalog.find((item) => item.code === ONLINE_CENTER_CODE)
@@ -2703,6 +2703,7 @@ function App() {
             expanded={page === "admin-list" || page === "admin-review"}
             activeApplicationId={page === "admin-review" ? activeApplicationId : ""}
             updatedAt={adminUpdatedAt}
+            refreshApplications={refreshApplicationData}
             applications={applications}
             examCatalog={effectiveExamCatalog}
             navigate={navigate}

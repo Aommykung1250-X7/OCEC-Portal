@@ -1,6 +1,7 @@
+import pg from 'pg';
 import { expect, test } from '@playwright/test';
 import { selectSchool, nextApplicationStep, selectBirthDate, selectCalendarDate } from './application-steps.js';
-import { clearMockHeatRegistrationDrafts, closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
+import { createReviewFixture, clearMockHeatRegistrationDrafts, closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
 
 let catalogSnapshot;
 
@@ -114,14 +115,14 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   expect(mobileOverflow).toBe(true);
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // 4. Close Heat manually -> post-close shows เปิดรับสมัครต่อ, สร้างลิงก์สมัครชั่วคราว, สร้างเลขประจำตัวสอบ
+  // 4. Close Heat manually -> post-close shows เปิดรับสมัครต่อ, สร้างลิงก์สมัครชั่วคราว, ตรวจสอบข้อมูล
   const closedHeat = page.waitForResponse((res) => res.url().includes('/api/admin/exams/') && res.request().method() === 'PATCH' && res.ok());
   await heatCard.getByRole('button', { name: 'ปิดรับตอนนี้', exact: true }).click();
-  await closedHeat;
+  const roundId = (await (await closedHeat).json()).exam.id;
   await expect(heatCard).toContainText('ปิดรับแล้ว');
   await expect(heatCard.getByRole('button', { name: 'เปิดรับสมัครต่อ', exact: true })).toBeVisible();
   await expect(heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true })).toBeVisible();
-  await expect(heatCard.getByRole('button', { name: 'สร้างเลขประจำตัวสอบ', exact: true })).toBeVisible();
+  await expect(heatCard.getByRole('button', { name: 'ตรวจสอบข้อมูล', exact: true })).toBeVisible();
 
   // Issue a single-use invitation without preselecting a Google account.
   await heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true }).click();
@@ -179,13 +180,37 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   }
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
 
+  const duplicate = await createReviewFixture({ roundId, source: 'school' });
+  const db = new pg.Client({connectionString: process.env.DATABASE_URL});
+  await db.connect();
+  try {
+    await db.query(`UPDATE applicants SET first_name_en='LATE',last_name_en='Candidate '
+      WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)`, [duplicate.id]);
+  } finally {
+    await db.end();
+  }
+
   // 6. Admin opens manual Heat exam number generation dialog -> sees live per-center preview -> generates number
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/exams')}&testPersona=admin`);
   await page.getByRole('button', { name: 'BBB · 2027' }).click();
-  await page.locator('[data-round-type="HEAT"]').getByRole('button', { name: 'สร้างเลขประจำตัวสอบ', exact: true }).click();
-  const numDialog = page.getByRole('dialog', { name: 'สร้างเลขประจำตัวสอบ Heat' });
+  await page.locator('[data-round-type="HEAT"]').getByRole('button', { name: 'ตรวจสอบข้อมูล', exact: true }).click();
+  const numDialog = page.getByRole('dialog', { name: 'ตรวจสอบข้อมูลก่อนออกเลขประจำตัวสอบ' });
   await expect(numDialog).toContainText('จะออกเลขเพิ่ม');
-  await expect(numDialog).toContainText('1 ราย');
-  await numDialog.getByRole('button', { name: /ยืนยันออกเลขเพิ่ม/ }).click();
+  await expect(numDialog).toContainText('พบชื่อซ้ำ 2 ใบสมัคร');
+  const generate = numDialog.getByRole('button', {name:'ออกเลขประจำตัวสอบ'});
+  await expect(generate).toBeDisabled();
+  await page.setViewportSize({width: 360, height: 740});
+  expect(await numDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const remove = numDialog.getByRole('row').filter({hasText:'Review School'}).getByRole('button');
+  await remove.click();
+  await numDialog.getByRole('button', {name:'ยกเลิก'}).click();
+  await expect(generate).toBeDisabled();
+  await remove.click();
+  await numDialog.getByRole('button', {name:'ยืนยันลบถาวร'}).click();
+  await expect(numDialog).toContainText('ไม่พบชื่อซ้ำ');
+  await expect(numDialog.locator('tbody tr')).toHaveCount(1);
+  await expect(generate).toBeEnabled();
+  expect((await page.request.get('/api/admin/applications/' + duplicate.id)).status()).toBe(404);
+  await numDialog.getByRole('button', { name: 'ออกเลขประจำตัวสอบ' }).click();
   await expect(numDialog).toContainText('ออกเลขประจำตัวสอบสำเร็จ 1 รายการ');
 });

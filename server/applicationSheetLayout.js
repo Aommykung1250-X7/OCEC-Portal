@@ -287,6 +287,10 @@ function normalizeCellCompare(value) {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+export function sheetIdentityDigest(values) {
+  return createHash('sha256').update(JSON.stringify(values.map(normalizeCellCompare))).digest('hex');
+}
+
 const IDENTITY_COLUMN_CHECKS = [
   ['competition', 12],
   ['grade', 15],
@@ -365,7 +369,7 @@ export async function clearApplicationSheetRowByItemId(
   spreadsheetId,
   title,
   itemId,
-  { expectedSheetId = null, expectedRowIdentity = null, hasVerifiedClearEvidence = false } = {},
+  { expectedSheetId = null, expectedRowIdentity = null, hasVerifiedClearEvidence = false, deleteRow = false, identityDigest = null } = {},
 ) {
   const normalizedItemId = String(itemId || '').trim();
   if (!normalizedItemId) throw manualReviewError('Application Item ID is required to clear a Google Sheets row');
@@ -509,6 +513,25 @@ export async function clearApplicationSheetRowByItemId(
         `Row content on "${title}" (sheetId ${sheet.sheetId}) row ${observedRowNumber} does not match expected applicant identity for item ${normalizedItemId} (mismatched fields: ${mismatches.join(', ')}; possible Sort range row swap while metadata stayed in place); clear stopped without modifying the sheet`,
       );
     }
+  }
+
+  if (deleteRow) {
+    const identity = IDENTITY_COLUMN_CHECKS.map(([, column]) => portalCells[column]);
+    if (sheetIdentityDigest(identity) !== identityDigest || observedRowNumber !== dimRange.startIndex + 1) {
+      throw manualReviewError('Google Sheets row has moved or its applicant details changed; deletion stopped');
+    }
+    // Sheets applies the batch atomically. If the row moved, the original
+    // metadata ID still exists and creating it again aborts the entire batch.
+    await request(`${url}:batchUpdate`, post({ requests: [
+      { deleteDimension: { range: dimRange } },
+      { createDeveloperMetadata: { developerMetadata: {
+        metadataId: target.metadataId, metadataKey: 'ocecDeleteGuard', metadataValue: normalizedItemId,
+        location: { spreadsheet: true }, visibility: 'DOCUMENT',
+      } } },
+      { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: { metadataId: target.metadataId } } } },
+    ] }));
+    return { cleared: true, deletedRow: true, itemId: normalizedItemId, sheetId: sheet.sheetId,
+      rowNumber: observedRowNumber, metadataId: target.metadataId };
   }
 
   // Bind the clear command directly to Application Item ID metadata at Google write time

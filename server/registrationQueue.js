@@ -17,6 +17,21 @@ function publicStatus({ id, status, result, error }) {
   return { id, status, ...(result && { result }), ...(error && { error }) };
 }
 
+export async function adminRegistrationStatus(id) {
+  const { rows: [row] } = await getPool().query(
+    'SELECT status,result,error FROM registration_queue WHERE id=$1', [id],
+  );
+  if (!row) return { status: 'not_found' };
+  if (row.status === 'failed') return { status: 'failed', error: row.error };
+  if (row.status !== 'completed') return { status: row.status };
+  const { application, batch } = row.result;
+  return {
+    status: 'completed',
+    applicationIds: batch ? batch.applicationIds : [application.id],
+    batchId: batch?.id,
+  };
+}
+
 export async function registrationQueueStatus(ownerId, id) {
   const { rows: [row] } = await getPool().query(
     'SELECT id,status,result,error FROM registration_queue WHERE owner_id=$1 AND id=$2', [ownerId, id],

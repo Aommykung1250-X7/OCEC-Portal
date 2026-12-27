@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fillApplicationStudent, nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, expectOversizedSlipError } from './application-steps.js';
 import { clearMockHeatRegistrationDrafts, closeFixtures, createReviewFixture, createSchoolFinalFixture, makeHeatSelfOwned } from './fixtures.js';
 
 const widths = [320, 390, 430];
@@ -183,6 +183,7 @@ test('exam formats and payment upload stay readable in the individual registrati
   await nextApplicationStep(page);
   const upload = page.locator('.registration-slip');
   await expect(upload.getByText('แนบหลักฐานการชำระเงิน', { exact: true })).toBeVisible();
+  await expectOversizedSlipError(page);
   for (const width of [...widths, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => document.fonts.ready);

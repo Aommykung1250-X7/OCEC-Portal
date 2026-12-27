@@ -470,3 +470,49 @@ test('admin saves a new grade and centre and can choose another open Heat compet
   await expect(page.locator('.review-detail')).toContainText('HKISO HEAT');
   await expect(page.locator('.review-detail')).toContainText('PRIMARY 2');
 });
+
+test('admin creates a private replacement link and opens the existing upload page', async ({ page, context }) => {
+  const fixture = await createReviewFixture();
+  const endpoint = '/api/admin/applications/' + fixture.id + '/slip-link';
+  const data = { paymentId: fixture.paymentId };
+  await page.goto('/api/auth/google/start?returnTo=/applications&testPersona=candidate');
+  expect((await page.request.post(endpoint, { data })).status()).toBe(403);
+  await adminPage(page, fixture.id);
+  expect((await page.request.post(endpoint, { data })).status()).toBe(409);
+  const review = await page.request.patch('/api/admin/applications/' + fixture.id + '/review', {
+    data: { ...data, decision: 'slip_issue', reason: 'ภาพไม่ชัด' },
+  });
+  expect(review.ok()).toBeTruthy();
+  const old = await replacementTokenFor(fixture.email);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.reload();
+  await page.getByRole('button', { name: 'สร้างลิงก์ใหม่' }).click();
+  const dialog = page.getByRole('dialog', { name: 'ลิงก์แนบสลิปใหม่' });
+  await expect(dialog).toContainText('ภายใน 3 วัน');
+  await expect(dialog).toContainText('ไม่ได้ส่งลิงก์ทางอีเมล');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const link = await dialog.getByRole('textbox').inputValue();
+  expect((await page.request.post('/api/slip-replacements/validate', {data:{token:old}})).status()).toBe(410);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async value => { window.copiedLink = value; };
+  });
+  await dialog.getByRole('button', { name: 'คัดลอกลิงก์' }).click();
+  await expect(dialog.getByRole('status')).toHaveText('คัดลอกลิงก์แล้ว');
+  expect(await page.evaluate(() => window.copiedLink)).toBe(link);
+  const opened = context.waitForEvent('page');
+  await dialog.getByRole('link', { name: 'เปิดเพื่อแนบสลิป' }).click();
+  const upload = await opened;
+  const input = upload.getByLabel('เลือกไฟล์หลักฐานการชำระเงินฉบับใหม่');
+  await expect(input).toBeVisible();
+  await input.setInputFiles({ name:'manual.png', mimeType:'image/png', buffer:await upload.screenshot() });
+  await upload.getByRole('button', { name:'ส่งหลักฐานฉบับใหม่' }).click();
+  await expect(upload.locator('.upload-success')).toBeVisible();
+  await upload.close();
+  await page.reload();
+  await expect(page.getByRole('button', {name:'ยืนยันสลิป'})).toBeVisible();
+  await expect(page.getByRole('button', {name:'สร้างลิงก์ใหม่'})).toHaveCount(0);
+  await page.getByRole('button', { name:'ประวัติการแจ้งปัญหา' }).click();
+  const history = page.getByRole('dialog', {name:'ประวัติการแจ้งปัญหา'});
+  await expect(history).toContainText('ไม่ได้ส่งอีเมล');
+  await expect(history).toContainText('ได้รับสลิปใหม่แล้ว');
+});

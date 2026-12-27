@@ -1,6 +1,6 @@
 import { SlipPdf } from './SlipPdf.jsx';
 import { useEffect, useState } from 'react';
-import { Check, Copy, History, Info, PencilLine, ReceiptText, Trash2, ZoomIn } from 'lucide-react';
+import { Check, Copy, ExternalLink, History, Link2, Info, PencilLine, ReceiptText, Trash2, ZoomIn } from 'lucide-react';
 import { formatCompetitionRoundTitle } from '../../../shared/competitionDisplay.js';
 import {
   getApplicationCompetitionCenter,
@@ -62,7 +62,7 @@ function Pair({ label, value, copy = false, notify }) {
 }
 
 const deliveryLabels = {
-  pending: 'รอส่ง', running: 'กำลังส่ง', completed: 'ส่งแล้ว', failed: 'ส่งไม่สำเร็จ',
+  not_sent: 'ไม่ได้ส่งอีเมล', pending: 'รอส่ง', running: 'กำลังส่ง', completed: 'ส่งแล้ว', failed: 'ส่งไม่สำเร็จ',
   manual: 'ต้องตรวจสอบในกล่องส่งแล้ว', demo: 'ตัวอย่าง · ไม่ได้ส่งอีเมลจริง',
 };
 
@@ -91,10 +91,10 @@ function SlipHistory({ application, backendEnabled, close, notify }) {
         : !entries.length ? <p>ยังไม่มีประวัติการแจ้งปัญหา</p>
         : entries.map((entry, index) => (
           <section key={index} className="slip-history-entry">
-            <h3>{entry.reason}</h3>
+            <h3>{entry.status === 'not_sent' ? 'แอดมินสร้างลิงก์ใหม่' : entry.reason}</h3>
             <dl>
-              <Pair label="แจ้งเมื่อ" value={formatChangeHistoryDateTime(entry.createdAt)} />
-              <Pair label="อีเมลผู้รับ" value={entry.recipient} copy notify={notify} />
+              <Pair label={entry.status === 'not_sent' ? 'สร้างเมื่อ' : 'แจ้งเมื่อ'} value={formatChangeHistoryDateTime(entry.createdAt)} />
+               {entry.status !== 'not_sent' && <Pair label="อีเมลผู้รับ" value={entry.recipient} copy notify={notify} />}
               <Pair label="สถานะอีเมล" value={deliveryLabels[entry.status] || 'ไม่ทราบสถานะ'} />
               {entry.sentAt && <Pair label="ส่งเมื่อ" value={formatChangeHistoryDateTime(entry.sentAt)} />}
               {entry.linkStatus && <Pair label="ลิงก์แก้ไข" value={{
@@ -131,6 +131,8 @@ export function AdminReviewDrawer({
   const [slipLoading, setSlipLoading] = useState(false);
   const [slipLoadError, setSlipLoadError] = useState('');
   const [mode, setMode] = useState('');
+  const [slipLink, setSlipLink] = useState(null);
+  const [copyStatus, setCopyStatus] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -300,8 +302,38 @@ export function AdminReviewDrawer({
     setMode(nextMode);
   }
 
+  async function createSlipLink() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/admin/applications/${selected.id}/slip-link`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+        body: JSON.stringify({ paymentId: selectedPayment.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'สร้างลิงก์ไม่สำเร็จ');
+      setSlipLink(result);
+      setCopyStatus('');
+      openMode('link');
+    } catch (error) {
+      notify(error.message || 'สร้างลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copySlipLink() {
+    try {
+      await navigator.clipboard.writeText(slipLink.replacementUrl);
+      setCopyStatus('คัดลอกลิงก์แล้ว');
+    } catch {
+      setCopyStatus('โปรดเลือกและคัดลอกลิงก์จากช่องด้านบน');
+    }
+  }
+
   function closeMode() {
     if (busy) return;
+    setSlipLink(null);
     setReason('');
     setMode('');
   }
@@ -643,6 +675,14 @@ export function AdminReviewDrawer({
             ) : selected.slipIssue ? (
               <>
                 <span className="review-status-summary">รอหลักฐานการชำระเงินฉบับใหม่</span>
+                {backendEnabled && selectedPayment?.status === 'slip_issue' && (
+                  <>
+                    <small className="w-full text-slate-600">การสร้างลิงก์ใหม่จะยกเลิกลิงก์เดิมของยอดนี้ทันที โดยไม่ส่งอีเมล</small>
+                    <button type="button" className="btn primary" disabled={busy} onClick={createSlipLink}>
+                      <Link2 size={16} />{busy ? 'กำลังสร้างลิงก์…' : 'สร้างลิงก์ใหม่'}
+                    </button>
+                  </>
+                )}
                 <button type="button" className="btn" onClick={() => openMode('rejected')}>
                   ปฏิเสธ
                 </button>
@@ -673,7 +713,19 @@ export function AdminReviewDrawer({
             )}
           </div>
 
-          {mode === 'history' ? (
+          {mode === 'link' && slipLink ? (
+            <Popup title="ลิงก์แนบสลิปใหม่" close={closeMode}>
+              <p>{selected.batchId ? 'สลิปร่วมของกลุ่ม ' + (selected.groupName || selected.school) : selected.candidate} · {fmtMoney(expectedTransferAmount)}</p>
+              <p>ใช้ได้ครั้งเดียวภายใน 3 วัน หมดอายุ {formatChangeHistoryDateTime(slipLink.expiresAt)}<br />ระบบไม่ได้ส่งลิงก์ทางอีเมล</p>
+              <textarea aria-label="ลิงก์แนบสลิปใหม่" readOnly rows={4} className="w-full resize-none rounded-lg border border-slate-300 p-3 text-sm"
+                value={slipLink.replacementUrl} onFocus={event => event.target.select()} />
+              <div className="tools">
+                <button type="button" className="btn primary" onClick={copySlipLink}><Copy size={16} />คัดลอกลิงก์</button>
+                <a className="btn" href={slipLink.replacementUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} />เปิดเพื่อแนบสลิป</a>
+              </div>
+              {copyStatus && <p role="status">{copyStatus}</p>}
+            </Popup>
+          ) : mode === 'history' ? (
             <SlipHistory application={selected} backendEnabled={backendEnabled} close={closeMode} notify={notify} />
           ) : mode ? (
             <Popup title={confirmTitles[mode]} close={closeMode} busy={busy}>

@@ -1078,11 +1078,17 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
         expectedSheetId: expectedSheetId ?? tab.sheet_id,
         expectedRowIdentity: payload.expectedRowIdentity || null,
         hasVerifiedClearEvidence: priorCleared.rowCount > 0,
+        deleteRow: payload.deleteRow === true,
+        identityDigest: payload.identityDigest,
       },
     );
     await saveGoogleResult(lease, async (client) => {
       await client.query('DELETE FROM google_workspace_sheet_rows WHERE application_item_id=$1', [applicationItemId]);
       if (!outcome.cleared) return;
+      if (outcome.deletedRow) {
+        await client.query(`UPDATE google_workspace_sheet_rows SET spreadsheet_row=spreadsheet_row-1
+          WHERE exam_round_id=$1 AND spreadsheet_row>$2`, [examRoundId, outcome.rowNumber]);
+      }
       await client.query(
         `INSERT INTO audit_logs(actor_user_id, entity_type, entity_id, action, after_data)
          VALUES(NULL, 'google_sheet_row_clear', $1, 'cleared', $2)`,

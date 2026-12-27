@@ -1,3 +1,5 @@
+import { normalizeIdentityText } from '../shared/registrationIdentity.js';
+import { purgeDuplicateApplication } from './purgeDuplicateApplication.js';
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
 import { normalizeGradeKey } from '../shared/competitionGrades.js';
@@ -735,88 +737,98 @@ function isHeatRoundClosedForNumbering(exam, today) {
   return lifecycle.status === 'closed';
 }
 
+async function numberingRound(db, id, lock = false) {
+  if (lock) await db.query("SELECT pg_advisory_xact_lock(hashtext('heat-exam-number-generation'))");
+  const { rows: [exam] } = await db.query(`SELECT id,title,competition_id,year,round_type,open_date,close_date,exam_date,
+      schedule_confirmed,manual_open_override,final_manually_closed,(now() AT TIME ZONE 'Asia/Bangkok')::date AS today
+    FROM exam_rounds WHERE id=$1 AND active=true ${lock ? 'FOR UPDATE' : ''}`, [id]);
+  if (!exam) throw fail('ไม่พบรายการสอบรอบนี้', 404);
+  if (exam.round_type !== 'HEAT') throw fail('ออกเลขประจำตัวสอบอัตโนมัติได้เฉพาะรอบ HEAT');
+  const roundClosed = isHeatRoundClosedForNumbering(exam, dateOnly(exam.today));
+  if (lock && !roundClosed) throw fail('โปรดปิดรับสมัครรายการสอบนี้ก่อนสร้างเลขประจำตัวสอบ', 409);
+  return { ...exam, roundClosed };
+}
+
+async function numberingRows(db, roundId, lock = false) {
+  const { rows } = await db.query(`SELECT ai.id,ai.exam_number,ec.code,ec.id AS center_id,ec.name AS center_name,
+      a.id AS application_id,a.version,a.submitted_at,a.source,ap.first_name_en,ap.middle_name_en,ap.last_name_en,
+      ap.school_name,g.label AS grade,
+      ARRAY(SELECT r.title FROM application_items other JOIN exam_rounds r ON r.id=other.exam_round_id
+            WHERE other.application_id=a.id ORDER BY r.id) AS exams
+    FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
+    JOIN exam_centers ec ON ec.id=ai.center_id JOIN grade_catalog g ON g.id=ai.grade_id
+    WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
+    ORDER BY ec.code,g.sort_order,ap.first_name_en,ap.last_name_en,ai.created_at,ai.id
+    ${lock ? 'FOR UPDATE OF ai,a,ap' : ''}`, [roundId]);
+  const counts = new Map();
+  for (const row of rows) {
+    row.nameKey = [row.first_name_en, row.middle_name_en, row.last_name_en].map(normalizeIdentityText).filter(Boolean).join(' ');
+    counts.set(row.nameKey, (counts.get(row.nameKey) || 0) + 1);
+  }
+  for (const row of rows) row.duplicate = counts.get(row.nameKey) > 1;
+  return rows;
+}
+
 export async function getHeatExamNumberPreview(examRoundId) {
   const pool = getPool();
-  const roundRes = await pool.query(
-    'SELECT id,competition_id,year,title,round_type,open_date,close_date,exam_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open FROM exam_rounds WHERE id=$1 AND active=true',
-    [examRoundId],
-  );
-  if (!roundRes.rowCount) throw fail('ไม่พบรายการสอบรอบนี้', 404);
-  const exam = roundRes.rows[0];
-  if (exam.round_type !== 'HEAT') throw fail('สร้างเลขประจำตัวสอบอัตโนมัติได้เฉพาะรอบ HEAT');
-  const todayResult = await pool.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
-  const today = dateOnly(todayResult.rows[0].today);
-  const roundClosed = isHeatRoundClosedForNumbering(exam, today);
-  const breakdown = await pool.query(
-    `SELECT ec.id AS center_id, ec.code AS center_code, ec.name AS center_name,
-            count(*)::integer AS submitted,
-            count(*) FILTER (WHERE ai.exam_number IS NOT NULL)::integer AS already_assigned,
-            count(*) FILTER (WHERE ai.exam_number IS NULL)::integer AS to_assign
-     FROM application_items ai
-     JOIN applications a ON a.id = ai.application_id
-     JOIN exam_centers ec ON ec.id = ai.center_id
-     WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
-     GROUP BY ec.id, ec.code, ec.name
-     ORDER BY ec.code`,
-    [examRoundId],
-  );
-  const centers = breakdown.rows.map((row) => ({
-    centerId: row.center_id,
-    centerCode: row.center_code,
-    centerName: row.center_name,
-    submitted: row.submitted,
-    alreadyAssigned: row.already_assigned,
-    toAssign: row.to_assign,
-  }));
-  const totalSubmitted = centers.reduce((sum, c) => sum + c.submitted, 0);
-  const alreadyAssigned = centers.reduce((sum, c) => sum + c.alreadyAssigned, 0);
-  const toAssign = centers.reduce((sum, c) => sum + c.toAssign, 0);
-  return {
-    examRoundId: exam.id,
-    title: exam.title,
-    year: exam.year,
-    roundClosed,
-    totalSubmitted,
-    alreadyAssigned,
-    toAssign,
-    centers,
-  };
+  const exam = await numberingRound(pool, examRoundId);
+  const rows = await numberingRows(pool, examRoundId);
+  const centers = new Map();
+  for (const row of rows) {
+    if (!centers.has(row.center_id)) centers.set(row.center_id, {
+      centerId: row.center_id, centerCode: row.code, centerName: row.center_name, submitted: 0, alreadyAssigned: 0, toAssign: 0,
+    });
+    const center = centers.get(row.center_id);
+    center.submitted++;
+    if (row.exam_number) center.alreadyAssigned++;
+    else center.toAssign++;
+  }
+  const applicants = rows.sort((a,b) => Number(b.duplicate) - Number(a.duplicate)
+    || a.nameKey.localeCompare(b.nameKey, 'en') || a.submitted_at - b.submitted_at).map(row => ({
+      applicationId: row.application_id, version: row.version, submittedAt: row.submitted_at, source: row.source,
+      firstName: [row.first_name_en, row.middle_name_en].filter(Boolean).join(' '), lastName: row.last_name_en,
+      school: row.school_name, grade: row.grade, center: row.center_name, exams: row.exams,
+      examNumber: row.exam_number, duplicate: row.duplicate,
+    }));
+  const alreadyAssigned = rows.filter(row => row.exam_number).length;
+  return { examRoundId, title: exam.title, year: exam.year, roundClosed: exam.roundClosed,
+    totalSubmitted: rows.length, alreadyAssigned, toAssign: rows.length - alreadyAssigned, centers: [...centers.values()],
+    applicants, duplicateCount: rows.filter(row => row.duplicate).length };
+}
+
+export async function removeHeatDuplicate(roundId, applicationId, version) {
+  return transaction(async client => {
+    await numberingRound(client, roundId, true);
+    const rows = await numberingRows(client, roundId, true);
+    const target = rows.find(row => row.application_id === applicationId);
+    if (!target?.duplicate || target.version !== version) {
+      throw fail('ข้อมูลเปลี่ยนแปลงหรือใบสมัครนี้ไม่ซ้ำแล้ว กรุณาตรวจสอบอีกครั้ง', 409);
+    }
+    return purgeDuplicateApplication(client, applicationId);
+  });
 }
 
 export async function generateExamNumbers(examRoundId, adminId) {
   return transaction(async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['heat-exam-number-generation']);
-    const round = await client.query(
-      'SELECT id,competition_id,year,round_type,open_date,close_date,exam_date,schedule_confirmed,manual_open_override,final_manually_closed,is_open FROM exam_rounds WHERE id=$1 AND active=true FOR UPDATE',
-      [examRoundId],
-    );
-    if (!round.rowCount) throw fail('ไม่พบรายการสอบรอบนี้', 404);
-    const exam = round.rows[0];
-    if (exam.round_type !== 'HEAT') throw fail('สร้างเลขประจำตัวอัตโนมัติได้เฉพาะรอบ HEAT');
-    const todayResult = await client.query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today");
-    const today = dateOnly(todayResult.rows[0].today);
-    if (!isHeatRoundClosedForNumbering(exam, today)) {
-      throw fail('โปรดปิดรับสมัครรายการสอบนี้ก่อนสร้างเลขประจำตัวสอบ', 409);
-    }
-    const items = await client.query(`SELECT ai.id,ai.exam_number,ec.code,g.sort_order,ap.last_name_en,ap.first_name_en,
-        ai.created_at
-      FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
-      JOIN exam_centers ec ON ec.id=ai.center_id JOIN grade_catalog g ON g.id=ai.grade_id
-      WHERE ${HEAT_NUMBERING_ELIGIBILITY_SQL}
-      ORDER BY ec.code,g.sort_order,ap.first_name_en,ap.last_name_en,ai.created_at,ai.id FOR UPDATE OF ai`, [examRoundId]);
+    await numberingRound(client, examRoundId, true);
+    const rows = await numberingRows(client, examRoundId, true);
+    if (rows.some(row => row.duplicate)) throw fail('ยังมีชื่อและนามสกุลซ้ำ กรุณาตรวจสอบก่อนออกเลขประจำตัวสอบ', 409);
     const counters = new Map();
     const priorHeatIds = await client.query(`SELECT ai.exam_number,ec.code FROM application_items ai
         JOIN exam_centers ec ON ec.id=ai.center_id WHERE ai.exam_round_id=$1 AND ai.exam_number IS NOT NULL
       UNION ALL
       SELECT h.exam_number,ec.code FROM application_item_exam_number_history h
-        JOIN exam_centers ec ON ec.id=h.center_id WHERE h.exam_round_id=$1`, [examRoundId]);
+        JOIN exam_centers ec ON ec.id=h.center_id WHERE h.exam_round_id=$1
+      UNION ALL
+      SELECT n.exam_number,ec.code FROM retired_heat_numbers n
+        JOIN exam_centers ec ON ec.id=n.center_id WHERE n.exam_round_id=$1`, [examRoundId]);
     for (const item of priorHeatIds.rows) {
       const code = String(item.code).trim();
       const suffix = Number.parseInt(String(item.exam_number).slice(code.length), 10);
       if (String(item.exam_number).startsWith(code) && Number.isFinite(suffix)) counters.set(code, Math.max(counters.get(code) || 0, suffix));
     }
     const assigned = [];
-    for (const item of items.rows.filter((entry) => !entry.exam_number)) {
+    for (const item of rows.filter((entry) => !entry.exam_number)) {
       const code = String(item.code).trim();
       const next = (counters.get(code) || 0) + 1;
       counters.set(code, next);
@@ -826,8 +838,8 @@ export async function generateExamNumbers(examRoundId, adminId) {
     }
     const renameJobsQueued = await enqueueCertificatePhotoRenameJobs(client, assigned.map((entry) => entry.applicationItemId));
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
-      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId, examRoundId, { assigned: assigned.length, alreadyAssigned: items.rowCount - assigned.length, renameJobsQueued }]);
-    return { examRoundId, assigned: assigned.length, alreadyAssigned: items.rowCount - assigned.length, totalSubmitted: items.rowCount, renameJobsQueued };
+      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId, examRoundId, { assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, renameJobsQueued }]);
+    return { examRoundId, assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, totalSubmitted: rows.length, renameJobsQueued };
   });
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  APPLICATION_HEADERS,
+  APPLICATION_HEADERS, sheetIdentityDigest,
   APPLICATION_HEADERS_26,
   APPLICATION_HEADERS_WITH_MIDDLE,
   LEGACY_APPLICATION_HEADERS,
@@ -184,6 +184,14 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
         }
         if (req.deleteDimension) {
           const { startIndex, endIndex } = req.deleteDimension.range;
+          if (req.deleteDimension.range.dimension === 'ROWS') {
+            state.rows.splice(startIndex - 1, endIndex - startIndex);
+            state.metadata = state.metadata.filter(m => m.location.dimensionRange.startIndex !== startIndex);
+            for (const {location: {dimensionRange: dim}} of state.metadata) {
+              if (dim.startIndex > startIndex) { dim.startIndex--; dim.endIndex--; }
+            }
+            continue;
+          }
           state.headers.splice(startIndex, endIndex - startIndex);
           state.rows.forEach((row) => row.splice(startIndex, endIndex - startIndex));
         }
@@ -605,4 +613,24 @@ test('26-column migration keeps staff notes, Bangkok time, round and payment ord
     assert.equal(state.rows[0][13], round.toUpperCase());
     assert.deepEqual(state.rows[0].slice(23), [755,'ยืนยันชำระเงิน','manual note']);
   }
+});
+
+test('permanent duplicate removal deletes the verified row and shifts only later rows', async () => {
+  const { state, request } = mockSheet(APPLICATION_HEADERS);
+  const values = APPLICATION_HEADERS.map((_, i) => 'remove-' + i);
+  const keep = APPLICATION_HEADERS.map((_, i) => 'keep-' + i);
+  await writeApplicationSheetRow(request, 'workbook', state.title, 'duplicate', values);
+  await writeApplicationSheetRow(request, 'workbook', state.title, 'keep', keep);
+  const options = { deleteRow:true, expectedSheetId:7, identityDigest:'wrong' };
+  await assert.rejects(clearApplicationSheetRowByItemId(request,'workbook',state.title,'duplicate',options), /applicant details changed/);
+  assert.equal(state.rows.length, 3);
+  options.identityDigest = sheetIdentityDigest([12,15,2,3,8,9].map(i => values[i]));
+  const result = await clearApplicationSheetRowByItemId(request,'workbook',state.title,'duplicate',options);
+  assert.equal(result.deletedRow, true);
+  assert.equal(state.rows.length, 2);
+  assert.deepEqual(state.rows[1], keep);
+  assert.equal(state.metadata.length, 1);
+  assert.equal(state.metadata[0].metadataValue, 'keep');
+  assert.equal(state.metadata[0].location.dimensionRange.startIndex, 2);
+  assert.deepEqual(state.headers, APPLICATION_HEADERS);
 });

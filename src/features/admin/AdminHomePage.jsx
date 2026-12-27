@@ -1,3 +1,4 @@
+import { useReceiptSearch } from './useReceiptSearch.js';
 import { ReportDialog } from './ReportDialog.jsx';
 import { useContext, useMemo, useRef } from 'react';
 import { CalendarDays, Download } from 'lucide-react';
@@ -50,7 +51,17 @@ export function AdminHomePage(props) {
   if (filters.day !== null && !days.includes(filters.day)) days.unshift(filters.day);
   const names = new Set(rows.flatMap((row) => row.competitions.map((c) => c.short)));
   const exams = [...names].map((name, i) => ({ name, color: colors[i % colors.length] }));
-  const list = rows.filter((row) => matches(row, filters));
+  const receipt = useReceiptSearch(filters.query, report.searchVersion, backendEnabled, props.refreshApplications);
+  const completed = receipt?.status === 'completed';
+  const ids = completed ? new Set(receipt.applicationIds) : null;
+  const list = ids
+    ? rows.filter(row => ids.has(row.id) && matches(row, { ...filters, query: '' }))
+    : rows.filter(row => matches(row, filters));
+  const receiptResult = receipt?.status === 'not_found' && records.some(row => row.search.includes(filters.query.toLowerCase()))
+    ? null : receipt;
+  const exportReport = completed ? {
+    ...report, filters: { ...filters, query: receipt.batchId || receipt.applicationIds[0] },
+  } : report;
   const close = () => setExporting(false);
   const actualPage = Math.min(page, Math.max(0, Math.ceil(list.length / 10) - 1));
   const fallbackApplication = activeApplicationId
@@ -103,6 +114,7 @@ export function AdminHomePage(props) {
           )}
           <Applications
             {...{ exams, days, list, filters, expanded, stage }}
+            receipt={receiptResult}
             change={changeFilters}
             page={actualPage}
             setPage={(next) => update({ ...report, page: next })}
@@ -111,7 +123,7 @@ export function AdminHomePage(props) {
             toggle={expanded ? () => { update({ ...report, filters: clearFilters, page: 0 }); navigate('admin-home', ''); } : () => openList(filters)}
           />
         </div>
-        {exporting && <ReportDialog {...{report, years, applications, close}} />}
+        {exporting && <ReportDialog report={exportReport} {...{years, applications, close}} />}
         {activeApplicationId ? (
           <AdminReviewDrawer
             key={activeApplicationId}

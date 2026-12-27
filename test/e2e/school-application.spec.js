@@ -1,7 +1,7 @@
 import readExcelFile from 'read-excel-file/node';
 import { expect, test } from '@playwright/test';
 import writeExcelFile from 'write-excel-file/node';
-import { fillApplicationStudent, selectSchool, nextApplicationStep, selectApplicationSource } from './application-steps.js';
+import { fillApplicationStudent, selectSchool, nextApplicationStep, selectApplicationSource, expectOversizedSlipError } from './application-steps.js';
 import { clearMockHeatRegistrationDrafts, closeFixtures, completeMockSubmissionEmails } from './fixtures.js';
 
 test.beforeEach(clearMockHeatRegistrationDrafts);
@@ -257,12 +257,14 @@ test('school application keeps applicant changes across steps and submits the re
   for (const index of [0, 1]) {
     await applicantTabs.nth(index).click();
     await page.locator('.competition-select input').first().check();
-    await page.locator('.competition-grade select').selectOption({ index: 1 });
-    if (index === 0) await page.locator('.competition-center-field select').selectOption({ index: 1 });
-    else {
-      await page.getByText('ใช้รูปแบบการสอบเดียวกับคนก่อนหน้า').click();
-      await page.getByText('ใช้ศูนย์สอบเดียวกับคนก่อนหน้า').click();
+    if (index === 0) {
+      await page.locator('.competition-grade select').selectOption({ index: 1 });
+      await page.locator('.competition-center-field select').selectOption({ index: 1 });
+    } else {
+      await page.locator('.competition-card input[type=radio]').last().check();
+      await page.getByText('ใช้ข้อมูลเดียวกับคนก่อนหน้า').click();
       await expect(page.locator('.competition-center-field select')).not.toHaveValue('');
+      await expect(page.locator('.competition-grade select')).not.toHaveValue('');
     }
     if (index === 0) await nextApplicationStep(page);
   }
@@ -599,7 +601,7 @@ test('downloaded group template imports without address or center and keeps lead
     if (i) {
       await expect(tabs.nth(i)).toHaveAttribute('aria-pressed', 'true');
       await page.getByText('ใช้ที่อยู่เดียวกับคนก่อนหน้า').click();
-      await page.getByText('ใช้ศูนย์สอบเดียวกับคนก่อนหน้า').click();
+      for (const button of await page.getByText('ใช้ข้อมูลเดียวกับคนก่อนหน้า').all()) await button.click();
     } else {
       await page.locator('.competition-center-field select').selectOption({ index: 1 });
     }
@@ -624,6 +626,7 @@ test('downloaded group template imports without address or center and keeps lead
   await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
   await expect(page.locator('.school-breakdown-row')).toHaveCount(3);
   const total = await page.locator('.payment-total-grand strong').innerText();
+  await expectOversizedSlipError(page);
   const submit = page.getByRole('button', { name: 'ส่งใบสมัคร 3 คน', exact: true });
   await submit.click();
   await expect(page.locator('.registration-slip input')).toBeFocused();
@@ -668,6 +671,11 @@ for (const source of ['self', 'school']) {
       await cards.first().locator('.competition-select input').check();
       for (const card of await cards.all()) await expect(card).not.toHaveCSS('border-top-color', 'rgb(220, 38, 38)');
     }
+    const email = page.getByLabel('Email / อีเมล');
+    await email.fill('aomm@gnail.fsd');
+    await expect(email).toHaveAttribute('aria-invalid', 'true');
+    await email.fill('aomm@gmail.com');
+    await expect(email).not.toHaveAttribute('aria-invalid', 'true');
     await first.fill('John123');
     await expect(first).toHaveAccessibleDescription('กรุณากรอกชื่อเป็นภาษาอังกฤษเท่านั้น');
     await first.fill('Anne-Marie');

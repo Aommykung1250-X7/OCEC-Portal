@@ -1,3 +1,4 @@
+import { isRegistrationEmail } from "../shared/registrationEmail.js";
 import { isCivilDate } from "./examUtils.js";
 import { registrationIdentity } from "../shared/registrationIdentity.js";
 import { getBangkokTodayISO } from "../shared/roundLifecycle.js";
@@ -443,7 +444,7 @@ function parseSingleSheetWorkbook(rows, catalogs) {
     requiredKeys.forEach((key) => {
       if (!get(key)) issues.push({ sheet: "Registration", row: rowNumber, field: fields[key], message: "จำเป็นต้องกรอกข้อมูล" });
     });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(get("email"))) issues.push({ sheet: "Registration", row: rowNumber, field: fields.email, message: "รูปแบบอีเมลไม่ถูกต้อง" });
+    if (!isRegistrationEmail(get("email"))) issues.push({ sheet: "Registration", row: rowNumber, field: fields.email, message: "รูปแบบอีเมลไม่ถูกต้อง" });
     const phone = get("phone").replace(/[\s()-]/g, "");
     if (!REGISTRATION_PHONE_PATTERN.test(phone)) issues.push({ sheet: "Registration", row: rowNumber, field: fields.phone, message: REGISTRATION_PHONE_ERROR });
     if (get("dateOfBirth") && (!isCivilDate(get("dateOfBirth")) || get("dateOfBirth") > getBangkokTodayISO())) issues.push({ sheet: "Registration", row: rowNumber, field: fields.dateOfBirth, message: "ใช้รูปแบบ YYYY-MM-DD" });
@@ -451,7 +452,7 @@ function parseSingleSheetWorkbook(rows, catalogs) {
 
     const hasOnline = selected.some((item) => item.format === "Online");
     selected.filter((item) => item.format === "Online").forEach((item) => {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.examEmail)) issues.push({ sheet: "Registration", row: rowNumber, field: item.examEmailHeader || fields.examEmail, message: item.examEmail ? "รูปแบบอีเมลสำหรับเข้าสอบไม่ถูกต้อง" : "จำเป็นต้องกรอกเมื่อเลือก Online Exam" });
+      if (!isRegistrationEmail(item.examEmail)) issues.push({ sheet: "Registration", row: rowNumber, field: item.examEmailHeader || fields.examEmail, message: item.examEmail ? "รูปแบบอีเมลสำหรับเข้าสอบไม่ถูกต้อง" : "จำเป็นต้องกรอกเมื่อเลือก Online Exam" });
     });
 
     if (get("examEmail") && !hasOnline) pushIssue(fields.examEmail, "มีอีเมลสอบแต่ไม่ได้เลือกรูปแบบ Online");
@@ -533,7 +534,7 @@ function parseLegacyWorkbook(workbook, catalogs) {
     const examEmail = text(row["EXAM EMAIL"]) || text(applicantRow["EXAM EMAIL"]);
     if (!/^(online( exam)?|paper(-based)?|on-?site)$/i.test(formatValue)) issue("EXAM FORMAT", "รูปแบบสอบไม่ถูกต้อง");
     if (format === "Online" && rawCenter && rawCenter !== ONLINE_CENTER_CODE) issue("CENTER CODE", "ศูนย์สอบขัดกับรูปแบบ Online");
-    if (format === "Online" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(examEmail)) issue("EXAM EMAIL", "กรุณาตรวจอีเมลสอบออนไลน์");
+    if (format === "Online" && !isRegistrationEmail(examEmail)) issue("EXAM EMAIL", "กรุณาตรวจอีเมลสอบออนไลน์");
     if (format === "Paper-Based" && text(row["EXAM EMAIL"])) issue("EXAM EMAIL", "อีเมลสอบขัดกับรูปแบบ Paper-Based");
     const centerCode = format === "Online" ? ONLINE_CENTER_CODE : rawCenter;
     const center = (catalogs.centerCatalog || []).find((item) => item.code === centerCode && item.active !== false);
@@ -563,6 +564,7 @@ function parseLegacyWorkbook(workbook, catalogs) {
   const applicants = indexedApplicants.map(({ row, index }) => {
     const applicantId = text(row["APPLICANT ROW ID"]);
     const selected = selectionsByApplicant.get(applicantId) || [];
+    if (!isRegistrationEmail(text(row.EMAIL))) issues.push({ sheet: "Applicants", row: index + 2, field: "EMAIL", message: "รูปแบบอีเมลไม่ถูกต้อง" });
     const schoolValue = text(row["SCHOOL NAME"]);
     const school = FORM_SCHOOLS.includes(schoolValue) ? schoolValue : "Other";
     if (text(row["EXAM EMAIL"]) && !selected.some(item => item.format === "Online")) issues.push({ sheet: "Applicants", row: index + 2, field: "EXAM EMAIL", message: "มีอีเมลสอบแต่ไม่ได้เลือกรูปแบบ Online" });

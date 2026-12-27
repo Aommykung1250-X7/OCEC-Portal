@@ -68,3 +68,11 @@ export async function selectSchool(page) {
   await page.getByRole('option', { name: 'Bangkok Patana School', exact: true }).click();
   await expect(input).toHaveValue('Bangkok Patana School');
 }
+
+export async function expectOversizedSlipError(page) {
+  const input = page.locator('.registration-slip input');
+  await input.setInputFiles({ name: 'large.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
+  const message = 'ไฟล์มีขนาดใหญ่เกินไป กรุณาใช้ไฟล์ขนาดไม่เกิน 10 MB';
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(input).toHaveAccessibleDescription(message);
+}

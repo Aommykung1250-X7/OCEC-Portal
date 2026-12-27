@@ -13,6 +13,14 @@ export function getSlipMimeType(file) {
   return "";
 }
 
+export function validateSlipFile(file) {
+  if (file.size > 10 * 1024 * 1024) {
+    return { error: "ไฟล์มีขนาดใหญ่เกินไป กรุณาใช้ไฟล์ขนาดไม่เกิน 10 MB" };
+  }
+  const mimeType = getSlipMimeType(file);
+  return mimeType ? { mimeType } : { error: "รองรับไฟล์ JPG, PNG หรือ PDF เท่านั้น" };
+}
+
 export function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
