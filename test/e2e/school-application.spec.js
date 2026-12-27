@@ -534,10 +534,10 @@ for (const width of [320, 390, 1280]) {
     });
     await page.keyboard.press('Escape');
 
-    // Keyboard selection via native select typeahead.
+    // Select explicitly because native typeahead differs by browser and OS.
     await center.focus();
     await expect(center).toBeFocused();
-    await page.keyboard.type('Onsite : Bangkok');
+    await center.selectOption('Onsite : Bangkok');
     await expect(center).toHaveValue('Onsite : Bangkok');
 
     // Direct / mouse selection changes to another center and persists after re-render.
