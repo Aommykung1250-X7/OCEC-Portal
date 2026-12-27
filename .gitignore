@@ -7,3 +7,18 @@ playwright-report/
 .env
 .env.*
 !.env.example
+
+# Delivery cleanup: internal artifacts, evidence and docs delivered separately
+output/
+outputs/
+deliverables/
+tasks/
+.superpowers/
+~$*
+AGENTS.md
+data.md
+docs/superpowers/
+docs/design/
+docs/enterprise-code-review.md
+docs/backend/implementation-plan.md
+docs/group-registration-handoff.md

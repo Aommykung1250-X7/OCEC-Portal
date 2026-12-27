@@ -1,4 +1,5 @@
 import { isCivilDate } from "./examUtils.js";
+import { registrationIdentity } from "../shared/registrationIdentity.js";
 import { getBangkokTodayISO } from "../shared/roundLifecycle.js";
 import { englishNameErrors } from "../shared/englishNames.js";
 import { FORM_SCHOOLS } from "./schoolCatalog.js";
@@ -310,6 +311,29 @@ function recordsFromSingleSheet(rows) {
   return { headers, headerColumns, headerColByName, displayHeaders, records, headerIndex, issues: [] };
 }
 
+function checkDuplicateRegistrations(applicants, rowNumbers, sheet, issues) {
+  // Each workbook targets one year and round type, with one selection per competition.
+  const firstRows = new Map();
+  applicants.forEach((applicant, index) => {
+    const schoolName = applicant.schoolName === "Other" ? applicant.certificateSchoolName : applicant.schoolName;
+    if (!applicant.firstName || !applicant.lastName || !schoolName || !isCivilDate(applicant.dateOfBirth)) return;
+    const row = rowNumbers[index];
+    const identity = {
+      firstNameEn: applicant.firstName, lastNameEn: applicant.lastName, middleNameEn: applicant.middleName,
+      dateOfBirth: applicant.dateOfBirth, schoolName,
+    };
+    for (const competition of applicant.competitionIds) {
+      const key = registrationIdentity(identity, competition);
+      const firstRow = firstRows.get(key);
+      if (firstRow) {
+        issues.push({ sheet, row, field: competition.toUpperCase(), message: `ผู้สมัครและรายการสอบซ้ำกับแถวที่ ${firstRow} กรุณาตรวจสอบข้อมูล` });
+      } else {
+        firstRows.set(key, row);
+      }
+    }
+  });
+}
+
 function parseSingleSheetWorkbook(rows, catalogs) {
   const issues = [];
   const sheet = recordsFromSingleSheet(rows);
@@ -454,6 +478,7 @@ function parseSingleSheetWorkbook(rows, catalogs) {
     };
   });
 
+  checkDuplicateRegistrations(applicants, applicantRows.map(({ rowNumber }) => rowNumber), "Registration", issues);
   for (const issue of issues) issue.field = sheet.displayHeaders.get(issue.field) || issue.field;
   return { applicants, consent: false, issues };
 }
@@ -534,7 +559,8 @@ function parseLegacyWorkbook(workbook, catalogs) {
     seenByApplicant.get(applicantId).add(paper.id);
     papersByApplicant.set(applicantId, [...(papersByApplicant.get(applicantId) || []), paper]);
   });
-  const applicants = applicantsResult.records.filter((row) => text(row["APPLICANT ROW ID"])).map((row, index) => {
+  const indexedApplicants = applicantsResult.records.map((row, index) => ({ row, index })).filter(({ row }) => text(row["APPLICANT ROW ID"]));
+  const applicants = indexedApplicants.map(({ row, index }) => {
     const applicantId = text(row["APPLICANT ROW ID"]);
     const selected = selectionsByApplicant.get(applicantId) || [];
     const schoolValue = text(row["SCHOOL NAME"]);
@@ -559,6 +585,7 @@ function parseLegacyWorkbook(workbook, catalogs) {
       competitionIds: selected.map((item) => item.competition.id), formats: Object.fromEntries(selected.map((item) => [item.competition.id, item.format])), centersByCompetition: Object.fromEntries(selected.map((item) => [item.competition.id, item.format === "Online" ? "" : item.center?.name || ""])), grades: Object.fromEntries(selected.map((item) => [item.competition.id, item.grade])), pastPaperIds: (papersByApplicant.get(applicantId) || []).map((item) => item.id),
     };
   });
+  checkDuplicateRegistrations(applicants, indexedApplicants.map(({ index }) => index + 2), "Applicants", issues);
   return { applicants, consent: legacyConsent(workbook), issues };
 }
 

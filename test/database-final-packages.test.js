@@ -166,7 +166,7 @@ else {
   });
   test('submission request can carry a near-limit photo and slip together',async()=>{
     const f=await fixture();
-    const bytes=Buffer.alloc(10*1024*1024);png.subarray(0,8).copy(bytes);
+    const bytes=Buffer.alloc(10*1024*1024);png.copy(bytes);
     const large={...photo,dataBase64:bytes.toString('base64')};
     const response=await app.inject({method:'POST',url:'/api/applications/submit',headers:{cookie:ownerCookie},payload:{...f.candidate,slip:large,certificatePhoto:large}});
     assert.equal(response.statusCode,201,response.body);

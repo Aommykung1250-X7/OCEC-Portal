@@ -253,6 +253,7 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await expect(page.locator('.toast')).toContainText('บันทึกการแก้ไขแล้ว');
 
     // Re-verify to prove the saved change persisted in PostgreSQL
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.getByRole('navigation', { name: 'เมนูหลักมือถือ' }).getByRole('button', { name: 'แก้ไขใบสมัคร' }).click();
     await page.getByRole('button', { name: 'ค้นหาด้วยชื่อผู้สมัคร', exact: true }).click();
     await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(approvedFixture.name);

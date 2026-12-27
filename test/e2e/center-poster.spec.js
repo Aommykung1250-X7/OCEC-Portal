@@ -80,53 +80,57 @@ test('admin can replace the poster, see its catalog version, and restore the def
 
 test('admin can manage the shared poster separately from center catalog saves', async ({ page }) => {
   await signIn(page, 'admin', '/portal-admin/form-options');
-  const centers = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
-  await centers.locator('summary').click();
-  const settings = centers.locator('.center-poster-settings');
-  await expect(settings).toBeVisible();
-  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
+  try {
+    const centers = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
+    await centers.locator('summary').click();
+    const settings = centers.locator('.center-poster-settings');
+    await expect(settings).toBeVisible();
+    await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
 
-  let catalogWrites = 0;
-  page.on('request', (request) => {
-    if (request.url().endsWith('/api/admin/catalog/options') && request.method() === 'PUT') catalogWrites += 1;
-  });
-  await settings.locator('input[type="file"]').setInputFiles({ name: 'new-poster.jpg', mimeType: 'image/jpeg', buffer: testPoster });
-  await expect(settings.getByRole('status')).toContainText('บันทึกแผนที่ศูนย์สอบแล้ว');
-  await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
-  await expect.poll(() => catalogWrites).toBe(0);
+    let catalogWrites = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/admin/catalog/options') && request.method() === 'PUT') catalogWrites += 1;
+    });
+    await settings.locator('input[type="file"]').setInputFiles({ name: 'new-poster.jpg', mimeType: 'image/jpeg', buffer: testPoster });
+    await expect(settings.getByRole('status')).toContainText('บันทึกแผนที่ศูนย์สอบแล้ว');
+    await expect(settings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+    await expect.poll(() => catalogWrites).toBe(0);
 
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/apply');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await selectApplicationSource(page);
-  await fillApplicationStudent(page);
-  await nextApplicationStep(page);
-  await page.locator('.competition-card').first().getByRole('checkbox').check();
-  await expect(page.locator('.center-poster-preview > div > img')).toHaveAttribute('src', /\/api\/center-poster\?v=/);
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/portal-admin/form-options');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await expect(page.getByRole('heading', { name: 'ข้อมูลตัวเลือกในแบบฟอร์ม' })).toBeVisible();
+    await page.evaluate(() => {
+      window.history.pushState(null, '', '/apply');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await selectApplicationSource(page);
+    await fillApplicationStudent(page);
+    await nextApplicationStep(page);
+    await page.locator('.competition-card').first().getByRole('checkbox').check();
+    await expect(page.locator('.center-poster-preview > div > img')).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+    await page.evaluate(() => {
+      window.history.pushState(null, '', '/portal-admin/form-options');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.getByRole('heading', { name: 'ข้อมูลตัวเลือกในแบบฟอร์ม' })).toBeVisible();
 
-  await page.reload();
-  const reloadedCenters = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
-  await reloadedCenters.locator('summary').click();
-  const reloadedSettings = reloadedCenters.locator('.center-poster-settings');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+    await page.reload();
+    const reloadedCenters = page.locator('.admin-form-option-accordion').filter({ has: page.locator('summary', { hasText: 'ศูนย์สอบกลาง' }) });
+    await reloadedCenters.locator('summary').click();
+    const reloadedSettings = reloadedCenters.locator('.center-poster-settings');
+    await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
 
-  await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'unsupported.gif', mimeType: 'image/gif', buffer: testPoster });
-  await expect(reloadedSettings.getByRole('alert')).toContainText('รองรับไฟล์ PNG, JPG และ WebP เท่านั้น');
-  await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'too-large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
-  await expect(reloadedSettings.getByRole('alert')).toContainText('ขนาดไฟล์ต้องไม่เกิน 5 MB');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
+    await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'unsupported.gif', mimeType: 'image/gif', buffer: testPoster });
+    await expect(reloadedSettings.getByRole('alert')).toContainText('รองรับไฟล์ PNG, JPG และ WebP เท่านั้น');
+    await reloadedSettings.locator('input[type="file"]').setInputFiles({ name: 'too-large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+    await expect(reloadedSettings.getByRole('alert')).toContainText('ขนาดไฟล์ต้องไม่เกิน 5 MB');
+    await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', /\/api\/center-poster\?v=/);
 
-  const reset = page.waitForResponse((response) => response.url().endsWith('/api/admin/center-poster') && response.request().method() === 'DELETE' && response.ok());
-  await reloadedSettings.getByRole('button', { name: 'คืนค่าแผนที่เริ่มต้น' }).click();
-  await reset;
-  await expect(reloadedSettings.getByRole('status')).toContainText('คืนค่าเป็นแผนที่เริ่มต้นแล้ว');
-  await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
+    const reset = page.waitForResponse((response) => response.url().endsWith('/api/admin/center-poster') && response.request().method() === 'DELETE' && response.ok());
+    await reloadedSettings.getByRole('button', { name: 'คืนค่าแผนที่เริ่มต้น' }).click();
+    await reset;
+    await expect(reloadedSettings.getByRole('status')).toContainText('คืนค่าเป็นแผนที่เริ่มต้นแล้ว');
+    await expect(reloadedSettings.getByRole('img', { name: 'แผนที่ศูนย์สอบ Paper-Based ทั่วประเทศไทย' })).toHaveAttribute('src', '/paper-based-centers-poster.png');
+  } finally {
+    await page.request.delete('/api/admin/center-poster');
+  }
 });
 
 test('individual application shows one poster before selected Paper-Based center selectors', async ({ page }) => {

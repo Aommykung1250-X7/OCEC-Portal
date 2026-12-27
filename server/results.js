@@ -113,7 +113,7 @@ export async function importResultRows(examRoundId, fileName, inputRows, adminId
     grade: clean(row.grade, 120),
     school: clean(row.schoolName ?? row.school, 255),
     candidate: clean(row.candidateName ?? row.candidate, 255),
-    award: clean(row.award, 80),
+    award: clean(row.award, 80).toUpperCase(),
   }));
   if (rows.some((row) => !row.candidateNo || !row.grade || !row.school || !row.candidate || !row.award)) throw fail('ทุกแถวต้องมีข้อมูล CANDIDATE NO, GRADE, SCHOOL NAME, CANDIDATE NAME และ AWARD');
   return transaction(async (client) => {

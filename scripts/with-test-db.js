@@ -26,7 +26,8 @@ export function validateTestDatabaseAdminUrl(value) {
 
 export function isolatedTestEnvironment(databaseUrl) {
   const env = { ...process.env };
-  const webPort = Number(process.env.E2E_WEB_PORT || 5173);
+  const staged = process.env.PORTAL_STAGED_UPLOADS_ENABLED === 'true';
+  const webPort = Number(process.env.E2E_WEB_PORT || (staged ? 5183 : 5173));
   for (const key of removedEnvironment) delete env[key];
   Object.assign(env, {
     NODE_ENV: 'test', DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl,

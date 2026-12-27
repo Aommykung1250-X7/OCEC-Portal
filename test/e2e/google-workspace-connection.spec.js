@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test';
-import {approveApplicationFixture,createReviewFixture,closeFixtures} from './fixtures.js';
+import {
+  approveApplicationFixture,
+  closeFixtures,
+  createReviewFixture,
+  restoreGoogleWorkspaceConnection,
+  snapshotGoogleWorkspaceConnection,
+} from './fixtures.js';
+
+let workspaceSnapshot;
+
+test.beforeEach(async () => {
+  workspaceSnapshot = await snapshotGoogleWorkspaceConnection();
+});
+
+test.afterEach(async () => {
+  await restoreGoogleWorkspaceConnection(workspaceSnapshot);
+  workspaceSnapshot = null;
+});
+
 test.afterAll(closeFixtures);
 
 test('admin can cancel or confirm a Google Workspace disconnect and reconnect', async ({ page }) => {

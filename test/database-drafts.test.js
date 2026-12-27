@@ -1,3 +1,4 @@
+import { pngBytes } from './uploadFixtures.js';
 import { nameFixture } from './nameFixture.js';
 import { APPLICATION_HEADERS } from '../server/applicationSheetLayout.js';
 import assert from 'node:assert/strict';
@@ -816,6 +817,16 @@ if (!testUrl) {
     assert.equal(result.rows[0].payment_id, null);
   });
 
+  test('UAT-076 rejects impossible and future birthdays before persisting a student', async () => {
+    const input = candidate('InvalidBirthday');
+    for (const dateOfBirth of ['2025-02-29', '2099-02-01']) {
+      input.applicant.dateOfBirth = dateOfBirth;
+      await assert.rejects(createIndividualDraft(input, ownerId), { statusCode: 400, message: /วันเกิด/ });
+    }
+    const stored = await getPool().query('SELECT 1 FROM applicants WHERE contact_email=$1', [input.applicant.contactEmail]);
+    assert.equal(stored.rowCount, 0);
+  });
+
   test('same applicant and exam round cannot create a duplicate draft', async () => {
     const input = candidate('Duplicate');
     const first = await createIndividualDraft(input, ownerId);
@@ -1077,6 +1088,21 @@ if (!testUrl) {
     assert.ok(statuses.rows.every((row) => row.status === 'slip_issue'));
   });
 
+  test('UAT-115/125 rejects duplicate students in one school transaction without leaving partial rows', async () => {
+    const student = candidate('RepeatedMember');
+    student.pastPaperIds = [];
+    await assert.rejects(createSchoolDraft({
+      schoolName: 'Test School', source: 'excel', applicants: [student, student],
+    }, ownerId, `coordinator-${runId}@example.test`), (error) => {
+      assert.equal(error.statusCode, 409);
+      assert.match(error.message, /คนที่ 2 มีรายการสอบซ้ำกับคนที่ 1/);
+      assert.equal(error.existingApplicationId, undefined);
+      return true;
+    });
+    const saved = await getPool().query('SELECT 1 FROM applicants WHERE contact_email=$1', [student.applicant.contactEmail]);
+    assert.equal(saved.rowCount, 0);
+  });
+
   test('invalid school batch rolls back previously inserted applicants and batch', async () => {
     const valid = candidate('RollbackA');
     const wrongSchool = candidate('RollbackB');
@@ -1190,7 +1216,7 @@ if (!testUrl) {
 
   test('Heat photo upload checks signature, ownership, approval and edit deadline before Drive', async () => {
     const draft = await createIndividualDraft(candidate('Photo'), ownerId);
-    const photo = { fileName: 'portrait.png', mimeType: 'image/png', dataBase64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]).toString('base64') };
+    const photo = { fileName: 'portrait.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') };
     await assert.rejects(uploadCertificatePhoto(draft.id, { ...photo, dataBase64: Buffer.from('not a PNG').toString('base64') }, ownerId, ''), (error) => error.statusCode === 400);
     await assert.rejects(uploadCertificatePhoto(draft.id, photo, adminId, ''), (error) => error.statusCode === 403);
     await assert.rejects(uploadCertificatePhoto(draft.id, photo, ownerId, ''), (error) => error.statusCode === 409);

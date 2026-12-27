@@ -21,7 +21,7 @@ async function mockHomepageExamYears(page) {
         centerIds: ['test-center'], prices: { paperBased: 755, onlineExam: 655 },
       },
       { id: 'hkimo-final-title-test', competitionId: 'hkimo', roundType: 'FINAL', year: '2027' },
-      { id: 'bbb-final-x-title-test', competitionId: 'bbb', roundType: 'FINAL_X', year: '2027' },
+      { id: 'bbb-final-x-title-test', competitionId: 'bbb', roundType: 'FINAL_X', year: '2027', finalManuallyClosed: true, closeDate: '2027-01-30' },
       { id: 'hkiso-heat-previous-year', competitionId: 'hkiso', roundType: 'HEAT', year: '2569' },
     ] } });
   });
@@ -46,7 +46,10 @@ test('homepage card titles show the configured round and years sort chronologica
   const heatCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'TIMO HEAT 2027' });
   const finalCard = page.locator('#open-exams .home-round-card').filter({ hasText: 'HKIMO FINAL 2027' });
   await expect(heatCard.locator('.home-round-badge')).toHaveText('เปิดรับสมัคร');
-  await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิด');
+  await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิดรับสมัคร');
+  const manuallyClosed = page.locator('#open-exams .home-round-card').filter({ hasText: 'BBB FINAL X 2027' });
+  await expect(manuallyClosed.locator('.home-round-badge')).toHaveText('ปิดรับสมัคร');
+  await expect(manuallyClosed.getByRole('button')).toHaveCount(0);
   await expect(heatCard.locator('.home-round-registration-dates')).toHaveText('23 ม.ค. 2027 - 30 ม.ค. 2027');
   await expect(heatCard.locator('.home-round-date-row')).toContainText('วันสอบ 7 ก.พ. 2027');
   await expect(finalCard.locator('.home-round-registration')).toHaveCount(0);
@@ -186,7 +189,7 @@ test('homepage with no open rounds still lists competitions and offers status lo
   await page.goto('/');
   const rounds = page.locator('#open-exams');
   await expect(rounds.locator('.home-round-card').first()).toBeVisible();
-  await expect(rounds.locator('.home-round-badge').first()).toHaveText('ยังไม่เปิด');
+  await expect(rounds.locator('.home-round-badge').first()).toHaveText('ยังไม่เปิดรับสมัคร');
   const openFilter = rounds.getByRole('button', { name: 'เฉพาะรอบที่เปิดรับ' });
   await openFilter.click();
   await expect(rounds.getByRole('heading', { name: 'ขณะนี้ยังไม่มีรอบสอบที่เปิดรับสมัคร' })).toBeVisible();

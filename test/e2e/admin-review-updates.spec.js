@@ -23,7 +23,10 @@ test.afterEach(async () => {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
-    await db.query(`UPDATE exam_rounds SET active=false,close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date-1
+    await db.query(`UPDATE applications a
+      SET deleted_at=COALESCE(a.deleted_at, now()), delete_reason=COALESCE(a.delete_reason, 'e2e_cleanup')
+      WHERE EXISTS (SELECT 1 FROM application_items ai WHERE ai.application_id=a.id AND ai.exam_round_id=$1)`, [openRoundId]);
+    await db.query(`UPDATE exam_rounds SET active=false, is_open=false, final_manually_closed=true, close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date-1
       WHERE id=$1`, [openRoundId]);
   } finally {
     openRoundId = undefined;

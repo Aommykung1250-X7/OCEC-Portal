@@ -1,3 +1,4 @@
+import { reviewPdf } from './uploadFixtures.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -12,7 +13,7 @@ import { cleanupStagedUploads, consumeStagedFile, prepareStagedFile, registerSta
 
 const testUrl = process.env.TEST_DATABASE_URL;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
-const pdf = Buffer.from('%PDF-1.7\nexample staging content\n%%EOF');
+const pdf = reviewPdf();
 
 if (!testUrl) {
   test('staged upload tests require a disposable local PostgreSQL database', { skip: 'Use TEST_DATABASE_URL' }, () => {});
@@ -104,7 +105,7 @@ if (!testUrl) {
       prepareStagedFile({ uploadId: signed.id, ownerId: owner.id, kind: 'slip' }),
       { code: 'STAGED_UPLOAD_MISSING' },
     );
-    const fakePdf = Buffer.from('not a PDF');
+    const fakePdf = Buffer.from('%PDF-1.7\ncorrupt staging content\n%%EOF');
     const fakeId = await stage({ bytes: fakePdf });
     await assert.rejects(
       prepareStagedFile({ uploadId: fakeId, ownerId: owner.id, kind: 'slip' }),

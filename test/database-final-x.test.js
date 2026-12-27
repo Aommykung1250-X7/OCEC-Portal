@@ -1,3 +1,4 @@
+import { pngBytes, jpgBytes } from './uploadFixtures.js';
 import { progressionMail } from '../server/progressionMail.js';
 import { resolveProgressionLink } from '../server/finalEligibility.js';
 import { nameFixture } from './nameFixture.js';
@@ -101,9 +102,9 @@ if (!process.env.TEST_DATABASE_URL) {
     const folders = [];
     const uploads = [];
     try {
-      const finalPhoto={fileName:'photo.jpg',mimeType:'image/jpeg',dataBase64:Buffer.from([255,216,255,0,1,2,3]).toString('base64')};
+      const finalPhoto={fileName:'photo.jpg',mimeType:'image/jpeg',dataBase64:jpgBytes.toString('base64')};
       const finalCandidate={...candidate,items:candidate.items.map(item=>({...item,packageCode:'onsite_ceremony',shirtSize:'M',guests:[]})),certificatePhoto:finalPhoto};
-      await assert.rejects(submitIndividualApplication({ ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64') } }, other, token), (error) => error.statusCode === 503 && error.message.includes('Google Workspace'));
+      await assert.rejects(submitIndividualApplication({ ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') } }, other, token), (error) => error.statusCode === 503 && error.message.includes('Google Workspace'));
       assert.equal((await db.query("SELECT claimed_application_id FROM final_invitations WHERE final_exam_round_id='test-bbb-x' AND heat_application_item_id=$1", [sourceItem])).rows[0].claimed_application_id, null);
       await installMockGoogleWorkspace();
       const mockFetch = globalThis.fetch;
@@ -113,13 +114,13 @@ if (!process.env.TEST_DATABASE_URL) {
         if (target.pathname === '/upload/drive/v3/files') uploads.push(options.body);
         return mockFetch(url, options);
       };
-      const submission = { ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]).toString('base64') } };
+      const submission = { ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') } };
       const submitted = await submitIndividualApplication(submission, other, token);
       assert.equal((await db.query("SELECT claimed_application_id FROM final_invitations WHERE final_exam_round_id='test-bbb-x' AND heat_application_item_id=$1", [sourceItem])).rows[0].claimed_application_id, submitted.id);
       await assert.rejects(submitIndividualApplication(submission, other, token), (error) => [403,409].includes(error.statusCode));
       folders.length = 0;
       uploads.length = 0;
-      const image = Buffer.from([255,216,255,0,1,2,3]);
+      const image = jpgBytes;
       await db.query("UPDATE exam_rounds SET edit_close_date=current_date+2 WHERE id IN (SELECT exam_round_id FROM application_items WHERE application_id=$1)",[source.id]);
       const uploaded = await uploadCertificatePhoto(source.id, { fileName: 'photo.jpg', mimeType: 'image/jpeg', dataBase64: image.toString('base64') }, user, 'final-x@example.test');
       assert.equal(uploaded.photo.itemCount, 2);

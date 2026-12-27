@@ -130,7 +130,7 @@ export function HomeQuickActions({ applicationsSummary }) {
 
 function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
   const isOpen = Boolean(exam?.isOpen);
-  const isClosed = !isOpen && Boolean(exam?.closeDate && today > exam.closeDate);
+  const isClosed = exam?.finalManuallyClosed || exam?.lifecycle?.status === "closed" || (exam?.closeDate && today > exam.closeDate);
   const roundType = exam ? getExamRoundType(exam) : "HEAT";
   const meta = getCompetitionDisplayMeta(exam, competition);
   const shortExamDate = formatShortThaiDate(exam?.examDate);
@@ -140,7 +140,7 @@ function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
     ? `${shortOpenDate} - ${shortCloseDate}`
     : shortOpenDate || shortCloseDate;
   const registrationLabel = shortOpenDate && shortCloseDate ? "ช่วงรับสมัคร" : shortOpenDate ? "วันเปิดรับสมัคร" : "วันปิดรับสมัคร";
-  const badgeText = isOpen ? "เปิดรับสมัคร" : isClosed ? "ปิดรับสมัคร" : "ยังไม่เปิด";
+  const badgeText = isOpen ? "เปิดรับสมัคร" : isClosed ? "ปิดรับสมัคร" : "ยังไม่เปิดรับสมัคร";
   const isFinal = roundType === "FINAL" || roundType === "FINAL_X";
 
   return (

@@ -1,21 +1,22 @@
 import { expect, test } from '@playwright/test';
 import { getBangkokTodayISO } from '../../shared/roundLifecycle.js';
-import { clearMockHeatRegistrationDrafts, closeFixtures } from './fixtures.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
 import { fillApplicationStudent, nextApplicationStep, selectApplicationSource, selectCalendarDate } from './application-steps.js';
 
-test.afterAll(closeFixtures);
+let catalogSnapshot;
 
-test.afterEach(async ({ request }) => {
-  await request.get('/api/auth/google/start?returnTo=/&testPersona=admin');
-  const response = await request.get('/api/catalog');
-  const catalog = await response.json();
-  const heat = catalog.exams.find((exam) => exam.id === 'timo-heat-2027');
-  if (!heat?.isOpen) return;
-  const closed = await request.patch(`/api/admin/exams/${heat.id}`, {
-    data: { action: 'close_now', expectedRevision: catalog.revision },
-  });
-  await expect(closed).toBeOK();
+test.beforeEach(async () => {
+  await clearMockHeatRegistrationDrafts();
+  catalogSnapshot = await snapshotCatalogState();
 });
+
+test.afterEach(async () => {
+  await restoreCatalogState(catalogSnapshot);
+  catalogSnapshot = null;
+  await clearMockHeatRegistrationDrafts();
+});
+
+test.afterAll(closeFixtures);
 
 async function adminSignIn(page, path) {
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent(path)}&testPersona=admin`);

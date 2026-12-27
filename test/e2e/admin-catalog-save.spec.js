@@ -1,4 +1,18 @@
 import { expect, test } from '@playwright/test';
+import { closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
+
+let catalogSnapshot;
+
+test.beforeEach(async () => {
+  catalogSnapshot = await snapshotCatalogState();
+});
+
+test.afterEach(async () => {
+  await restoreCatalogState(catalogSnapshot);
+  catalogSnapshot = null;
+});
+
+test.afterAll(closeFixtures);
 
 async function roundsPage(page) {
   await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/exams')}&testPersona=admin`);

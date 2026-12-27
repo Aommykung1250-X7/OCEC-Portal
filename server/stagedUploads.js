@@ -1,3 +1,4 @@
+import { isReadableUpload, uploadErrorMessage } from './uploadIntegrity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { currentUser } from './auth.js';
@@ -19,7 +20,6 @@ const mimeTypes = {
   slip: new Set(['application/pdf', 'image/jpeg', 'image/png']),
   photo: new Set(['image/jpeg', 'image/png', 'image/webp']),
 };
-const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const waiting = [];
 const preparations = new Map();
 let activePreparations = 0;
@@ -87,16 +87,6 @@ async function mintGrant(body, actor) {
   return { id, ...signed };
 }
 
-function matchesFileType(buffer, mimeType) {
-  switch (mimeType) {
-    case 'application/pdf': return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
-    case 'image/jpeg': return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-    case 'image/png': return buffer.subarray(0, 8).equals(pngHeader);
-    case 'image/webp': return buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
-    default: return false;
-  }
-}
-
 async function withPreparationSlot(prepare) {
   if (activePreparations < preparationConcurrency) {
     activePreparations += 1;
@@ -161,9 +151,10 @@ async function verifyStagedFile(scope) {
     try {
       const loaded = await loadBucketObject(record.upload_key, record.byte_length);
       if (loaded.buffer.length !== record.byte_length || loaded.mimeType !== record.mime_type
-        || !matchesFileType(loaded.buffer, record.mime_type) || hash(loaded.buffer) !== record.sha256) {
+        || hash(loaded.buffer) !== record.sha256) {
         throw invalid('ข้อมูลไฟล์อัปโหลดไม่ตรงกับไฟล์ที่เลือก กรุณาอัปโหลดใหม่');
       }
+      if (!await isReadableUpload(loaded.buffer, record.mime_type)) throw invalid(uploadErrorMessage(record.kind));
       // A browser can still PUT to the incoming key until its signature expires.
       // The sealed key has no browser credential and contains only the exact bytes we checked.
       await writeBucketObject(record.object_key, loaded.buffer, record.mime_type);

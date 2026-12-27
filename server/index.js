@@ -764,9 +764,9 @@ export function buildApp({
     schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema, staged ? draftPhotoSchema : certificatePhotoSchema) },
   }, async (request, reply) => {
     const { snapshot } = request.body;
-    if (snapshot.certificatePhoto) parseCertificatePhoto(snapshot.certificatePhoto);
+    if (snapshot.certificatePhoto) await parseCertificatePhoto(snapshot.certificatePhoto);
     for (const applicant of snapshot.schoolBatch.applicants || []) {
-      if (applicant.certificatePhoto?.dataBase64) parseCertificatePhoto(applicant.certificatePhoto);
+      if (applicant.certificatePhoto?.dataBase64) await parseCertificatePhoto(applicant.certificatePhoto);
     }
     const draft = await saveRegistrationDraft(request.user.id, request.params.key, request.body);
     if (!draft) return reply.code(409).send({ error: 'ฉบับร่างหมดอายุหรือมีการแก้ไขจากแท็บอื่น กรุณาเปิดฟอร์มใหม่' });

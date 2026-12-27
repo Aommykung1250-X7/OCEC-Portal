@@ -1,9 +1,12 @@
+import { isReadableUpload, uploadErrorMessage } from './uploadIntegrity.js';
 import { checkEnglishNames } from "../shared/englishNames.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, openEditRoundOptions } from '../shared/competitionDisplay.js';
 import { loadPublicCatalog } from './catalog.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getPool, transaction } from './db.js';
+import { isCivilDate } from '../shared/civilDate.js';
+import { normalizeIdentityText as normalize, registrationIdentity } from '../shared/registrationIdentity.js';
 import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
 import { applicationEditWindow, assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
@@ -23,11 +26,7 @@ import { readBucketObject } from './objectBucket.js';
 import { submitWithReceipt } from './applicationSubmissionReceipts.js';
 import { expandAcademicYearValues, getEffectivePublicStatusYearValues } from './publicVisibility.js';
 
-const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-const duplicateKey = (applicant, roundId) => createHash('sha256').update([
-  normalize(applicant.firstNameEn), normalize(applicant.middleNameEn), normalize(applicant.lastNameEn),
-  applicant.dateOfBirth, normalize(applicant.schoolName), roundId,
-].join('\u001f')).digest('hex');
+const duplicateKey = (applicant, roundId) => createHash('sha256').update(registrationIdentity(applicant, roundId)).digest('hex');
 const money = (satang) => satang / 100;
 const hashToken = (value) => createHash('sha256').update(value).digest('hex');
 const EMAIL_FONT_FAMILY = "'Open Sans','Sarabun',Tahoma,Arial,sans-serif";
@@ -376,6 +375,8 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     [options.acceptedAt ?? null],
   );
   const today = dateOnly(todayResult.rows[0].today);
+  if (!isCivilDate(candidate.applicant.dateOfBirth)) throw invalid('วันเกิดไม่ถูกต้อง');
+  if (candidate.applicant.dateOfBirth > today) throw invalid('วันเกิดต้องไม่เกินวันที่ปัจจุบัน');
   for (const item of bookingItems) {
     const round = result.rows.find((row) => row.id === item.roundId && row.grade_id === item.gradeId && row.center_id === item.centerId);
     if (!round) throw invalid(`Exam round or grade unavailable: ${item.roundId}`);
@@ -678,6 +679,18 @@ export async function createIndividualDraft(candidate, ownerId, finalGrantToken 
 }
 
 async function insertGroup(client, batch, ownerId, coordinatorEmail, status) {
+  // A sibling row in this transaction cannot be opened as an existing application after rollback.
+  const firstMember = new Map();
+  for (const [index, candidate] of batch.applicants.entries()) {
+    for (const { roundId } of candidate.items) {
+      const key = duplicateKey(candidate.applicant, roundId);
+      const previous = firstMember.get(key);
+      if (previous !== undefined && previous !== index) {
+        throw invalid(`ผู้สมัครคนที่ ${index + 1} มีรายการสอบซ้ำกับคนที่ ${previous + 1} กรุณาตรวจสอบข้อมูล`, 409);
+      }
+      firstMember.set(key, index);
+    }
+  }
   const id = randomUUID();
   const code = id.slice(0, 8).toUpperCase();
   // Legacy clients still submit a shared school name. Never use it as a student's school.
@@ -705,7 +718,7 @@ export async function createSchoolDraft(batch, ownerId, coordinatorEmail) {
   catch (error) { throw await clarifyDuplicate(error, batch.applicants, ownerId); }
 }
 
-function parsePaymentSlip(slip) {
+async function parsePaymentSlip(slip) {
   if (!slip || typeof slip.dataBase64 !== 'string') throw invalid('A payment slip is required');
   const mimeType = String(slip.mimeType || '').toLowerCase();
   if (!['application/pdf', 'image/jpeg', 'image/png'].includes(mimeType)) throw invalid('Payment slip must be a PDF, JPG, or PNG file');
@@ -714,10 +727,7 @@ function parsePaymentSlip(slip) {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length % 4 !== 0) throw invalid('Payment slip data is invalid');
   const buffer = Buffer.from(encoded, 'base64');
   if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw invalid('Payment slip must be no larger than 10 MB');
-  const isPdf = mimeType === 'application/pdf' && buffer.subarray(0, 5).toString('ascii') === '%PDF-';
-  const isJpeg = mimeType === 'image/jpeg' && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-  const isPng = mimeType === 'image/png' && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  if (!isPdf && !isJpeg && !isPng) throw invalid('Payment slip file content does not match its file type');
+  if (!await isReadableUpload(buffer, mimeType)) throw invalid(uploadErrorMessage('slip'));
   return { buffer, fileName, mimeType, sha256: createHash('sha256').update(buffer).digest('hex') };
 }
 
@@ -1298,7 +1308,7 @@ async function assignNextHeatNumber(client, roundId, centerId) {
 
 /** Admin-only edit path. Applicant profile APIs intentionally keep their existing approval and deadline checks. */
 export async function updateAdminApplication(applicationId, input, adminUserId) {
-  const paymentSlip = input.paymentSlip ? parsePaymentSlip(input.paymentSlip) : null;
+  const paymentSlip = input.paymentSlip ? await parsePaymentSlip(input.paymentSlip) : null;
   let uploadedDriveFileId = '';
   const deletedPhotoDriveIds = [];
   try {
@@ -1743,7 +1753,7 @@ export async function updatePublicApplicationProfile(applicationId, input, ident
   return updateApplicationProfile(applicationId, input, { publicIdentity: identity });
 }
 
-export function parseCertificatePhoto(photo) {
+export async function parseCertificatePhoto(photo) {
   if (!photo || typeof photo.dataBase64 !== 'string') throw invalid('โปรดเลือกไฟล์ภาพก่อนอัปโหลด');
   const mimeType = String(photo.mimeType || '').toLowerCase();
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw invalid('ไฟล์ภาพเกียรติบัตรต้องเป็น JPG, PNG หรือ WebP');
@@ -1751,10 +1761,7 @@ export function parseCertificatePhoto(photo) {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length % 4 !== 0) throw invalid('ข้อมูลไฟล์ภาพไม่ถูกต้อง');
   const buffer = Buffer.from(encoded, 'base64');
   if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw invalid('รูปภาพต้องมีขนาดไม่เกิน 10 MB');
-  const valid = mimeType === 'image/jpeg' ? buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
-    : mimeType === 'image/png' ? buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-      : buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
-  if (!valid) throw invalid('ชนิดไฟล์ไม่ตรงกับข้อมูลภาพ');
+  if (!await isReadableUpload(buffer, mimeType)) throw invalid(uploadErrorMessage('photo'));
   const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : 'webp';
   const baseName = String(photo.fileName || 'certificate-photo').replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').normalize('NFKC').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 120) || 'certificate-photo';
   return { buffer, mimeType, extension, fileName: `${baseName}.${extension}`, sha256: createHash('sha256').update(buffer).digest('hex') };
@@ -1834,7 +1841,7 @@ async function uploadInitialCertificatePhoto(client, applicationId, photo, userI
 }
 
 export async function uploadCertificatePhoto(applicationId, photoInput, userId, userEmail, isAdmin = false) {
-  const photo = parseCertificatePhoto(photoInput);
+  const photo = await parseCertificatePhoto(photoInput);
   const { application, items } = await getPhotoUploadContext(applicationId, userId, userEmail, isAdmin);
   const uploads = [];
   try {

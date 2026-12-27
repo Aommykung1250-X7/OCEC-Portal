@@ -1,3 +1,4 @@
+import { reviewPdf } from '../uploadFixtures.js';
 import { nameFixture } from '../nameFixture.js';
 import pg from 'pg';
 import { randomBytes } from 'node:crypto';
@@ -195,18 +196,302 @@ export async function replacementTokenFor(email) {
   return new URL(link).searchParams.get('token');
 }
 
-// Two actual pages with a dark rectangle, so a blank canvas cannot pass.
-function reviewPdf() {
-  const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> /Contents 5 0 R >>';
-  const content = '0 g 20 20 160 260 re f';
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>', page, page,
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`];
-  let pdf = '%PDF-1.4\n';
-  let table = 'xref\n0 6\n0000000000 65535 f \n';
-  objects.forEach((value, index) => {
-    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
-    pdf += `${index + 1} 0 obj\n${value}\nendobj\n`;
-  });
-  return Buffer.from(pdf + table + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF\n');
+export async function snapshotCatalogState() {
+  const client = await pool.connect();
+  try {
+    const [
+      competitions,
+      examCenters,
+      examRounds,
+      examRoundGrades,
+      examRoundCenters,
+      paymentAccounts,
+      pastPapers,
+      pastPaperSaleSettings,
+      pastPaperSaleItems,
+      publicVisibility,
+    ] = await Promise.all([
+      client.query('SELECT id, short_name, name, subject, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids FROM competitions ORDER BY id'),
+      client.query('SELECT id, code, name, active FROM exam_centers ORDER BY id'),
+      client.query(`SELECT id, competition_id, title, year, round_type,
+        open_date::text AS open_date, close_date::text AS close_date, edit_close_date::text AS edit_close_date,
+        exam_date::text AS exam_date, exam_start_time::text AS exam_start_time, exam_end_time::text AS exam_end_time,
+        is_open, accent, paper_price_satang, online_price_satang, description, active,
+        final_confirm_close_date::text AS final_confirm_close_date, final_manually_closed, logo_data_url,
+        final_package_prices, final_guest_price_satang, schedule_confirmed, manual_open_override,
+        venue_name, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids
+        FROM exam_rounds ORDER BY id`),
+      client.query('SELECT exam_round_id, grade_id FROM exam_round_grades ORDER BY exam_round_id, grade_id'),
+      client.query('SELECT exam_round_id, center_id FROM exam_round_centers ORDER BY exam_round_id, center_id'),
+      client.query('SELECT id, bank_name, account_name, account_number, category, show_in_form, active, show_in_heat_form, show_in_final_form FROM payment_accounts ORDER BY id'),
+      client.query('SELECT id, competition_id, group_name, title, detail, price_satang, active, archived, paper_round_type, paper_year, needs_review FROM past_papers ORDER BY id'),
+      client.query('SELECT id, academic_year, registration_round_type FROM past_paper_sale_settings ORDER BY id'),
+      client.query('SELECT sale_setting_id, past_paper_id FROM past_paper_sale_items ORDER BY sale_setting_id, past_paper_id'),
+      client.query('SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true'),
+    ]);
+    return {
+      competitions: competitions.rows,
+      examCenters: examCenters.rows,
+      examRounds: examRounds.rows,
+      examRoundGrades: examRoundGrades.rows,
+      examRoundCenters: examRoundCenters.rows,
+      paymentAccounts: paymentAccounts.rows,
+      pastPapers: pastPapers.rows,
+      pastPaperSaleSettings: pastPaperSaleSettings.rows,
+      pastPaperSaleItems: pastPaperSaleItems.rows,
+      publicVisibility: publicVisibility.rows[0] || null,
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function restoreCatalogState(snapshot) {
+  if (!snapshot) return;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    for (const row of snapshot.competitions) {
+      await client.query(
+        `INSERT INTO competitions(id, short_name, name, subject, active, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids)
+         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           short_name=EXCLUDED.short_name, name=EXCLUDED.name, subject=EXCLUDED.subject, active=EXCLUDED.active,
+           past_papers_configured=EXCLUDED.past_papers_configured,
+           selected_past_paper_ids=EXCLUDED.selected_past_paper_ids,
+           excluded_past_paper_ids=EXCLUDED.excluded_past_paper_ids`,
+        [
+          row.id, row.short_name, row.name, row.subject, row.active,
+          row.past_papers_configured,
+          row.selected_past_paper_ids == null ? null : JSON.stringify(row.selected_past_paper_ids),
+          JSON.stringify(row.excluded_past_paper_ids ?? []),
+        ],
+      );
+    }
+
+    for (const row of snapshot.examCenters) {
+      await client.query(
+        `INSERT INTO exam_centers(id, code, name, active)
+         VALUES($1,$2,$3,$4)
+         ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code, name=EXCLUDED.name, active=EXCLUDED.active`,
+        [row.id, row.code, row.name, row.active],
+      );
+    }
+
+    const snapshotRoundIds = snapshot.examRounds.map((row) => row.id);
+    const extraRounds = await client.query(
+      'SELECT id FROM exam_rounds WHERE NOT (id = ANY($1::text[]))',
+      [snapshotRoundIds],
+    );
+    for (const { id } of extraRounds.rows) {
+      await client.query(
+        `UPDATE applications a
+         SET deleted_at=COALESCE(a.deleted_at, now()), delete_reason=COALESCE(a.delete_reason, 'e2e_cleanup')
+         WHERE EXISTS (SELECT 1 FROM application_items ai WHERE ai.application_id=a.id AND ai.exam_round_id=$1)`,
+        [id],
+      );
+      const refs = await client.query(
+        `SELECT (
+           EXISTS(SELECT 1 FROM application_items WHERE exam_round_id=$1)
+           OR EXISTS(SELECT 1 FROM application_item_exam_number_history WHERE exam_round_id=$1)
+           OR EXISTS(SELECT 1 FROM final_id_import_batches WHERE exam_round_id=$1)
+           OR EXISTS(SELECT 1 FROM final_invitations WHERE final_exam_round_id=$1)
+           OR EXISTS(SELECT 1 FROM result_import_batches WHERE exam_round_id=$1)
+         ) AS referenced`,
+        [id],
+      );
+      if (refs.rows[0].referenced) {
+        await client.query(
+          'UPDATE exam_rounds SET active=false, is_open=false, final_manually_closed=true, manual_open_override=false WHERE id=$1',
+          [id],
+        );
+      } else {
+        await client.query('DELETE FROM exam_rounds WHERE id=$1', [id]);
+      }
+    }
+
+    for (const row of snapshot.examRounds) {
+      await client.query(
+        `INSERT INTO exam_rounds(
+           id, competition_id, title, year, round_type,
+           open_date, close_date, edit_close_date, exam_date, exam_start_time, exam_end_time,
+           is_open, accent, paper_price_satang, online_price_satang, description, active,
+           final_confirm_close_date, final_manually_closed, logo_data_url,
+           final_package_prices, final_guest_price_satang, schedule_confirmed, manual_open_override,
+           venue_name, past_papers_configured, selected_past_paper_ids, excluded_past_paper_ids
+         )
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb,$22,$23,$24,$25,$26,$27::jsonb,$28::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           competition_id=EXCLUDED.competition_id, title=EXCLUDED.title, year=EXCLUDED.year, round_type=EXCLUDED.round_type,
+           open_date=EXCLUDED.open_date, close_date=EXCLUDED.close_date, edit_close_date=EXCLUDED.edit_close_date,
+           exam_date=EXCLUDED.exam_date, exam_start_time=EXCLUDED.exam_start_time, exam_end_time=EXCLUDED.exam_end_time,
+           is_open=EXCLUDED.is_open, accent=EXCLUDED.accent, paper_price_satang=EXCLUDED.paper_price_satang,
+           online_price_satang=EXCLUDED.online_price_satang, description=EXCLUDED.description, active=EXCLUDED.active,
+           final_confirm_close_date=EXCLUDED.final_confirm_close_date, final_manually_closed=EXCLUDED.final_manually_closed,
+           logo_data_url=EXCLUDED.logo_data_url, final_package_prices=EXCLUDED.final_package_prices,
+           final_guest_price_satang=EXCLUDED.final_guest_price_satang, schedule_confirmed=EXCLUDED.schedule_confirmed,
+           manual_open_override=EXCLUDED.manual_open_override, venue_name=EXCLUDED.venue_name,
+           past_papers_configured=EXCLUDED.past_papers_configured,
+           selected_past_paper_ids=EXCLUDED.selected_past_paper_ids,
+           excluded_past_paper_ids=EXCLUDED.excluded_past_paper_ids`,
+        [
+          row.id, row.competition_id, row.title, row.year, row.round_type,
+          row.open_date, row.close_date, row.edit_close_date, row.exam_date, row.exam_start_time, row.exam_end_time,
+          row.is_open, row.accent, row.paper_price_satang, row.online_price_satang, row.description, row.active,
+          row.final_confirm_close_date, row.final_manually_closed, row.logo_data_url,
+          row.final_package_prices == null ? null : JSON.stringify(row.final_package_prices),
+          row.final_guest_price_satang, row.schedule_confirmed, row.manual_open_override,
+          row.venue_name, row.past_papers_configured,
+          row.selected_past_paper_ids == null ? null : JSON.stringify(row.selected_past_paper_ids),
+          JSON.stringify(row.excluded_past_paper_ids ?? []),
+        ],
+      );
+    }
+    if (snapshotRoundIds.length) {
+      await client.query('DELETE FROM exam_round_grades WHERE exam_round_id = ANY($1::text[])', [snapshotRoundIds]);
+      await client.query('DELETE FROM exam_round_centers WHERE exam_round_id = ANY($1::text[])', [snapshotRoundIds]);
+    }
+    for (const row of snapshot.examRoundGrades) {
+      await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [row.exam_round_id, row.grade_id]);
+    }
+    for (const row of snapshot.examRoundCenters) {
+      await client.query('INSERT INTO exam_round_centers(exam_round_id, center_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [row.exam_round_id, row.center_id]);
+    }
+
+    const snapshotCenterIds = snapshot.examCenters.map((row) => row.id);
+    await client.query(
+      `DELETE FROM exam_centers ec
+       WHERE NOT (ec.id = ANY($1::text[]))
+         AND NOT EXISTS (SELECT 1 FROM application_items ai WHERE ai.center_id = ec.id)
+         AND NOT EXISTS (SELECT 1 FROM application_item_exam_number_history h WHERE h.center_id = ec.id)
+         AND NOT EXISTS (SELECT 1 FROM exam_round_centers rc WHERE rc.center_id = ec.id)`,
+      [snapshotCenterIds],
+    );
+
+    const snapshotAccountIds = snapshot.paymentAccounts.map((row) => row.id);
+    for (const row of snapshot.paymentAccounts) {
+      await client.query(
+        `INSERT INTO payment_accounts(id, bank_name, account_name, account_number, category, show_in_form, active, show_in_heat_form, show_in_final_form)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (id) DO UPDATE SET
+           bank_name=EXCLUDED.bank_name, account_name=EXCLUDED.account_name, account_number=EXCLUDED.account_number,
+           category=EXCLUDED.category, show_in_form=EXCLUDED.show_in_form, active=EXCLUDED.active,
+           show_in_heat_form=EXCLUDED.show_in_heat_form, show_in_final_form=EXCLUDED.show_in_final_form`,
+        [row.id, row.bank_name, row.account_name, row.account_number, row.category, row.show_in_form, row.active, row.show_in_heat_form, row.show_in_final_form],
+      );
+    }
+    await client.query(
+      `DELETE FROM payment_accounts pa
+       WHERE NOT (pa.id = ANY($1::text[]))
+         AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.payment_account_id = pa.id)`,
+      [snapshotAccountIds],
+    );
+    await client.query(
+      `UPDATE payment_accounts SET active=false, show_in_form=false, show_in_heat_form=false, show_in_final_form=false
+       WHERE NOT (id = ANY($1::text[]))`,
+      [snapshotAccountIds],
+    );
+
+    await client.query('DELETE FROM past_paper_sale_items');
+    await client.query('DELETE FROM past_paper_sale_settings');
+    const snapshotPaperIds = snapshot.pastPapers.map((row) => row.id);
+    for (const row of snapshot.pastPapers) {
+      await client.query(
+        `INSERT INTO past_papers(id, competition_id, group_name, title, detail, price_satang, active, archived, paper_round_type, paper_year, needs_review)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         ON CONFLICT (id) DO UPDATE SET
+           competition_id=EXCLUDED.competition_id, group_name=EXCLUDED.group_name, title=EXCLUDED.title,
+           detail=EXCLUDED.detail, price_satang=EXCLUDED.price_satang, active=EXCLUDED.active,
+           archived=EXCLUDED.archived, paper_round_type=EXCLUDED.paper_round_type,
+           paper_year=EXCLUDED.paper_year, needs_review=EXCLUDED.needs_review`,
+        [row.id, row.competition_id, row.group_name, row.title, row.detail, row.price_satang, row.active, row.archived, row.paper_round_type, row.paper_year, row.needs_review],
+      );
+    }
+    await client.query(
+      `DELETE FROM past_papers pp
+       WHERE NOT (pp.id = ANY($1::text[]))
+         AND NOT EXISTS (SELECT 1 FROM application_past_papers ap WHERE ap.past_paper_id = pp.id)`,
+      [snapshotPaperIds],
+    );
+    await client.query(
+      'UPDATE past_papers SET active=false, archived=true WHERE NOT (id = ANY($1::text[]))',
+      [snapshotPaperIds],
+    );
+    for (const row of snapshot.pastPaperSaleSettings) {
+      await client.query(
+        'INSERT INTO past_paper_sale_settings(id, academic_year, registration_round_type) VALUES($1,$2,$3)',
+        [row.id, row.academic_year, row.registration_round_type],
+      );
+    }
+    for (const row of snapshot.pastPaperSaleItems) {
+      await client.query(
+        'INSERT INTO past_paper_sale_items(sale_setting_id, past_paper_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
+        [row.sale_setting_id, row.past_paper_id],
+      );
+    }
+
+    if (snapshot.publicVisibility) {
+      await client.query(
+        `INSERT INTO public_visibility_settings(singleton, results_years, status_years)
+         VALUES(true, $1::text[], $2::text[])
+         ON CONFLICT (singleton) DO UPDATE SET
+           results_years=EXCLUDED.results_years, status_years=EXCLUDED.status_years, updated_at=now()`,
+        [snapshot.publicVisibility.results_years, snapshot.publicVisibility.status_years],
+      );
+    } else {
+      await client.query('DELETE FROM public_visibility_settings WHERE singleton=true');
+    }
+
+    await client.query('INSERT INTO catalog_revisions(singleton, revision) VALUES(true, 1) ON CONFLICT (singleton) DO NOTHING');
+    await client.query('UPDATE catalog_revisions SET revision=revision+1, updated_at=now() WHERE singleton=true');
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function snapshotGoogleWorkspaceConnection() {
+  const result = await pool.query('SELECT * FROM google_workspace_connection WHERE singleton=true');
+  return result.rows[0] || null;
+}
+
+export async function restoreGoogleWorkspaceConnection(snapshot) {
+  if (!snapshot) return;
+  await pool.query(
+    `INSERT INTO google_workspace_connection(
+       singleton, account_email, encrypted_refresh_token, granted_scopes, connected_by,
+       drive_root_folder_id, slip_root_folder_id, certificate_photo_root_folder_id,
+       spreadsheet_root_folder_id, delivery_root_folder_id, connected_at, updated_at
+     )
+     VALUES(true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+     ON CONFLICT (singleton) DO UPDATE SET
+       account_email=EXCLUDED.account_email,
+       encrypted_refresh_token=EXCLUDED.encrypted_refresh_token,
+       granted_scopes=EXCLUDED.granted_scopes,
+       connected_by=EXCLUDED.connected_by,
+       drive_root_folder_id=EXCLUDED.drive_root_folder_id,
+       slip_root_folder_id=EXCLUDED.slip_root_folder_id,
+       certificate_photo_root_folder_id=EXCLUDED.certificate_photo_root_folder_id,
+       spreadsheet_root_folder_id=EXCLUDED.spreadsheet_root_folder_id,
+       delivery_root_folder_id=EXCLUDED.delivery_root_folder_id,
+       connected_at=EXCLUDED.connected_at,
+       updated_at=now()`,
+    [
+      snapshot.account_email,
+      snapshot.encrypted_refresh_token,
+      snapshot.granted_scopes,
+      snapshot.connected_by,
+      snapshot.drive_root_folder_id,
+      snapshot.slip_root_folder_id,
+      snapshot.certificate_photo_root_folder_id,
+      snapshot.spreadsheet_root_folder_id,
+      snapshot.delivery_root_folder_id,
+      snapshot.connected_at,
+    ],
+  );
 }

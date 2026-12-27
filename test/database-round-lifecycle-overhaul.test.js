@@ -1,3 +1,4 @@
+import { jpgBytes } from './uploadFixtures.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -37,7 +38,6 @@ if (!testUrl) {
     0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
     0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   ]);
-  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
   const slipPayload = { fileName: 'slip.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') };
   const photoPng = { fileName: 'student.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') };
   const photoJpg = { fileName: 'student.jpg', mimeType: 'image/jpeg', dataBase64: jpgBytes.toString('base64') };

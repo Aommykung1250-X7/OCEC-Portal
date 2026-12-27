@@ -121,4 +121,22 @@ test('legacy Base64 draft opens and converts its photo on the next save', async 
   await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ name: 'browser-photo.png', mimeType: 'image/png', buffer: png });
   await expect(page.getByText('browser-photo.png', { exact: true })).toBeVisible();
   await expect(photoPreview).toHaveAttribute('src', /\/photos\//);
+
+  // Corrupt image bytes staged to the mock bucket must still be rejected on pin.
+  const corruptBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+  const corruptGrant = await page.request.post('/api/uploads/staged', {
+    data: {
+      purpose: 'registration',
+      kind: 'photo',
+      fileName: 'corrupt-photo.jpg',
+      mimeType: 'image/jpeg',
+      byteLength: corruptBytes.length,
+      sha256: createHash('sha256').update(corruptBytes).digest('hex'),
+    },
+  });
+  await expect(corruptGrant).toBeOK();
+  const corruptSigned = await corruptGrant.json();
+  await expect(await page.request.put(corruptSigned.url, { data: corruptBytes, headers: corruptSigned.headers })).toBeOK();
+  const corruptPin = await page.request.post(`${key}/photos`, { data: { uploadId: corruptSigned.id } });
+  expect(corruptPin.status()).toBe(400);
 });

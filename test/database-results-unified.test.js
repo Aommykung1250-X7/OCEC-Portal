@@ -134,9 +134,10 @@ if (!databaseUrl) {
     ], adminId);
     await publishResultBatch(bbbHeatId, adminId);
 
-    await importResultRows(timoHeatId, 'timo.xlsx', [
-      { candidateNo: examNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: 'GOLD AWARD' },
+    const timoDraft = await importResultRows(timoHeatId, 'timo.xlsx', [
+      { candidateNo: examNo, grade: 'PRIMARY 1', schoolName: 'Zero School', candidateName: `${baseApplicant.firstNameEn} Candidate`, award: '  gold award  ' },
     ], adminId);
+    assert.equal(timoDraft.rows[0].award, 'GOLD AWARD');
     await publishResultBatch(timoHeatId, adminId);
 
     await importResultRows(hkisoHeatId, 'hkiso.xlsx', [
@@ -171,6 +172,7 @@ if (!databaseUrl) {
     assert.equal(bbbCard.nextRound.targetRoundId, bbbFinalId);
     assert.equal(bbbCard.nextRound.actionLabel, 'สมัครสอบ Final');
 
+    assert.equal(timoCard.award, 'GOLD AWARD');
     assert.equal(timoCard.nextRound.status, 'not_open_yet');
     assert.equal(timoCard.nextRound.canApply, false);
     assert.match(timoCard.nextRound.reason, /ยังไม่เปิดรับสมัคร/);

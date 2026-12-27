@@ -28,8 +28,8 @@ const valid = [
   'สมัคร', 'G1', 'Paper-Based', '', '554', 'ซื้อ',
 ];
 
-async function parse(row) {
-  const csv = [headers, row].map((cells) => cells.join(',')).join('\n');
+async function parse(...rows) {
+  const csv = [headers, ...rows].map((cells) => cells.join(',')).join('\n');
   const file = { name: 'registration.csv', type: 'text/csv', size: Buffer.byteLength(csv), text: async () => csv, arrayBuffer: async () => Buffer.from(csv) };
   return parseSchoolWorkbook(await readWorkbook(file), catalog);
 }
@@ -43,6 +43,15 @@ test('school import previews applicant, selected exam, center, and past paper', 
   assert.deepEqual(result.applicants[0].grades, { bbb: 'G1' });
   assert.deepEqual(result.applicants[0].pastPaperIds, ['paper-1']);
   assert.equal(result.applicants[0].centerId, 'center-554');
+});
+
+test('UAT-115/125 flags each repeated registration by original row, allowing shared contacts and names', async () => {
+  const sameName = valid.map((value, index) => index === 5 ? '2018-01-01' : value);
+  const otherSchool = valid.map((value, index) => index === 6 ? 'Another School' : value);
+  const differentContact = valid.map((value, index) => index === 7 ? 'another@example.test' : value);
+  const result = await parse(valid, sameName, otherSchool, valid, differentContact);
+  assert.deepEqual(result.issues.map(({ row, field }) => [row, field]), [[5, 'BBB'], [6, 'BBB']]);
+  for (const issue of result.issues) assert.match(issue.message, /ซ้ำกับแถวที่ 2/);
 });
 
 test('school import identifies invalid fields on the correct row without silently accepting them', async () => {

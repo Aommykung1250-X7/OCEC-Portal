@@ -402,8 +402,33 @@ test('mobile individual school search keeps Other first and only accepts selecte
   await expect(page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ')).toBeEnabled();
 });
 
+let supportsPersistentNativeSelectPopup;
+
+async function checkPersistentNativeSelectSupport(browser, baseURL) {
+  if (supportsPersistentNativeSelectPopup !== undefined) return supportsPersistentNativeSelectPopup;
+  const probeContext = await browser.newContext({ baseURL });
+  try {
+    const probePage = await probeContext.newPage();
+    await probePage.setContent('<!doctype html><select id="probe"><option value="">A</option><option value="1">B</option></select>');
+    const select = probePage.locator('#probe');
+    await select.click();
+    const opened = await select.evaluate((el) => el.matches(':open'));
+    await probePage.waitForTimeout(80);
+    const stayedOpen = await select.evaluate((el) => el.matches(':open'));
+    await select.evaluate((el) => el.blur());
+    await probePage.keyboard.press('Escape');
+    supportsPersistentNativeSelectPopup = Boolean(opened && stayedOpen);
+    return supportsPersistentNativeSelectPopup;
+  } finally {
+    await probeContext.close();
+  }
+}
+
 for (const width of [320, 390, 1280]) {
-  test(`group center picker stays in place when the first poster loads at ${width}px`, async ({ page, browserName }) => {
+  test(`group center picker stays in place when the first poster loads at ${width}px`, async ({ page, browser, browserName, baseURL }) => {
+    const persistentPopupSupported = browserName === 'chromium'
+      ? await checkPersistentNativeSelectSupport(browser, baseURL)
+      : false;
     await page.setViewportSize({ width, height: 900 });
     let releasePoster;
     const posterReady = new Promise(resolve => { releasePoster = resolve; });
@@ -419,17 +444,109 @@ for (const width of [320, 390, 1280]) {
     const center = page.locator('.competition-center-field select').first();
     const image = page.locator('.center-poster-preview > div > img');
     await page.evaluate(() => document.fonts.ready);
+
+    // Reserve thumbnail box before the delayed poster arrives and track DOM/focus/CLS stability.
+    const initialPoster = await image.evaluate((img) => {
+      const rect = img.getBoundingClientRect();
+      return { complete: img.complete, naturalWidth: img.naturalWidth, width: rect.width, height: rect.height };
+    });
+    expect(initialPoster.complete).toBe(false);
+    expect(initialPoster.naturalWidth).toBe(0);
+    expect(initialPoster.width).toBeGreaterThan(0);
+    expect(initialPoster.height).toBeGreaterThan(0);
+
+    await center.evaluate((el) => {
+      window.__centerSelectNode = el;
+      window.__centerBlurCount = 0;
+      window.__centerOpenedOnClick = false;
+      window.__posterCls = 0;
+      el.addEventListener('click', () => {
+        if (el.matches(':open')) window.__centerOpenedOnClick = true;
+      });
+      el.addEventListener('blur', () => { window.__centerBlurCount += 1; });
+      if (typeof PerformanceObserver !== 'undefined') {
+        try {
+          const observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              if (!entry.hadRecentInput) window.__posterCls += entry.value;
+            }
+          });
+          observer.observe({ type: 'layout-shift', buffered: false });
+          window.__posterClsObserver = observer;
+        } catch {
+          // Ignore browsers without layout-shift observer support.
+        }
+      }
+    });
+
     await center.click();
-    const position = () => center.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
-    const before = await position();
+    await expect(center).toBeFocused();
+    if (browserName === 'chromium') {
+      expect(await page.evaluate(() => window.__centerOpenedOnClick)).toBe(true);
+    }
+
+    const measure = () => page.evaluate(() => {
+      const sel = document.querySelector('.competition-center-field select');
+      const img = document.querySelector('.center-poster-preview > div > img');
+      const selRect = sel.getBoundingClientRect();
+      const imgRect = img.getBoundingClientRect();
+      return {
+        docTop: selRect.top + window.scrollY,
+        viewportTop: selRect.top,
+        scrollY: window.scrollY,
+        imgWidth: imgRect.width,
+        imgHeight: imgRect.height,
+        imgComplete: img.complete,
+        imgNaturalWidth: img.naturalWidth,
+        sameNode: sel === window.__centerSelectNode,
+        blurCount: window.__centerBlurCount,
+        cls: window.__posterCls,
+      };
+    });
+
+    const before = await measure();
     releasePoster();
     await image.evaluate(img => img.decode());
-    expect(Math.abs(await position() - before)).toBeLessThan(1);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const after = await measure();
+
+    expect(after.imgComplete).toBe(true);
+    expect(after.imgNaturalWidth).toBeGreaterThan(0);
+    expect(Math.abs(after.imgWidth - before.imgWidth)).toBeLessThan(1);
+    expect(Math.abs(after.imgHeight - before.imgHeight)).toBeLessThan(1);
+    expect(Math.abs(after.docTop - before.docTop)).toBeLessThan(1);
+    expect(Math.abs(after.viewportTop - before.viewportTop)).toBeLessThan(1);
+    expect(Math.abs(after.scrollY - before.scrollY)).toBeLessThan(1);
+    expect(after.cls).toBeLessThan(0.001);
+    expect(after.sameNode).toBe(true);
+    expect(after.blurCount).toBe(0);
     await expect(center).toBeFocused();
-    if (browserName === 'chromium') expect(await center.evaluate(el => el.matches(':open'))).toBe(true);
+    if (persistentPopupSupported) {
+      expect(await center.evaluate((el) => el.matches(':open'))).toBe(true);
+    }
+
+    // Dismiss popup cleanly across both headless and headed macOS Chrome.
+    await center.evaluate((el) => {
+      window.__posterClsObserver?.disconnect();
+      el.blur();
+    });
     await page.keyboard.press('Escape');
+
+    // Keyboard selection via native select typeahead.
+    await center.focus();
+    await expect(center).toBeFocused();
+    await page.keyboard.type('Onsite : Bangkok');
+    await expect(center).toHaveValue('Onsite : Bangkok');
+
+    // Direct / mouse selection changes to another center and persists after re-render.
     const [value] = await center.selectOption({ index: 1 });
     expect(value).toBeTruthy();
+    expect(value).not.toBe('Onsite : Bangkok');
+    await expect(center).toHaveValue(value);
+
+    // Trigger React re-render on the form and confirm selected center remains intact.
+    const groupName = page.getByPlaceholder('เช่น กลุ่มคณิตศาสตร์ ป. 4');
+    await groupName.fill(`Poster Stability ${width}`);
     await expect(center).toHaveValue(value);
   });
 }

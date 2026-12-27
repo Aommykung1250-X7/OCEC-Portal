@@ -1,5 +1,21 @@
 import { expect, test } from '@playwright/test';
 import { selectSchool, nextApplicationStep, selectBirthDate, selectCalendarDate } from './application-steps.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
+
+let catalogSnapshot;
+
+test.beforeEach(async () => {
+  await clearMockHeatRegistrationDrafts();
+  catalogSnapshot = await snapshotCatalogState();
+});
+
+test.afterEach(async () => {
+  await restoreCatalogState(catalogSnapshot);
+  catalogSnapshot = null;
+  await clearMockHeatRegistrationDrafts();
+});
+
+test.afterAll(closeFixtures);
 
 const png = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,

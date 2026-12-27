@@ -3,6 +3,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getPool } from '../../server/db.js';
 import { migrate } from '../../server/migrate.js';
 import { seed } from '../../server/seed.js';
+import { closeFixtures, restoreCatalogState, snapshotCatalogState } from './fixtures.js';
+
+let catalogSnapshot;
+
+test.beforeEach(async () => {
+  catalogSnapshot = await snapshotCatalogState();
+});
+
+test.afterEach(async () => {
+  await restoreCatalogState(catalogSnapshot);
+  catalogSnapshot = null;
+});
+
+test.afterAll(closeFixtures);
 
 async function createAdminSessionCookie(browser, baseURL) {
   const email = 'admin@ocec.test';

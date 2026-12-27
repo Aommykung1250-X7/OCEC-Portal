@@ -37,11 +37,119 @@ const signIn = (page, role, path) => page.goto(
   `/api/auth/google/start?returnTo=${encodeURIComponent(path)}&testPersona=${role}`,
 );
 
+const validSlipPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+);
+
 async function expectUploadLayout(upload) {
   await expectFullText(upload.locator('.file-drop-copy strong'));
   const copy = await upload.locator('.file-drop-copy').boundingBox();
   const action = await upload.locator('.file-select-label').boundingBox();
   expect(action.y).toBeGreaterThanOrEqual(copy.y + copy.height - 1);
+}
+
+async function expectPaymentUploadReadableAndInteractive(page, testInfo, upload, width) {
+  const isMobileLayout = width <= 639;
+  const copy = upload.locator('.file-drop-copy');
+  const title = copy.locator('strong');
+  const icon = upload.locator('.file-drop-icon');
+  const actionLabel = upload.locator('.file-select-label');
+  const refundWarning = page.locator('.refund-warning');
+  const confirmCheck = page.locator('.confirm-check').first();
+
+  const checkGeometry = async (stageLabel) => {
+    const dimensions = await page.evaluate(() => ({
+      content: document.documentElement.scrollWidth,
+      viewport: document.documentElement.clientWidth,
+    }));
+    expect(dimensions.content, `${stageLabel} horizontal overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport);
+
+    const uploadBox = await upload.boundingBox();
+    const iconBox = await icon.boundingBox();
+    const copyBox = await copy.boundingBox();
+    const refundBox = await refundWarning.boundingBox();
+    const confirmBox = await confirmCheck.boundingBox();
+    expect(uploadBox, `${stageLabel} upload box at ${width}px`).not.toBeNull();
+    expect(uploadBox.height, `${stageLabel} touch target height at ${width}px`).toBeGreaterThanOrEqual(44);
+    expect(uploadBox.x, `${stageLabel} upload left bound at ${width}px`).toBeGreaterThanOrEqual(0);
+    expect(uploadBox.x + uploadBox.width, `${stageLabel} upload right bound at ${width}px`).toBeLessThanOrEqual(width + 1);
+    expect(uploadBox.y, `${stageLabel} does not overlap refund warning at ${width}px`).toBeGreaterThanOrEqual(refundBox.y + refundBox.height - 1);
+    expect(confirmBox.y, `${stageLabel} does not overlap confirm checkbox at ${width}px`).toBeGreaterThanOrEqual(uploadBox.y + uploadBox.height - 1);
+    expect(copyBox.x, `${stageLabel} copy does not overlap icon at ${width}px`).toBeGreaterThanOrEqual(iconBox.x + iconBox.width - 1);
+    expect(copyBox.x + copyBox.width, `${stageLabel} copy fits inside upload at ${width}px`).toBeLessThanOrEqual(uploadBox.x + uploadBox.width + 1);
+
+    await expect(title).toBeVisible();
+    const titleMetrics = await title.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { available: node.clientWidth, used: node.scrollWidth, wraps: style.whiteSpace === 'normal' };
+    });
+    expect(titleMetrics.used, `${stageLabel} title overflow at ${width}px`).toBeLessThanOrEqual(titleMetrics.available + 1);
+    if (isMobileLayout) {
+      expect(titleMetrics.wraps, `${stageLabel} mobile title wraps at ${width}px`).toBe(true);
+      await expect(actionLabel).toBeHidden();
+    } else {
+      await expect(actionLabel).toBeVisible();
+      const actionBox = await actionLabel.boundingBox();
+      expect(actionBox, `${stageLabel} desktop action box at ${width}px`).not.toBeNull();
+      expect(actionBox.x, `${stageLabel} desktop action does not overlap copy at ${width}px`).toBeGreaterThanOrEqual(copyBox.x + copyBox.width - 1);
+      expect(actionBox.x + actionBox.width, `${stageLabel} desktop action fits inside upload at ${width}px`).toBeLessThanOrEqual(uploadBox.x + uploadBox.width + 1);
+    }
+
+    for (const hint of await copy.locator('small').all()) {
+      await expect(hint).toBeVisible();
+      const hintMetrics = await hint.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return {
+          available: node.clientWidth,
+          used: node.scrollWidth,
+          right: rect.right,
+          ellipsized: style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
+        };
+      });
+      if (hintMetrics.ellipsized) {
+        expect(hintMetrics.available, `${stageLabel} ellipsized text width at ${width}px`).toBeGreaterThan(0);
+      } else {
+        expect(hintMetrics.used, `${stageLabel} small text overflow at ${width}px`).toBeLessThanOrEqual(hintMetrics.available + 1);
+      }
+      expect(hintMetrics.right, `${stageLabel} small text right bound at ${width}px`).toBeLessThanOrEqual(uploadBox.x + uploadBox.width + 1);
+    }
+  };
+
+  await checkGeometry('payment-upload-initial');
+  await upload.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await upload.screenshot({ path: testInfo.outputPath(`payment-upload-${width}.png`), animations: 'disabled' });
+
+  const openChooser = async () => {
+    const choosing = page.waitForEvent('filechooser');
+    if (isMobileLayout) await title.tap();
+    else await upload.click();
+    const chooser = await choosing;
+    expect(await chooser.element().evaluate((el) => el.closest('label')?.matches('.registration-slip'))).toBe(true);
+    const accept = await upload.locator('input[type="file"]').getAttribute('accept');
+    expect(accept).toContain('image/jpeg');
+    expect(accept).toContain('image/png');
+    expect(accept).toContain('application/pdf');
+    return chooser;
+  };
+
+  const firstLongFileName = `payment-slip-2026-long-unbroken-filename-${width}-0123456789abcdef-initial.png`;
+  const firstChooser = await openChooser();
+  await firstChooser.setFiles({ name: firstLongFileName, mimeType: 'image/png', buffer: validSlipPng });
+  await expect(title).toHaveText('แนบหลักฐานการชำระเงินแล้ว');
+  await expect(upload.locator('.slip-file-name')).toContainText(firstLongFileName);
+  if (!isMobileLayout) await expect(actionLabel).toHaveText('เปลี่ยนไฟล์');
+  await checkGeometry('payment-upload-selected');
+
+  const replacementFileName = `payment-slip-2026-replacement-unbroken-filename-${width}-fedcba9876543210.png`;
+  const secondChooser = await openChooser();
+  await secondChooser.setFiles({ name: replacementFileName, mimeType: 'image/png', buffer: validSlipPng });
+  await expect(title).toHaveText('แนบหลักฐานการชำระเงินแล้ว');
+  await expect(upload.locator('.slip-file-name')).toContainText(replacementFileName);
+  await checkGeometry('payment-upload-replaced');
+  await upload.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await upload.screenshot({ path: testInfo.outputPath(`payment-upload-selected-${width}.png`), animations: 'disabled' });
 }
 
 test('admin dashboard keeps the application trend visible on mobile without the old summary', async ({ page }, testInfo) => {
@@ -75,7 +183,11 @@ test('exam formats and payment upload stay readable in the individual registrati
   await nextApplicationStep(page);
   const upload = page.locator('.registration-slip');
   await expect(upload.getByText('แนบหลักฐานการชำระเงิน', { exact: true })).toBeVisible();
-  await verifyMobileWidths(page, testInfo, upload, 'payment-upload', () => expectUploadLayout(upload));
+  for (const width of [...widths, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => document.fonts.ready);
+    await expectPaymentUploadReadableAndInteractive(page, testInfo, upload, width);
+  }
 });
 
 test('landscape slips use a compact preview that still opens the full image', async ({ page }, testInfo) => {

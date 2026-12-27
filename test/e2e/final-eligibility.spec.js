@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 import { fillApplicationContactDetails, selectSchool, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
-import { closeFixtures, createSchoolFinalFixture, finalClaimState, makeHeatSelfOwned } from './fixtures.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, createSchoolFinalFixture, finalClaimState, makeHeatSelfOwned } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const uploadedImage = { fileName: 'certificate.png', mimeType: 'image/png', dataBase64: png.toString('base64') };
 
+test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
 
 test('authenticated applicant opens the Heat form with both applicant source choices', async ({ page }) => {
