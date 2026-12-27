@@ -1,5 +1,5 @@
 import { checkEnglishNames } from "../shared/englishNames.js";
-import { openEditRoundOptions } from '../shared/competitionDisplay.js';
+import { formatCompetitionRoundTitle, formatGregorianCompetitionYear, openEditRoundOptions } from '../shared/competitionDisplay.js';
 import { loadPublicCatalog } from './catalog.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -18,11 +18,10 @@ import { isPastPaperCompleteForSale, normalizeSaleAcademicYear, parsePriceToSata
 import { buildCertificatePhotoFileName, certificatePhotoRoundFolder } from './certificatePhotoFiles.js';
 import { finalPackageCatalogFields, resolveStoredFinalSelection } from './finalPackages.js';
 import { consumeTempLinkInTx, lockAndVerifyTempLinkInTx } from './tempRegistrationLinks.js';
-import { formatCompetitionRoundTitle } from '../shared/competitionDisplay.js';
 import { consumeStagedFile, prepareStagedFile, stagedStorageEnabled } from './stagedUploads.js';
 import { readBucketObject } from './objectBucket.js';
 import { submitWithReceipt } from './applicationSubmissionReceipts.js';
-import { getEffectivePublicStatusYearValues } from './publicVisibility.js';
+import { expandAcademicYearValues, getEffectivePublicStatusYearValues } from './publicVisibility.js';
 
 const normalize = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const duplicateKey = (applicant, roundId) => createHash('sha256').update([
@@ -331,6 +330,12 @@ function invalid(message, statusCode = 400, extra = {}) {
   return error;
 }
 
+const canonicalYearKey = (value) => formatGregorianCompetitionYear(value) || String(value ?? '').trim();
+const yearQueryValues = (value) => {
+  const expanded = expandAcademicYearValues([value]);
+  return expanded.length ? expanded : [String(value ?? '').trim()];
+};
+
 async function hasSourcePublishedInTx(client, competitionId, year, roundType) {
   const sourceType = getSourceRoundTypeFor(roundType);
   if (!sourceType) return true;
@@ -338,9 +343,9 @@ async function hasSourcePublishedInTx(client, competitionId, year, roundType) {
     `SELECT 1 FROM results res
      JOIN application_items ai ON ai.id = res.application_item_id
      JOIN exam_rounds sr ON sr.id = ai.exam_round_id
-     WHERE sr.competition_id = $1 AND sr.year = $2 AND sr.round_type = $3 AND res.published_at IS NOT NULL
+     WHERE sr.competition_id = $1 AND sr.year = ANY($2::text[]) AND sr.round_type = $3 AND res.published_at IS NOT NULL
      LIMIT 1`,
-    [competitionId, year, sourceType],
+    [competitionId, yearQueryValues(year), sourceType],
   );
   return res.rowCount > 0;
 }
@@ -374,7 +379,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
   for (const item of bookingItems) {
     const round = result.rows.find((row) => row.id === item.roundId && row.grade_id === item.gradeId && row.center_id === item.centerId);
     if (!round) throw invalid(`Exam round or grade unavailable: ${item.roundId}`);
-    const nextRoundKey = `${round.year}::${round.round_type}`;
+    const nextRoundKey = `${canonicalYearKey(round.year)}::${round.round_type}`;
     if (roundKey && roundKey !== nextRoundKey) throw invalid('One application can only contain items from the same academic year and exam round');
     roundKey = nextRoundKey;
     if (round.round_type === 'FINAL_X' && round.competition_id !== 'bbb') throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
@@ -452,7 +457,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
               )
             )
           )
-          AND heat_round.year=$7 AND (
+          AND heat_round.year=ANY($7::text[]) AND (
             (heat_round.round_type='HEAT' AND $8::text='FINAL' AND (
               (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
               OR (heat_round.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
@@ -467,7 +472,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
           round.competition_id,
           candidate.sourceApplicationItemId || null,
           finalGrantHash(finalGrantToken),
-          round.year,
+          yearQueryValues(round.year),
           round.round_type,
           tempLinkCoversRound ? tempLink.recipient_email : null,
           tempLinkCoversRound ? (tempLink.source_application_item_id || null) : null,
@@ -1359,7 +1364,7 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
           WHERE r.id=$1`, [itemInput.roundId,itemInput.gradeId,itemInput.centerId]);
         if (!roundResult.rowCount) throw invalid(`ไม่พบรอบสอบ ระดับชั้น หรือศูนย์สอบของ ${itemInput.roundId}`);
         const round = roundResult.rows[0];
-        if (round.round_type !== primaryRoundType || round.year !== primaryYear) throw invalid('รายการสอบในใบสมัครต้องอยู่ในปีการศึกษาและรอบสอบเดียวกัน');
+        if (round.round_type !== primaryRoundType || canonicalYearKey(round.year) !== canonicalYearKey(primaryYear)) throw invalid('รายการสอบในใบสมัครต้องอยู่ในปีการศึกษาและรอบสอบเดียวกัน');
         const retained = Boolean(prior && prior.exam_round_id === round.id);
         if (!retained && !round.active) throw invalid(`รอบสอบ ${round.title} ไม่เปิดให้เพิ่มในใบสมัคร`);
         const registrationOpen = Boolean(round.open_date && round.close_date && !round.final_manually_closed
@@ -1401,13 +1406,13 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
             JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
             JOIN results res ON res.application_item_id=heat_item.id AND res.eligible_for_final=true AND res.published_at IS NOT NULL
             WHERE fi.final_exam_round_id=$1 AND heat_application.id=$2
-              AND heat_round.year=$6 AND ((heat_round.round_type='HEAT' AND $7::text='FINAL')
+              AND heat_round.year=ANY($6::text[]) AND ((heat_round.round_type='HEAT' AND $7::text='FINAL')
                 OR (heat_round.round_type='FINAL' AND $7::text='FINAL_X' AND heat_round.competition_id='bbb'
                   AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'))
               AND heat_round.competition_id=$3
               AND (fi.claimed_application_id IS NULL OR (fi.claimed_application_id=$4 AND $5::boolean))
             LIMIT 1 FOR UPDATE OF fi`, [round.id,application.source_heat_application_id,round.competition_id,
-            applicationId,Boolean(retained),round.year,round.round_type]);
+            applicationId,Boolean(retained),yearQueryValues(round.year),round.round_type]);
           if (!invitation.rowCount) throw invalid(`ไม่พบสิทธิ์สมัคร FINAL สำหรับ ${round.short_name} ระดับ ${round.selected_grade_label}`, 403);
           finalInvitationId = invitation.rows[0].id;
         }
@@ -2332,6 +2337,41 @@ export async function searchPublicEditApplications(candidateName, roundId) {
   return result.rows.map(row => ({ ...row, status: publicApplicationStatus(row.status) }));
 }
 
+const AMBIGUOUS_PUBLIC_EDIT_MESSAGE = 'พบใบสมัครที่ตรงกันมากกว่า 1 รายการ ไม่สามารถแยกใบสมัครได้ กรุณาติดต่อเจ้าหน้าที่ OCEC';
+
+async function findPublicEditLineageMatches(client, { normalizedName, phoneLast4, visibleStatusYears }) {
+  const { rows } = await client.query(`
+    WITH RECURSIVE matched AS (
+      SELECT a.id, a.source_heat_application_id, a.submitted_at
+      FROM applications a
+      JOIN applicants ap ON ap.id = a.applicant_id
+      WHERE a.status <> 'draft'
+        AND a.deleted_at IS NULL
+        AND lower(regexp_replace(trim(concat_ws(' ', ap.first_name_en, NULLIF(ap.middle_name_en, ''), ap.last_name_en)), '[[:space:]]+', ' ', 'g')) = $1
+        AND right(regexp_replace(ap.contact_phone, '[^0-9]', '', 'g'), 4) = $2
+        AND EXISTS (
+          SELECT 1
+          FROM application_items ai_vis
+          JOIN exam_rounds r_vis ON r_vis.id = ai_vis.exam_round_id
+          WHERE ai_vis.application_id = a.id
+            AND r_vis.year = ANY($3::text[])
+        )
+    ), lineage(app_id, current_id, parent_id, depth) AS (
+      SELECT id, id, source_heat_application_id, 0 FROM matched
+      UNION ALL
+      SELECT l.app_id, parent.id, parent.source_heat_application_id, l.depth + 1
+      FROM lineage l
+      JOIN applications parent ON parent.id = l.parent_id
+      WHERE l.parent_id IS NOT NULL AND l.depth < 4
+    )
+    SELECT m.id,
+      (SELECT l.current_id FROM lineage l WHERE l.app_id = m.id ORDER BY l.depth DESC LIMIT 1) AS root_id
+    FROM matched m
+    ORDER BY m.submitted_at DESC`, [normalizedName, phoneLast4, visibleStatusYears]);
+  const distinctRoots = new Set(rows.map((item) => item.root_id));
+  return { rows, distinctRootCount: distinctRoots.size };
+}
+
 export async function verifyPublicEditAccess({ applicationId, candidateName, phoneLast4 }) {
   const result = await transaction(async client => {
     const visibleStatusYears = await getEffectivePublicStatusYearValues(client);
@@ -2360,6 +2400,12 @@ export async function verifyPublicEditAccess({ applicationId, candidateName, pho
       [applicationId, recent, blocked]);
       return { blocked };
     }
+    const { distinctRootCount } = await findPublicEditLineageMatches(client, {
+      normalizedName: normalize(candidateName),
+      phoneLast4,
+      visibleStatusYears,
+    });
+    if (distinctRootCount > 1) throw invalid(AMBIGUOUS_PUBLIC_EDIT_MESSAGE, 409);
     const [app] = await queryApplications({ applicationId, client });
     if (!app?.canEdit) throw invalid('ใบสมัครนี้ยังไม่เปิดให้แก้ไขหรือพ้นกำหนดแล้ว', 409);
     const accessToken = randomBytes(32).toString('hex');
@@ -2379,18 +2425,20 @@ export async function getPublicApplicationForEdit(candidateName, phoneLast4, app
   const normalizedName = normalize(candidateName);
   const normalizedLastFour = String(phoneLast4 || '');
   if (normalizedName.length < 3 || !/^\d{4}$/.test(normalizedLastFour)) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
-  const matched = await getPool().query(`SELECT a.id
-    FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
-    WHERE a.status <> 'draft' AND a.deleted_at IS NULL
-      AND ($3::uuid IS NULL OR a.id=$3)
-      AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,NULLIF(ap.middle_name_en,''),ap.last_name_en)),'[[:space:]]+',' ','g'))=$1
-      AND right(regexp_replace(ap.contact_phone,'[^0-9]','','g'),4)=$2
-    ORDER BY a.submitted_at DESC LIMIT 2`, [normalizedName, normalizedLastFour, applicationId]);
-  if (!matched.rowCount) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
-  if (!applicationId && matched.rowCount > 1) {
-    throw invalid('พบใบสมัครที่ตรงกันมากกว่า 1 รายการ ไม่สามารถแยกใบสมัครได้ กรุณาติดต่อเจ้าหน้าที่ OCEC', 409);
+  const visibleStatusYears = await getEffectivePublicStatusYearValues();
+  if (!visibleStatusYears.length) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
+  const { rows, distinctRootCount } = await findPublicEditLineageMatches(getPool(), {
+    normalizedName,
+    phoneLast4: normalizedLastFour,
+    visibleStatusYears,
+  });
+  if (!rows.length) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
+  if (distinctRootCount > 1 || (!applicationId && rows.length > 1)) {
+    throw invalid(AMBIGUOUS_PUBLIC_EDIT_MESSAGE, 409);
   }
-  const applications = await queryApplications({ applicationId: matched.rows[0].id });
+  const matchedId = applicationId ? rows.find((item) => item.id === applicationId)?.id : rows[0].id;
+  if (!matchedId) throw invalid('ไม่พบข้อมูลที่ตรงกัน โปรดตรวจสอบชื่อภาษาอังกฤษและหมายเลขโทรศัพท์ 4 หลักท้าย', 403);
+  const applications = await queryApplications({ applicationId: matchedId });
   if (!applications[0]) throw invalid('ไม่พบใบสมัคร', 404);
   return publicEditApplication(applications[0]);
 }

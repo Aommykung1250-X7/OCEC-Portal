@@ -301,7 +301,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
         </div>
 
         <p className="m-0 text-xs leading-relaxed text-[#5a6782]">
-          ออกเลขให้ทุกใบสมัครที่ส่งแล้วและยังไม่มีเลข ยกเว้นใบสมัครที่ลบแล้ว
+          ออกเลขให้ทุกใบสมัครที่ส่งแล้วและยังไม่มีเลข ยกเว้นใบสมัครที่ปฏิเสธหรือลบแล้ว
         </p>
 
         {loading ? (

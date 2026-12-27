@@ -1,9 +1,10 @@
+import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
 import { normalizeGradeKey } from '../shared/competitionGrades.js';
 import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
 import { enqueueCertificatePhotoRenameJobs, enqueueIntegrationJob } from './integrationQueue.js';
-import { getEffectivePublicResultYearValues } from './publicVisibility.js';
+import { expandAcademicYearValues, getEffectivePublicResultYearValues } from './publicVisibility.js';
 
 const clean = (value, length = 255) => String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, length);
 const normalized = (value) => clean(value).toLocaleLowerCase('en');
@@ -274,6 +275,8 @@ export async function publishResultBatch(examRoundId, adminId) {
     let openedFinalRounds = 0;
     const nextRoundType = nextExamRoundType(round.competition_id, round.round_type);
     if (nextRoundType && eligibleRows.length) {
+      const expandedYears = expandAcademicYearValues([round.year]);
+      const roundYears = expandedYears.length ? expandedYears : [String(round.year)];
       const finals = await client.query(`UPDATE exam_rounds final SET is_open=(
             final.schedule_confirmed = true
             AND NOT final.final_manually_closed
@@ -284,8 +287,8 @@ export async function publishResultBatch(examRoundId, adminId) {
               OR (final.manual_open_override = true AND (now() AT TIME ZONE 'Asia/Bangkok')::date <= final.close_date)
             )
           ), updated_at=now()
-        WHERE final.active=true AND final.competition_id=$1 AND final.year=$2 AND final.round_type=$3
-        RETURNING final.id, final.is_open`, [round.competition_id, round.year, nextRoundType]);
+        WHERE final.active=true AND final.competition_id=$1 AND final.year=ANY($2::text[]) AND final.round_type=$3
+        RETURNING final.id, final.is_open`, [round.competition_id, roundYears, nextRoundType]);
       openedFinalRounds = finals.rows.filter((final) => final.is_open).length;
       for (const heatItemId of eligibleRows) {
         // One notification per published source item, even if scheduling the next round comes later.
@@ -332,7 +335,8 @@ const activePublishedResultGuard = `res.published_at IS NOT NULL AND (
 function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds }) {
   const sourceRoundType = row.live_round_type || row.round_type;
   const sourceCompetitionId = row.live_competition_id || row.competition_id;
-  const sourceYear = String(row.live_year || row.year || '');
+  const rawSourceYear = String(row.live_year || row.year || '');
+  const sourceYear = formatGregorianCompetitionYear(rawSourceYear) || rawSourceYear;
   const targetRoundType = nextExamRoundType(sourceCompetitionId, sourceRoundType);
   const officiallyEligible = Boolean(
     targetRoundType
@@ -359,7 +363,7 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
   const targetLabel = targetRoundType === 'FINAL_X' ? 'Final X' : 'Final';
   const actionLabel = targetRoundType === 'FINAL_X' ? 'สมัครสอบ Final X' : 'สมัครสอบ Final';
   const itemInvitations = (invitationsByItem.get(row.application_item_id) || []).filter((inv) => inv.competition_id === sourceCompetitionId
-    && String(inv.year) === sourceYear
+    && (formatGregorianCompetitionYear(inv.year) || String(inv.year || '')) === sourceYear
     && inv.round_type === targetRoundType);
 
   const claimedInvitation = itemInvitations.find((inv) => Boolean(inv.claimed_application_id));
@@ -380,7 +384,7 @@ function buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds
   }
 
   const matchingCatalogRounds = activeTargetRounds.filter((round) => round.competition_id === sourceCompetitionId
-    && String(round.year) === sourceYear
+    && (formatGregorianCompetitionYear(round.year) || String(round.year || '')) === sourceYear
     && round.round_type === targetRoundType);
 
   const candidateRounds = itemInvitations.length
@@ -713,7 +717,7 @@ export async function listPublishedResultFilters() {
   return { targets, competitions, years, rounds, grades };
 }
 
-const HEAT_NUMBERING_ELIGIBILITY_SQL = "ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL";
+const HEAT_NUMBERING_ELIGIBILITY_SQL = "ai.exam_round_id=$1 AND a.status NOT IN ('draft','rejected') AND a.deleted_at IS NULL";
 
 function isHeatRoundClosedForNumbering(exam, today) {
   const lifecycle = computeRoundLifecycle({

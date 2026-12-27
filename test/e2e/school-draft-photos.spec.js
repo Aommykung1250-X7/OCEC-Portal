@@ -9,7 +9,7 @@ test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
 test.skip(process.env.PORTAL_STAGED_UPLOADS_ENABLED !== 'true', 'Requires the staged mock bucket');
 
-const key = '/api/registration-drafts/heat%3A2569';
+const key = '/api/registration-drafts/heat%3A2026';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const photoChunk = Buffer.alloc(1024 * 1024 - png.length, 0x3c);
 photoChunk.writeUInt32BE(photoChunk.length - 12);
@@ -77,7 +77,7 @@ test('100 one-MiB school photos survive closing the form, reopening and submitti
   await login(await other.newPage(), 'candidate');
   const pic = `${key}/photos/${applicants[0].certificatePhoto.uploadId}`;
   expect((await other.request.get(pic)).status()).toBe(404);
-  expect((await owner.request.get(pic.replace('2569', '2570'))).status()).toBe(404);
+  expect((await owner.request.get(pic.replace('2026', '2027'))).status()).toBe(404);
   expect((await other.request.put(key, { data: { revision: null, snapshot: snapshot(applicants) } })).status()).toBe(400);
   await other.close();
 
@@ -104,7 +104,7 @@ test('legacy Base64 draft opens and converts its photo on the next save', async 
   await db.connect();
   try {
     await db.query(`INSERT INTO registration_drafts(owner_id,draft_key,revision,snapshot,expires_at)
-      SELECT id,'heat:2569',gen_random_uuid(),$1,now()+interval '1 day' FROM users WHERE google_sub='ocec-test-coordinator'`,
+      SELECT id,'heat:2026',gen_random_uuid(),$1,now()+interval '1 day' FROM users WHERE google_sub='ocec-test-coordinator'`,
     [snapshot([student(700, { fileName: 'legacy.png', mimeType: 'image/png', dataBase64: png.toString('base64') })])]);
   } finally { await db.end(); }
   await page.reload();

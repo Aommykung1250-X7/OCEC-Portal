@@ -12,7 +12,7 @@ import { decryptQueuedEmailText, enqueueIntegrationJob, retryIntegrationJob } fr
 import { processIntegrationJob } from '../server/integrationWorker.js';
 import { checkApplicationCopies, checkWorkspaceHealth, addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, deleteGoogleDriveFile, downloadGoogleDriveFile, googleWorkspaceStatus, initializeGoogleDriveFolders, moveAndRenameGoogleDriveFile, sendGoogleWorkspaceEmail, syncGoogleWorkspaceSheetItem, uploadGoogleDriveFile, GOOGLE_WORKSPACE_REQUIRED_SCOPES } from '../server/googleWorkspace.js';
 import pg from 'pg';
-import { applyFinalIds, generateExamNumbers, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
+import { applyFinalIds, generateExamNumbers, getHeatExamNumberPreview, importFinalIds, importResultRows, listPublishedResults, publishResultBatch, resolveResultImportRow } from '../server/results.js';
 
 const testUrl = process.env.TEST_DATABASE_URL;
 
@@ -1316,22 +1316,52 @@ if (!testUrl) {
         [ties.length ? '2026-01-02' : '2026-01-01', draft.id]);
       ties.push(tie.rows[0].id);
     }
+    // CRIT-EXM-01: rejected and draft applications are excluded from Heat numbering & preview, while slip_issue is numbered normally
+    const rejectedInput = candidate('NumberRejected', roundId);
+    rejectedInput.applicant.firstNameEn = nameFixture(`AaaRej${runId}`);
+    const rejectedDraft = await createIndividualDraft(rejectedInput, ownerId);
+    await getPool().query("UPDATE applications SET status='rejected',submitted_at=now(),review_note='สลิปไม่ถูกต้อง' WHERE id=$1", [rejectedDraft.id]);
+
+    const draftOnlyInput = candidate('NumberDraftOnly', roundId);
+    draftOnlyInput.applicant.firstNameEn = nameFixture(`AaaDrf${runId}`);
+    const draftOnly = await createIndividualDraft(draftOnlyInput, ownerId);
+
+    const slipIssueInput = candidate('NumberSlipIssue', roundId);
+    slipIssueInput.applicant.firstNameEn = nameFixture(`ZzzzSlip${runId}`);
+    const slipIssueDraft = await createIndividualDraft(slipIssueInput, ownerId);
+    await getPool().query("UPDATE applications SET status='slip_issue',submitted_at=now() WHERE id=$1", [slipIssueDraft.id]);
+
     await assert.rejects(generateExamNumbers(roundId, adminId), (error) => error.statusCode === 409);
     await getPool().query('UPDATE exam_rounds SET final_manually_closed=true,is_open=false WHERE id=$1', [roundId]);
+
+    const preview = await getHeatExamNumberPreview(roundId);
+    assert.equal(preview.totalSubmitted, 8, 'preview counts pending, approved, and slip_issue only (excluding draft and rejected)');
+    assert.equal(preview.alreadyAssigned, 0);
+    assert.equal(preview.toAssign, 8);
+
     const generated = await generateExamNumbers(roundId, adminId);
-    assert.equal(generated.assigned, 7);
-    const numbers = await getPool().query(`SELECT ai.id,ai.exam_number,ap.first_name_en,ap.middle_name_en
+    assert.equal(generated.assigned, 8);
+    assert.equal(generated.totalSubmitted, 8);
+    const numbers = await getPool().query(`SELECT ai.id,a.id AS app_id,a.status,ai.exam_number,ap.first_name_en,ap.middle_name_en
       FROM application_items ai JOIN applications a ON a.id=ai.application_id
-      JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.exam_round_id=$1 ORDER BY ai.exam_number`, [roundId]);
-    assert.deepEqual(numbers.rows.map(({ exam_number }) => exam_number), ['5540001', '5540002', '5540003', '5540004','5540005','5540006','5540007']);
-    assert.deepEqual(numbers.rows.slice(4).map(row => row.id), [ties[0], ...ties.slice(1).sort()]);
-    assert.deepEqual(numbers.rows.slice(0,4).map(({ first_name_en, middle_name_en }) => [first_name_en, middle_name_en || '']), [
+      JOIN applicants ap ON ap.id=a.applicant_id WHERE ai.exam_round_id=$1 AND ai.exam_number IS NOT NULL ORDER BY ai.exam_number`, [roundId]);
+    assert.deepEqual(numbers.rows.map(({ exam_number }) => exam_number), ['5540001', '5540002', '5540003', '5540004', '5540005', '5540006', '5540007', '5540008']);
+    assert.deepEqual(numbers.rows.slice(4, 7).map(row => row.id), [ties[0], ...ties.slice(1).sort()]);
+    assert.deepEqual(numbers.rows.slice(0, 4).map(({ first_name_en, middle_name_en }) => [first_name_en, middle_name_en || '']), [
       [ada.applicant.firstNameEn, ''], [middleZoe.applicant.firstNameEn, 'Zoe'],
       [middleAbel.applicant.firstNameEn, 'Abel'], [zed.applicant.firstNameEn, ''],
     ], 'surname breaks first-name ties regardless of legacy middle names');
+    assert.equal(numbers.rows[7].app_id, slipIssueDraft.id, 'slip_issue application receives a Heat exam number');
+
+    const excludedRows = await getPool().query(
+      'SELECT a.id, ai.exam_number FROM applications a JOIN application_items ai ON ai.application_id=a.id WHERE a.id=ANY($1::uuid[])',
+      [[rejectedDraft.id, draftOnly.id]],
+    );
+    assert.ok(excludedRows.rows.every((row) => row.exam_number === null), 'rejected and draft applications must never receive a Heat exam number');
+
     const repeated = await generateExamNumbers(roundId, adminId);
     assert.equal(repeated.assigned, 0);
-    assert.equal(repeated.alreadyAssigned, 7);
+    assert.equal(repeated.alreadyAssigned, 8);
   });
 
   test('one application receives a separate Heat number on each of its three competition items', async (t) => {
@@ -1414,5 +1444,183 @@ if (!testUrl) {
     const duplicate = await importFinalIds(roundId, 'duplicate.xlsx', [unknown, { ...unknown, candidateName: 'Another Candidate' }], adminId);
     assert.deepEqual(duplicate.rows.map(({ matchStatus }) => matchStatus), ['duplicate', 'duplicate']);
     await assert.rejects(importFinalIds('bbb-heat-2569', 'wrong-round.xlsx', [unknown], adminId), (error) => error.statusCode === 404);
+  });
+
+  test('CRIT-REG-01: mixed legacy BE (2569) and CE (2026) rounds combine in one application, admin edit, and single Google Sheets workbook', async () => {
+    const db = getPool();
+    const beRoundId = `hkimo-be-2569-${runId}`;
+    const ceRoundId = `timo-ce-2026-${runId}`;
+    const extraCeRoundId = `hkiso-ce-2026-${runId}`;
+    await db.query(
+      `INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,exam_date,schedule_confirmed,is_open,active,paper_price_satang,online_price_satang) VALUES
+        ($1,'hkimo','HKIMO BE 2569','2569','HEAT',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+2,(now() AT TIME ZONE 'Asia/Bangkok')::date+10,true,true,true,75500,65500),
+        ($2,'timo','TIMO CE 2026','2026','HEAT',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+2,(now() AT TIME ZONE 'Asia/Bangkok')::date+10,true,true,true,75500,65500),
+        ($3,'hkiso','HKISO CE 2026','2026','HEAT',(now() AT TIME ZONE 'Asia/Bangkok')::date-1,(now() AT TIME ZONE 'Asia/Bangkok')::date+1,(now() AT TIME ZONE 'Asia/Bangkok')::date+2,(now() AT TIME ZONE 'Asia/Bangkok')::date+10,true,true,true,0,0)`,
+      [beRoundId, ceRoundId, extraCeRoundId],
+    );
+    for (const rid of [beRoundId, ceRoundId, extraCeRoundId]) {
+      await db.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [rid, gradeId]);
+      await db.query("INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,'center-554')", [rid]);
+    }
+
+    // 1) One applicant registers for BOTH a '2569' round and a '2026' round in the same application -> must succeed
+    const mixedInput = candidate('MixedBeCe', beRoundId);
+    mixedInput.items = [
+      { roundId: beRoundId, gradeId, format: 'paper', centerId: 'center-554' },
+      { roundId: ceRoundId, gradeId, format: 'paper', centerId: 'center-554' },
+    ];
+    const mixedDraft = await createIndividualDraft(mixedInput, ownerId);
+    assert.ok(mixedDraft.id);
+
+    // 2) Admin edit can also add a '2026' competition on an application whose primary item is '2569'
+    await db.query("UPDATE applications SET status='approved',submitted_at=now(),approved_at=now() WHERE id=$1", [mixedDraft.id]);
+    const itemRows = (await db.query('SELECT id, exam_round_id FROM application_items WHERE application_id=$1', [mixedDraft.id])).rows;
+    assert.equal(itemRows.length, 2);
+    const beItemId = itemRows.find((r) => r.exam_round_id === beRoundId).id;
+    const timoItemId = itemRows.find((r) => r.exam_round_id === ceRoundId).id;
+    const edited = await updateAdminApplication(mixedDraft.id, {
+      profile: { ...mixedInput.applicant, address: {} },
+      items: [
+        { applicationItemId: beItemId, roundId: beRoundId, gradeId, format: 'paper', centerId: 'center-554' },
+        { applicationItemId: timoItemId, roundId: ceRoundId, gradeId, format: 'paper', centerId: 'center-554' },
+        { roundId: extraCeRoundId, gradeId, format: 'paper', centerId: 'center-554' },
+      ],
+    }, adminId);
+    assert.equal(edited.id, mixedDraft.id);
+    const updatedItemRows = (await db.query('SELECT id, exam_round_id FROM application_items WHERE application_id=$1', [mixedDraft.id])).rows;
+    assert.equal(updatedItemRows.length, 3);
+    const ceItemId = updatedItemRows.find((r) => r.exam_round_id === extraCeRoundId).id;
+
+    // 3) Syncing both '2569' and '2026' items to Google Sheets writes into a single workbook (never splits into 2569 vs 2026 files)
+    const createdWorkbooks = [];
+    const tabsByWorkbook = new Map();
+    const originalFetch = globalThis.fetch;
+    process.env.GOOGLE_INTEGRATION_ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
+    process.env.GOOGLE_CLIENT_ID ||= 'test-client-id';
+    process.env.GOOGLE_CLIENT_SECRET ||= 'test-client-secret';
+    process.env.GOOGLE_INTEGRATION_REDIRECT_URI ||= 'http://127.0.0.1:3001/api/admin/google-workspace/callback';
+
+    globalThis.fetch = async (url, options = {}) => {
+      const target = String(url);
+      const method = options.method || 'GET';
+      if (target.includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-access', expires_in: 3600 }), { status: 200 });
+      }
+      if (target.includes('drive/v3/files') && method === 'GET' && target.includes('?q=')) {
+        return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      }
+      if (target.includes('drive/v3/files') && method === 'POST') {
+        const body = JSON.parse(options.body || '{}');
+        return new Response(JSON.stringify({ id: `folder-${body.name}` }), { status: 200 });
+      }
+      if (target.includes('drive/v3/files/') && method === 'GET') {
+        const id = decodeURIComponent(target.split('drive/v3/files/')[1].split('?')[0]);
+        return new Response(JSON.stringify({ id, parents: ['folder-Exam Sheets'], ownedByMe: true, trashed: false, mimeType: 'application/vnd.google-apps.spreadsheet', capabilities: { canEdit: true, canModifyContent: true } }), { status: 200 });
+      }
+      if (target.includes('drive/v3/files/') && method === 'PATCH') {
+        return new Response(JSON.stringify({ id: 'ok', parents: ['folder-Exam Sheets'] }), { status: 200 });
+      }
+      if (target.endsWith('sheets.googleapis.com/v4/spreadsheets?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties') && method === 'POST') {
+        const body = JSON.parse(options.body || '{}');
+        const id = `wb-${createdWorkbooks.length + 1}`;
+        const title = body.properties?.title || 'Workbook';
+        const firstTab = body.sheets?.[0]?.properties?.title || 'Sheet1';
+        createdWorkbooks.push({ id, title });
+        tabsByWorkbook.set(id, [{ properties: { sheetId: 100, title: firstTab, gridProperties: { rowCount: 1000, columnCount: 30 } } }]);
+        return new Response(JSON.stringify({
+          spreadsheetId: id,
+          spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${id}`,
+          properties: { title },
+          sheets: tabsByWorkbook.get(id),
+        }), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && target.includes(':batchUpdate') && method === 'POST') {
+        const id = decodeURIComponent(target.split('/spreadsheets/')[1].split(':')[0]);
+        const body = JSON.parse(options.body || '{}');
+        const replies = (body.requests || []).map((req) => {
+          if (req.addSheet) {
+            const existing = tabsByWorkbook.get(id) || [];
+            const sheetId = 100 + existing.length;
+            const props = { sheetId, title: req.addSheet.properties.title, gridProperties: { rowCount: 1000, columnCount: 30 } };
+            existing.push({ properties: props });
+            tabsByWorkbook.set(id, existing);
+            return { addSheet: { properties: props } };
+          }
+          if (req.createDeveloperMetadata) return { createDeveloperMetadata: { developerMetadata: req.createDeveloperMetadata.developerMetadata } };
+          return {};
+        });
+        return new Response(JSON.stringify({ replies }), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && target.includes('developerMetadata:search')) {
+        return new Response(JSON.stringify({ matchedDeveloperMetadata: [] }), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && target.includes('/values/') && target.includes(':append')) {
+        return new Response(JSON.stringify({ updates: { updatedRange: "'Tab'!A2:Y2" } }), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && target.includes('/values/') && method === 'PUT') {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && target.includes('/values/') && method === 'GET') {
+        return new Response(JSON.stringify({ values: [APPLICATION_HEADERS] }), { status: 200 });
+      }
+      if (target.includes('sheets.googleapis.com/v4/spreadsheets/') && method === 'GET') {
+        const id = decodeURIComponent(target.split('/spreadsheets/')[1].split('?')[0]);
+        return new Response(JSON.stringify({ spreadsheetId: id, sheets: tabsByWorkbook.get(id) || [] }), { status: 200 });
+      }
+      throw new Error(`Unexpected mock fetch: ${method} ${target}`);
+    };
+
+    const prevSheets = (await db.query('SELECT * FROM google_workspace_spreadsheets')).rows;
+    const prevTabs = (await db.query('SELECT * FROM google_workspace_sheet_tabs')).rows;
+    const prevConn = (await db.query('SELECT * FROM google_workspace_connection')).rows;
+    try {
+      await db.query('DELETE FROM google_workspace_sheet_tabs');
+      await db.query('DELETE FROM google_workspace_spreadsheets');
+      if (!prevConn.length) {
+        const authUrl = await createGoogleWorkspaceAuthorizationUrl(adminId);
+        const state = new URL(authUrl).searchParams.get('state');
+        globalThis.fetch = (orig => async (u, o = {}) => {
+          if (String(u).includes('oauth2.googleapis.com/token')) {
+            return new Response(JSON.stringify({ access_token: 'mock-access', refresh_token: 'mock-refresh', expires_in: 3600, scope: GOOGLE_WORKSPACE_REQUIRED_SCOPES.join(' ') }), { status: 200 });
+          }
+          if (String(u).includes('openidconnect.googleapis.com/v1/userinfo')) {
+            return new Response(JSON.stringify({ email: 'sheets-mixed@example.test', email_verified: true }), { status: 200 });
+          }
+          return orig(u, o);
+        })(globalThis.fetch);
+        await completeGoogleWorkspaceAuthorization(adminId, 'mock-code', state);
+      }
+      const beSync = await syncGoogleWorkspaceSheetItem(beItemId);
+      const ceSync = await syncGoogleWorkspaceSheetItem(ceItemId);
+      assert.equal(beSync.spreadsheetUrl, ceSync.spreadsheetUrl, 'both 2569 and 2026 rounds must sync into the exact same annual spreadsheet');
+      assert.equal(createdWorkbooks.length, 1);
+      assert.equal(createdWorkbooks[0].title, 'OCEC Applications 2026');
+      assert.equal(beSync.tab, 'HKIMO - Heat 2026');
+      assert.equal(ceSync.tab, 'HKISO - Heat 2026');
+
+      // 4) When a legacy '2569' workbook row already exists in DB, syncing a '2026' round reuses that existing workbook without creating a duplicate
+      await db.query('DELETE FROM google_workspace_sheet_rows WHERE exam_round_id=ANY($1::text[])', [[beRoundId, ceRoundId, extraCeRoundId]]);
+      await db.query('DELETE FROM google_workspace_sheet_tabs');
+      await db.query('DELETE FROM google_workspace_spreadsheets');
+      tabsByWorkbook.set('legacy-wb-2569', [{ properties: { sheetId: 200, title: 'HKIMO - Heat 2569', gridProperties: { rowCount: 1000, columnCount: 30 } } }]);
+      await db.query(
+        "INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url) VALUES('2569','legacy-wb-2569','OCEC Applications 2569','https://docs.google.com/spreadsheets/d/legacy-wb-2569')",
+      );
+      const reuseSync = await syncGoogleWorkspaceSheetItem(ceItemId);
+      assert.equal(reuseSync.spreadsheetUrl, 'https://docs.google.com/spreadsheets/d/legacy-wb-2569');
+      assert.equal(createdWorkbooks.length, 1, 'must reuse existing 2569 workbook instead of creating a new 2026 spreadsheet');
+    } finally {
+      globalThis.fetch = originalFetch;
+      await db.query('DELETE FROM google_workspace_sheet_rows WHERE exam_round_id=ANY($1::text[])', [[beRoundId, ceRoundId, extraCeRoundId]]);
+      await db.query('DELETE FROM google_workspace_sheet_tabs');
+      await db.query('DELETE FROM google_workspace_spreadsheets');
+      for (const s of prevSheets) {
+        await db.query('INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url,updated_at) VALUES($1,$2,$3,$4,$5)', [s.academic_year, s.drive_file_id, s.title, s.spreadsheet_url, s.updated_at]);
+      }
+      for (const t of prevTabs) {
+        await db.query('INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title) VALUES($1,$2,$3,$4)', [t.exam_round_id, t.academic_year, t.sheet_id, t.title]);
+      }
+      if (!prevConn.length) await db.query('DELETE FROM google_workspace_connection');
+    }
   });
 }

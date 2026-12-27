@@ -1,3 +1,5 @@
+import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
+import { expandAcademicYearValues } from './publicVisibility.js';
 import { deliveryLayout, migrateDeliveryTab, deliveryWorkbook, deliveryRow, selectDeliveries } from './deliverySheets.js';
 import { APPLICATION_HEADERS_26, applicationValuesFrom26, APPLICATION_HEADERS, APPLICATION_HEADERS_WITH_MIDDLE, LEGACY_APPLICATION_HEADERS, applicationValuesFromPrevious, applicationValuesFromLegacy, clearApplicationSheetRowByItemId, ensureApplicationSheetLayout, writeApplicationSheetRow } from './applicationSheetLayout.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
@@ -791,9 +793,15 @@ async function moveSpreadsheetToFolder(spreadsheetId, sheetsRootId, request, exi
   await request(`${DRIVE_API}/files/${encodeURIComponent(spreadsheetId)}?${params}`, { method: 'PATCH', body: JSON.stringify({}) });
 }
 
+const canonicalSheetYear = (value) => formatGregorianCompetitionYear(value) || String(value ?? '').trim();
+const sheetYearCandidates = (value) => {
+  const expanded = expandAcademicYearValues([value]);
+  return expanded.length ? expanded : [String(value ?? '').trim()];
+};
+
 function sheetTabTitle(round) {
   const type = round.round_type === 'HEAT' ? 'Heat' : round.round_type === 'FINAL' ? 'Final' : 'Final X';
-  const title = `${round.short_name} - ${type} ${round.year}`.replace(/[\\/?*\[\]:]/g, '-').slice(0, 95);
+  const title = `${round.short_name} - ${type} ${canonicalSheetYear(round.year)}`.replace(/[\\/?*\[\]:]/g, '-').slice(0, 95);
   return title || `Exam ${round.id}`.slice(0, 95);
 }
 
@@ -809,22 +817,31 @@ async function ensureSpreadsheetAndTab(round, lease) {
   }
 
   const title = sheetTabTitle(round);
-  const existingWorkbook = await getPool().query('SELECT * FROM google_workspace_spreadsheets WHERE academic_year=$1', [round.year]);
+  const canonicalYear = canonicalSheetYear(round.year);
+  const yearCandidates = sheetYearCandidates(canonicalYear);
+  const existingWorkbook = await getPool().query(
+    'SELECT * FROM google_workspace_spreadsheets WHERE academic_year=ANY($1::text[]) ORDER BY (academic_year=$2) DESC LIMIT 1',
+    [yearCandidates, canonicalYear],
+  );
   let workbook = existingWorkbook.rows[0];
   if (!workbook) {
     const { sheets } = await initializeGoogleDriveFolders({ lease });
-    const name = `OCEC Applications ${round.year}`;
-    const query = new URLSearchParams({ q: `trashed=false and mimeType='application/vnd.google-apps.spreadsheet' and name='${driveQueryString(name)}'`, fields: 'files(id)', pageSize: '2' });
-    const found = await request(`${DRIVE_API}/files?${query}`);
-    if (found.files?.length > 1) throw new Error(`Multiple workbooks named ${name}; select the correct workbook before syncing`);
-    const priorId = found.files?.[0]?.id;
+    const name = `OCEC Applications ${canonicalYear}`;
+    const findDriveFileByName = async (candidateName) => {
+      const query = new URLSearchParams({ q: `trashed=false and mimeType='application/vnd.google-apps.spreadsheet' and name='${driveQueryString(candidateName)}'`, fields: 'files(id)', pageSize: '2' });
+      const found = await request(`${DRIVE_API}/files?${query}`);
+      if (found.files?.length > 1) throw new Error(`Multiple workbooks named ${candidateName}; select the correct workbook before syncing`);
+      return found.files?.[0]?.id || null;
+    };
+    const legacyName = round.year && String(round.year).trim() !== canonicalYear ? `OCEC Applications ${String(round.year).trim()}` : null;
+    const priorId = (await findDriveFileByName(name)) || (legacyName ? await findDriveFileByName(legacyName) : null);
     const priorFile = priorId && await checkSpreadsheetAccess(priorId, request);
     const created = priorId ? await request(`${SHEETS_API}/spreadsheets/${encodeURIComponent(priorId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`)
       : await createSpreadsheet(name, title, sheets.id, request);
     if (priorId) await moveSpreadsheetToFolder(priorId, sheets.id, request, priorFile);
     const saved = await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_spreadsheets(academic_year,drive_file_id,title,spreadsheet_url)
       VALUES($1,$2,$3,$4) ON CONFLICT(academic_year) DO UPDATE SET academic_year=excluded.academic_year
-      RETURNING *`, [round.year, created.spreadsheetId, created.properties?.title || `OCEC Applications ${round.year}`, created.spreadsheetUrl]));
+      RETURNING *`, [canonicalYear, created.spreadsheetId, created.properties?.title || name, created.spreadsheetUrl]));
     workbook = saved.rows[0];
     let first = created.sheets?.find((sheet) => sheet.properties.title === title)?.properties;
     if (!first) {
@@ -832,7 +849,7 @@ async function ensureSpreadsheetAndTab(round, lease) {
       first = added.replies?.[0]?.addSheet?.properties;
     }
     if (first) await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
-      VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, first.sheetId, first.title]));
+      VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, workbook.academic_year, first.sheetId, first.title]));
     return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: first?.sheetId, title: first?.title };
   }
 
@@ -848,7 +865,7 @@ async function ensureSpreadsheetAndTab(round, lease) {
   }
   if (!Number.isInteger(sheetId)) throw new Error('Google Sheets did not return a worksheet ID');
   await saveGoogleResult(lease, (client) => client.query(`INSERT INTO google_workspace_sheet_tabs(exam_round_id,academic_year,sheet_id,title)
-    VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, round.year, sheetId, title]));
+    VALUES($1,$2,$3,$4) ON CONFLICT(exam_round_id) DO UPDATE SET academic_year=excluded.academic_year,sheet_id=excluded.sheet_id,title=excluded.title`, [round.id, workbook.academic_year, sheetId, title]));
   return { spreadsheetId: workbook.drive_file_id, spreadsheet_url: workbook.spreadsheet_url, sheet_id: sheetId, title };
 }
 
@@ -902,13 +919,13 @@ async function applicationRowsForSheets(applicationItemId = null, filters = {}) 
     WHERE (($7::boolean AND a.status IN ('pending','approved','slip_issue')) OR (NOT $7::boolean AND a.status='approved'))
       AND a.deleted_at IS NULL
       AND ($1::uuid IS NULL OR ai.id=$1)
-      AND ($2::text IS NULL OR r.year=$2)
+      AND ($2::text[] IS NULL OR r.year=ANY($2::text[]))
       AND ($3::text IS NULL OR c.short_name=$3)
       AND ($4::text IS NULL OR g.label=$4)
       AND ($5::date IS NULL OR (a.submitted_at AT TIME ZONE 'Asia/Bangkok')::date >= $5::date)
       AND ($6::date IS NULL OR (a.submitted_at AT TIME ZONE 'Asia/Bangkok')::date <= $6::date)
     ORDER BY r.year DESC, c.short_name, r.round_type, ap.last_name_en, ap.first_name_en`,
-  [applicationItemId, filters.year || null, filters.competition || null, filters.grade || null, filters.startDate || null, filters.endDate || null,
+  [applicationItemId, filters.year ? sheetYearCandidates(filters.year) : null, filters.competition || null, filters.grade || null, filters.startDate || null, filters.endDate || null,
     filters.includeSubmittedNonRejected === true]);
   return result.rows;
 }
@@ -950,7 +967,8 @@ async function writeApplicationItem(spreadsheetId, title, row, lease, repair=fal
 
 async function withSheetYearLock(year, work) {
   const client = createDatabaseClient();
-  const key = `ocec-google-sheet-year-${year}`;
+  const normalizedYear = /^\d{4}$/.test(String(year || '').trim()) ? canonicalSheetYear(year) : year;
+  const key = `ocec-google-sheet-year-${normalizedYear}`;
   try {
     await client.connect();
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
@@ -1024,7 +1042,7 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
   if (expectedSheetTitle && expectedSheetTitle !== tab.title) {
     throw manualReviewError(`Google Sheets target mismatch for round ${examRoundId}: expected tab ${expectedSheetTitle}, found ${tab.title}`);
   }
-  if (expectedAcademicYear && expectedAcademicYear !== tab.academic_year) {
+  if (expectedAcademicYear && canonicalSheetYear(expectedAcademicYear) !== canonicalSheetYear(tab.academic_year)) {
     throw manualReviewError(`Google Sheets target mismatch for round ${examRoundId}: expected academic year ${expectedAcademicYear}, found ${tab.academic_year}`);
   }
 
@@ -1096,9 +1114,10 @@ export async function syncGoogleWorkspaceSheets() {
   const rows = await applicationRowsForSheets();
   const counters = { inserted: 0, updated: 0, spreadsheets: {}, tabs: {} };
   for (const row of rows) {
-    const result = await syncSheetRow(row.application_item_id, row.academic_year);
+    const canonicalYear = canonicalSheetYear(row.academic_year);
+    const result = await syncSheetRow(row.application_item_id, canonicalYear);
     if (result.skipped) continue;
-    counters.spreadsheets[row.academic_year] = result.spreadsheetUrl;
+    counters.spreadsheets[canonicalYear] = result.spreadsheetUrl;
     counters.tabs[row.exam_round_id] = result.tab;
     counters[result.outcome] += 1;
   }
@@ -1294,16 +1313,18 @@ export async function updateGoogleWorkspaceApplicationLayouts({ dryRun = false }
 export async function checkApplicationCopies({year,competition,repair=false}={}) {
   if(!await getConnection() || googleJobsPaused()) throw Object.assign(new Error('กรุณาเชื่อมต่อ Google อีกครั้ง'),{statusCode:409});
   const {checkYear}=await import('./sheetChecks.js');
-  const years=year?[year]:(await getPool().query(`SELECT DISTINCT r.year FROM exam_rounds r
+  const rawYears=year?[year]:(await getPool().query(`SELECT DISTINCT r.year FROM exam_rounds r
     JOIN application_items i ON i.exam_round_id=r.id JOIN applications a ON a.id=i.application_id
     WHERE a.status='approved' AND a.deleted_at IS NULL`)).rows.map(r=>r.year);
+  const years=[...new Set(rawYears.map(y=>canonicalSheetYear(y)))];
   const totals={matched:0,missing:0,outdated:0,conflict:0,queued:0};
   for(const y of years) {
     await withSheetYearLock(y,async()=>{
       const rows=await applicationRowsForSheets(null,{year:y,competition});
       if (repair && rows.length) {
         const { rows: [workbook] } = await getPool().query(
-          'SELECT drive_file_id FROM google_workspace_spreadsheets WHERE academic_year=$1', [y]);
+          'SELECT drive_file_id FROM google_workspace_spreadsheets WHERE academic_year=ANY($1::text[]) ORDER BY (academic_year=$2) DESC LIMIT 1',
+          [sheetYearCandidates(y), y]);
         if (workbook) await checkSpreadsheetAccess(workbook.drive_file_id, googleRequest);
       }
       const result=await checkYear(rows,googleRequest,rowValues,repair);

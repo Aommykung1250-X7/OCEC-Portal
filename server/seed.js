@@ -68,7 +68,7 @@ export async function seed() {
     for (const competition of competitions) {
       const roundId = `${competition.id}-heat-2569`;
       await client.query(`INSERT INTO exam_rounds(id, competition_id, title, year, round_type, open_date, close_date, edit_close_date, exam_date, exam_start_time, exam_end_time, schedule_confirmed, manual_open_override, is_open, accent, paper_price_satang, online_price_satang, description)
-        VALUES($1,$2,$3,'2569','HEAT',$4,$5,$5,$6,$7,$8,true,false,true,$9,75500,65500,$10) ON CONFLICT (id) DO NOTHING`, [roundId, competition.id, competition.name, seedOpenDate, seedCloseDate, seedExamDate, competition.start, competition.end, competition.accent, `${competition.name} · HEAT ROUND · ปีการศึกษา 2569`]);
+        VALUES($1,$2,$3,'2026','HEAT',$4,$5,$5,$6,$7,$8,true,false,true,$9,75500,65500,$10) ON CONFLICT (id) DO NOTHING`, [roundId, competition.id, competition.name, seedOpenDate, seedCloseDate, seedExamDate, competition.start, competition.end, competition.accent, `${competition.name} · HEAT ROUND · ปีการศึกษา 2026`]);
       for (const grade of competition.grades) {
         await client.query('INSERT INTO exam_round_grades(exam_round_id, grade_id) SELECT $1,id FROM grade_catalog WHERE label=$2 ON CONFLICT DO NOTHING', [roundId, grade]);
       }

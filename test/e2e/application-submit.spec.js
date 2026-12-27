@@ -126,7 +126,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await photo.setInputFiles({ name: 'portrait-new.png', mimeType: 'image/png', buffer: photoBuffer });
   await expect(page.getByText('portrait-new.png', { exact: true })).toBeVisible();
   await expect.poll(async () => {
-    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2026')).json();
     return draft?.snapshot?.certificatePhoto?.fileName;
   }).toBe('portrait-new.png');
   await page.reload();
@@ -210,7 +210,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tailwind Applicant' })).toBeVisible();
-  const draft = await page.request.get('/api/registration-drafts/heat%3A2569');
+  const draft = await page.request.get('/api/registration-drafts/heat%3A2026');
   expect(await draft.json()).toEqual({ draft: null });
 });
 
