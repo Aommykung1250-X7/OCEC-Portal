@@ -383,7 +383,7 @@ if (!testUrl) {
     });
     assert.equal(heatNoPhoto.statusCode, 201, heatNoPhoto.body);
     const rejectedAppId = heatNoPhoto.json().application.id;
-    // Reject this one -> MUST still be included in Heat numbering!
+    // Reject this one -> MUST be excluded from Heat numbering (CRIT-EXM-01 / BR-09)
     await db.query("UPDATE applications SET status='rejected', review_note='Test reject' WHERE id=$1", [rejectedAppId]);
 
     // Submit School Batch with 2 students: one WITH photo, one WITHOUT photo -> then admin-delete the second student!
@@ -438,7 +438,7 @@ if (!testUrl) {
     const assignedBeforeManual = (await db.query('SELECT count(*)::int AS c FROM application_items WHERE exam_round_id=$1 AND exam_number IS NOT NULL', [bbbHeat.id])).rows[0].c;
     assert.equal(assignedBeforeManual, 0, 'closing Heat must NOT auto-generate exam numbers');
 
-    // Preview shows exact per-center counts (excluding deleted & draft, including rejected!)
+    // Preview shows exact per-center counts (excluding deleted, draft, and rejected!)
     const previewRes = await app.inject({
       method: 'GET',
       url: `/api/admin/exams/${bbbHeat.id}/exam-numbers/preview`,
@@ -446,11 +446,11 @@ if (!testUrl) {
     });
     assert.equal(previewRes.statusCode, 200, previewRes.body);
     const preview = previewRes.json();
-    assert.equal(preview.totalSubmitted, 3);
+    assert.equal(preview.totalSubmitted, 2);
     assert.equal(preview.alreadyAssigned, 0);
-    assert.equal(preview.toAssign, 3);
+    assert.equal(preview.toAssign, 2);
     assert.equal(preview.centers.find((c) => c.centerCode === '554').toAssign, 2);
-    assert.equal(preview.centers.find((c) => c.centerCode === '555').toAssign, 1);
+    assert.equal(preview.centers.find((c) => c.centerCode === '555'), undefined);
 
     // Manual generate Heat exam numbers
     const genRes = await app.inject({
@@ -460,15 +460,15 @@ if (!testUrl) {
       payload: { confirm: true },
     });
     assert.equal(genRes.statusCode, 200, genRes.body);
-    assert.equal(genRes.json().assigned, 3);
+    assert.equal(genRes.json().assigned, 2);
     assert.equal(genRes.json().renameJobsQueued, 2);
 
-    // Verify rejected got a number, deleted did NOT
+    // Verify neither rejected nor deleted got a number; pending/approved got sequential center numbers
     const rejectedExamNo = (await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [rejectedAppId])).rows[0].exam_number;
     const deletedExamNo = (await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [schoolDeletedId])).rows[0].exam_number;
     const nichaExamNo = (await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [appWithPhotoId])).rows[0].exam_number;
     const arunExamNo = (await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [schoolKeptId])).rows[0].exam_number;
-    assert.ok(rejectedExamNo?.startsWith('555'));
+    assert.equal(rejectedExamNo, null);
     assert.equal(deletedExamNo, null);
     assert.equal(arunExamNo, '5540001'); // Arun sorts before Nicha
     assert.equal(nichaExamNo, '5540002');
@@ -482,7 +482,7 @@ if (!testUrl) {
     });
     assert.equal(genAgain.statusCode, 200);
     assert.equal(genAgain.json().assigned, 0);
-    assert.equal(genAgain.json().alreadyAssigned, 3);
+    assert.equal(genAgain.json().alreadyAssigned, 2);
 
     // 5. Test Google Drive photo auto-rename job: failure + admin retry -> success!
     drivePatches.length = 0;
@@ -622,7 +622,7 @@ if (!testUrl) {
     });
     assert.equal(genIncremental.statusCode, 200);
     assert.equal(genIncremental.json().assigned, 1);
-    assert.equal(genIncremental.json().alreadyAssigned, 3);
+    assert.equal(genIncremental.json().alreadyAssigned, 2);
     assert.equal((await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [validTempSubmit.json().application.id])).rows[0].exam_number, '5540003');
     assert.equal((await db.query('SELECT exam_number FROM application_items WHERE application_id=$1', [appWithPhotoId])).rows[0].exam_number, '5540002');
 

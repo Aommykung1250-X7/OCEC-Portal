@@ -48,6 +48,8 @@ export function finalGrantCookie(token, maxAge = 600) {
 
 export function finalGrantHash(token) { return token ? hash(token) : null; }
 
+const CANONICAL_YEAR_SQL = (expr) => `CASE WHEN ${expr} ~ '^[0-9]{4}$' AND (${expr})::integer >= 2400 THEN ((${expr})::integer - 543)::text ELSE ${expr} END`;
+
 const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_item_id, fi.final_exam_round_id,
     heat_application.id AS heat_application_id, heat_application.owner_user_id, heat_application.source AS heat_source,
     heat_application.submitted_at AS heat_submitted_at,
@@ -72,7 +74,7 @@ const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_
     AND heat_application.deleted_at IS NULL
     AND ${activePublishedBatchClause}
     AND ${eligibleAwardClause}
-    AND heat_round.year=final_round.year AND final_round.final_manually_closed=false
+    AND ${CANONICAL_YEAR_SQL('heat_round.year')}=${CANONICAL_YEAR_SQL('final_round.year')} AND final_round.final_manually_closed=false
     AND (
       (final_round.manual_open_override = true AND (final_round.close_date IS NULL OR (now() AT TIME ZONE 'Asia/Bangkok')::date <= final_round.close_date))
       OR (final_round.schedule_confirmed = true AND final_round.open_date IS NOT NULL AND final_round.close_date IS NOT NULL
@@ -191,7 +193,7 @@ export async function ensureFinalXInvitations(db = getPool()) {
     JOIN application_items ai ON ai.id=res.application_item_id
     JOIN applications a ON a.id=ai.application_id AND a.deleted_at IS NULL
     JOIN exam_rounds source ON source.id=ai.exam_round_id
-    JOIN exam_rounds target ON target.competition_id=source.competition_id AND target.year=source.year
+    JOIN exam_rounds target ON target.competition_id=source.competition_id AND ${CANONICAL_YEAR_SQL('target.year')}=${CANONICAL_YEAR_SQL('source.year')}
       AND target.active=true
       AND (
         (source.round_type='HEAT' AND target.round_type='FINAL'

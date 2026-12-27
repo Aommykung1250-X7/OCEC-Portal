@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getPool, transaction } from './db.js';
-import { loadPublicVisibilityState, normalizePublicVisibilityInput, persistPublicVisibilitySettings } from './publicVisibility.js';
+import { expandAcademicYearValues, loadPublicVisibilityState, normalizePublicVisibilityInput, persistPublicVisibilitySettings } from './publicVisibility.js';
 import { DEFAULT_CENTER_CATALOG, isOnlineCenter, ONLINE_CENTER_CODE, ONLINE_CENTER_ID } from '../src/centers.js';
 import { finalPackageCatalogFields, finalPackagePriceColumns } from './finalPackages.js';
 import { getCompetitionGradeLabels, normalizeGradeKey } from '../shared/competitionGrades.js';
@@ -83,17 +83,19 @@ async function resolveCompetitionGradeIds(client, competitionId) {
 async function hasSourceResultsPublished(client, competitionId, year, roundTypeValue) {
   const sourceType = getSourceRoundTypeFor(roundTypeValue);
   if (!sourceType) return true;
+  const expanded = expandAcademicYearValues([year]);
+  const years = expanded.length ? expanded : [String(year ?? '')];
   const res = await client.query(
     `SELECT 1
      FROM results r
      JOIN application_items ai ON ai.id = r.application_item_id
      JOIN exam_rounds sr ON sr.id = ai.exam_round_id
      WHERE sr.competition_id = $1
-       AND sr.year = $2
+       AND sr.year = ANY($2::text[])
        AND sr.round_type = $3
        AND r.published_at IS NOT NULL
      LIMIT 1`,
-    [competitionId, year, sourceType],
+    [competitionId, years, sourceType],
   );
   return res.rowCount > 0;
 }
@@ -154,7 +156,7 @@ async function loadCatalogWithClient(client) {
     competitionGrades[row.competition_id] ||= [];
     competitionGrades[row.competition_id].push(row.label);
   }
-  const publishedSources = new Set(publishedSourceRes.rows.map((row) => `${row.competition_id}:${row.year}:${row.round_type}`));
+  const publishedSources = new Set(publishedSourceRes.rows.map((row) => `${row.competition_id}:${formatGregorianCompetitionYear(row.year) || row.year}:${row.round_type}`));
   const globalShirtImages = Object.fromEntries(shirtImages.rows.map((row) => [row.kind, row.version]));
   const shirtImagesByRound = new Map();
   for (const row of roundShirtImages.rows) {
@@ -199,7 +201,7 @@ async function loadCatalogWithClient(client) {
       const scheduleConfirmed = row.schedule_confirmed !== undefined ? Boolean(row.schedule_confirmed) : Boolean(openDate && closeDate);
       const manualOpenOverride = Boolean(row.manual_open_override);
       const sourceRoundType = getSourceRoundTypeFor(row.round_type);
-      const sourceResultsPublished = sourceRoundType ? publishedSources.has(`${row.competition_id}:${row.year}:${sourceRoundType}`) : true;
+      const sourceResultsPublished = sourceRoundType ? publishedSources.has(`${row.competition_id}:${formatGregorianCompetitionYear(row.year) || row.year}:${sourceRoundType}`) : true;
       const centerIds = links.rows.filter((item) => item.exam_round_id === row.id && item.center_id).map((item) => item.center_id);
       const boundGrades = links.rows
         .filter((item) => item.exam_round_id === row.id && item.grade_id)

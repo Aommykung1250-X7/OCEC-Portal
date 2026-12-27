@@ -348,15 +348,105 @@ if (!databaseUrl) {
         certificatePhoto: photo,
       }, teacherId, proxyToken), (error) => [403, 409].includes(error.statusCode));
 
-      // 5) Ambiguous public edit (two applications with identical English name + phone last 4) stops with 409 and tells user to contact staff
+      // 5) Ambiguous public edit (two independent applications with identical English name + phone last 4) stops with 409 and tells user to contact staff
       const dupNameApplicant = { firstNameEn: nameFixture(`Twin${runId}`), middleNameEn: '', lastNameEn: 'Same', dateOfBirth: '2016-01-01', schoolName: 'School One', contactEmail: `twin1-${runId}@example.test`, contactPhone: '0859991234' };
+      const dupNameFull = `${dupNameApplicant.firstNameEn} Same`;
       const dupNameApp1 = await createIndividualDraft({ applicant: dupNameApplicant, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
-      const dupNameApp2 = await createIndividualDraft({ applicant: { ...dupNameApplicant, dateOfBirth: '2015-01-01', schoolName: 'School Two' }, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
+      const dupNameApp2 = await createIndividualDraft({ applicant: { ...dupNameApplicant, dateOfBirth: '2015-01-01', schoolName: 'School Two', contactPhone: '0891111234' }, items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }], pastPaperIds: [] }, parentId);
+      await db.query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date+1 WHERE id=$1", [sharedHeatRoundId]);
       await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[dupNameApp1.id, dupNameApp2.id]]);
+
+      // Wrong phone last 4 must return generic 403 (not 409) so attackers cannot probe duplicate-name existence
       await assert.rejects(
-        getPublicApplicationForEdit(`${dupNameApplicant.firstNameEn} Same`, '1234'),
+        verifyPublicEditAccess({ applicationId: dupNameApp1.id, candidateName: dupNameFull, phoneLast4: '0000' }),
+        (error) => error.statusCode === 403,
+      );
+
+      // Correct phone last 4 across two independent applications refuses with 409 on both API and service helpers (even when applicationId is given)
+      await assert.rejects(
+        verifyPublicEditAccess({ applicationId: dupNameApp1.id, candidateName: dupNameFull, phoneLast4: '1234' }),
         (error) => error.statusCode === 409 && /ติดต่อเจ้าหน้าที่/.test(error.message),
       );
+      const editAccessRes = await app.inject({
+        method: 'POST',
+        url: '/api/public/applications/edit-access',
+        payload: { applicationId: dupNameApp2.id, candidateName: dupNameFull, phoneLast4: '1234' },
+      });
+      assert.equal(editAccessRes.statusCode, 409, editAccessRes.body);
+      assert.match(editAccessRes.json().error, /ติดต่อเจ้าหน้าที่/);
+      assert.equal(editAccessRes.json().accessToken, undefined);
+
+      await assert.rejects(
+        getPublicApplicationForEdit(dupNameFull, '1234'),
+        (error) => error.statusCode === 409 && /ติดต่อเจ้าหน้าที่/.test(error.message),
+      );
+      await assert.rejects(
+        getPublicApplicationForEdit(dupNameFull, '1234', dupNameApp1.id),
+        (error) => error.statusCode === 409 && /ติดต่อเจ้าหน้าที่/.test(error.message),
+      );
+
+      // Cross-round ambiguity (same name + phone last 4 in two different rounds in the same visible year) also refuses with 409
+      const crossRoundApp = await createIndividualDraft({
+        applicant: { ...dupNameApplicant, firstNameEn: nameFixture(`Cross${runId}`), contactPhone: '0812227788' },
+        items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }],
+        pastPaperIds: [],
+      }, parentId);
+      const crossRoundApp2 = await createIndividualDraft({
+        applicant: { ...dupNameApplicant, firstNameEn: nameFixture(`Cross${runId}`), schoolName: 'Other Academy', contactPhone: '0893337788' },
+        items: [{ roundId: 'bbb-heat-2569', gradeId, format: 'paper', centerId }],
+        pastPaperIds: [],
+      }, parentId);
+      await db.query("UPDATE exam_rounds SET edit_close_date=(now() AT TIME ZONE 'Asia/Bangkok')::date+1 WHERE id='bbb-heat-2569'");
+      await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[crossRoundApp.id, crossRoundApp2.id]]);
+      await assert.rejects(
+        verifyPublicEditAccess({ applicationId: crossRoundApp.id, candidateName: `${nameFixture(`Cross${runId}`)} Same`, phoneLast4: '7788' }),
+        (error) => error.statusCode === 409 && /ติดต่อเจ้าหน้าที่/.test(error.message),
+      );
+
+      // Same name with DIFFERENT phone last 4 remains unambiguous and succeeds
+      const diffPhoneName = nameFixture(`DiffPhone${runId}`);
+      const diffPhoneApp1 = await createIndividualDraft({
+        applicant: { ...dupNameApplicant, firstNameEn: diffPhoneName, contactPhone: '0811112468' },
+        items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }],
+        pastPaperIds: [],
+      }, parentId);
+      const diffPhoneApp2 = await createIndividualDraft({
+        applicant: { ...dupNameApplicant, firstNameEn: diffPhoneName, schoolName: 'Other School', contactPhone: '0822221357' },
+        items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }],
+        pastPaperIds: [],
+      }, parentId);
+      await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[diffPhoneApp1.id, diffPhoneApp2.id]]);
+      const diffPhoneOk = await verifyPublicEditAccess({ applicationId: diffPhoneApp1.id, candidateName: `${diffPhoneName} Same`, phoneLast4: '2468' });
+      assert.equal(diffPhoneOk.application.id, diffPhoneApp1.id);
+      assert.ok(diffPhoneOk.accessToken);
+
+      // Hidden older-year duplicate does NOT block editing the current visible year's application
+      const oldYearRoundId = `timo-heat-old-vis-${runId}`;
+      const priorVis = (await db.query('SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true')).rows[0] || null;
+      try {
+        await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,edit_close_date,is_open,active)
+          VALUES($1,'timo','TIMO Old Hidden','2024','HEAT',current_date-1,current_date+1,current_date+5,true,true)`, [oldYearRoundId]);
+        await db.query('INSERT INTO exam_round_grades(exam_round_id,grade_id) VALUES($1,$2)', [oldYearRoundId, gradeId]);
+        await db.query('INSERT INTO exam_round_centers(exam_round_id,center_id) VALUES($1,$2)', [oldYearRoundId, centerId]);
+        const hiddenYearName = nameFixture(`OldVis${runId}`);
+        const oldApp = await createIndividualDraft({
+          applicant: { ...dupNameApplicant, firstNameEn: hiddenYearName, contactPhone: '0850006789' },
+          items: [{ roundId: oldYearRoundId, gradeId, format: 'paper', centerId }],
+          pastPaperIds: [],
+        }, parentId);
+        const curApp = await createIndividualDraft({
+          applicant: { ...dupNameApplicant, firstNameEn: hiddenYearName, contactPhone: '0890006789' },
+          items: [{ roundId: sharedHeatRoundId, gradeId, format: 'paper', centerId }],
+          pastPaperIds: [],
+        }, parentId);
+        await db.query("UPDATE applications SET status='approved' WHERE id=ANY($1::uuid[])", [[oldApp.id, curApp.id]]);
+        await db.query("UPDATE public_visibility_settings SET status_years=ARRAY['2026'] WHERE singleton=true");
+        const curAccess = await verifyPublicEditAccess({ applicationId: curApp.id, candidateName: `${hiddenYearName} Same`, phoneLast4: '6789' });
+        assert.equal(curAccess.application.id, curApp.id);
+        assert.ok(curAccess.accessToken);
+      } finally {
+        await db.query('UPDATE public_visibility_settings SET results_years=$1, status_years=$2 WHERE singleton=true', [priorVis?.results_years ?? null, priorVis?.status_years ?? null]);
+      }
     } finally {
       globalThis.fetch = originalFetch;
       await db.query("DELETE FROM google_workspace_connection WHERE account_email='workspace@ocec.test'");
