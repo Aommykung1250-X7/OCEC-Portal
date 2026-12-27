@@ -1354,6 +1354,11 @@ if (!testUrl) {
     assert.equal(result.sheetRows,1);
     const job = await db.query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1',['sheets-delete:'+item.id]);
     assert.equal(job.rows[0].payload.deleteRow,true);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:1, failed:0});
+    await db.query("UPDATE integration_jobs SET status='failed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:0, failed:1});
+    await db.query("UPDATE integration_jobs SET status='completed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:0, failed:0});
     assert.equal((await db.query('SELECT * FROM applications WHERE id=$1',[remove])).rowCount,0);
     assert.equal((await db.query('SELECT * FROM applicants WHERE id=$1',[target.applicant_id])).rowCount,0);
     assert.equal((await db.query('SELECT * FROM application_admin_note_history WHERE application_id=$1',[remove])).rowCount,0);

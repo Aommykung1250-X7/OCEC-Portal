@@ -57,10 +57,12 @@ export async function purgeDuplicateApplication(client, id) {
 
   let sheetRows = 0;
   for (const item of items) {
-    if (!item.spreadsheet_row) continue;
+    // Sheets may have committed a write before local row tracking was saved.
+    // Search by item metadata even when the local row number is missing.
+    if (!item.spreadsheet_row && !item.drive_file_id) continue;
     if (!item.drive_file_id) conflict('ไม่พบแท็บ Google Sheets ของใบสมัครนี้ กรุณาตรวจสอบการเชื่อมต่อ');
     await enqueueIntegrationJob(client, 'sheets.clear_row', {
-      deleteRow: true, applicationItemId: item.id, examRoundId: item.exam_round_id,
+      deleteRow: true, untracked: !item.spreadsheet_row, applicationItemId: item.id, examRoundId: item.exam_round_id,
       sheetId: item.sheet_id, sheetTitle: item.title, spreadsheetId: item.drive_file_id, academicYear: item.academic_year,
       identityDigest: sheetIdentityDigest([item.short_name, item.label, app.first_name_en, app.last_name_en, app.contact_email, app.contact_phone]),
     }, 'sheets-delete:' + item.id);

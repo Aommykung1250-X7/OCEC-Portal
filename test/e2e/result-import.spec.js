@@ -54,8 +54,20 @@ test('Step 1–3 import, conflict resolution, reload persistence, leading-zero E
     await expect(page.getByRole('heading',{name:'ไฟล์เลขประจำตัวสอบ'})).toBeVisible();
     await page.getByRole('button', {name:'ผลสอบ',exact:true}).click();
     // Select our isolated round
+    await expect(page.locator('#result-round-select')).toBeDisabled();
+    await page.getByRole('combobox',{ name:'รายการสอบ',exact:true }).selectOption('hkimo');
     await page.locator('#result-round-select').selectOption(roundId);
 
+    await page.getByTestId('upload-roster').setInputFiles(rosterCsv);
+    const competition = page.getByRole('combobox',{name:'รายการสอบ',exact:true});
+    await competition.selectOption('');
+    await expect(page.locator('#result-round-select')).toBeDisabled();
+    await expect(page.getByTestId('upload-roster')).toBeDisabled();
+    await expect(page.getByTestId('upload-awards')).toBeDisabled();
+    await competition.selectOption('hkimo');
+    await expect(page.locator('#result-round-select')).toHaveValue('');
+    await page.locator('#result-round-select').selectOption(roundId);
+    await expect(page.getByTestId('upload-roster')).toHaveValue('');
     // Upload roster & awards CSV files
     await page.getByTestId('upload-roster').setInputFiles(rosterCsv);
     await expect(page.getByRole('button',{name:'เริ่มตรวจสอบและจับคู่ผลสอบ'})).toBeDisabled();

@@ -1079,6 +1079,7 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
         expectedRowIdentity: payload.expectedRowIdentity || null,
         hasVerifiedClearEvidence: priorCleared.rowCount > 0,
         deleteRow: payload.deleteRow === true,
+        untracked: payload.untracked === true,
         identityDigest: payload.identityDigest,
       },
     );

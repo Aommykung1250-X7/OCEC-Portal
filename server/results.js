@@ -818,7 +818,12 @@ export async function getHeatExamNumberPreview(examRoundId) {
       examNumber: row.exam_number, duplicate: row.duplicate,
     }));
   const alreadyAssigned = rows.filter(row => row.exam_number).length;
-  return { examRoundId, title: exam.title, year: exam.year, roundClosed: exam.roundClosed,
+  const { rows: [sheetDeletion] } = await pool.query(`SELECT
+    count(*) FILTER (WHERE status IN ('pending','running'))::int AS pending,
+    count(*) FILTER (WHERE status='failed')::int AS failed
+    FROM integration_jobs WHERE kind='sheets.clear_row' AND status<>'completed'
+      AND payload->>'deleteRow'='true' AND payload->>'examRoundId'=$1`, [examRoundId]);
+  return { examRoundId, title: exam.title, year: exam.year, roundClosed: exam.roundClosed, sheetDeletion,
     totalSubmitted: rows.length, alreadyAssigned, toAssign: rows.length - alreadyAssigned, centers: [...centers.values()],
     applicants, duplicateCount: rows.filter(row => row.duplicate).length };
 }

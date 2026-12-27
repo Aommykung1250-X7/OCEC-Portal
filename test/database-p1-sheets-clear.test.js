@@ -17,7 +17,8 @@ import {
   LEGACY_APPLICATION_HEADERS,
 } from '../server/applicationSheetLayout.js';
 import { createIndividualDraft, updateAdminApplication } from '../server/applications.js';
-import { getPool } from '../server/db.js';
+import { purgeDuplicateApplication } from '../server/purgeDuplicateApplication.js';
+import { getPool, transaction } from '../server/db.js';
 import { syncGoogleWorkspaceSheetItem } from '../server/googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from '../server/integrationQueue.js';
 import { processIntegrationJob } from '../server/integrationWorker.js';
@@ -207,7 +208,22 @@ function createStatefulSheetsMock() {
               state.rows[rowIndex - 1] = [...values, ...existingStaffCols];
             }
           }
+          if (req.deleteDimension?.range.dimension === 'ROWS') {
+            const { sheetId, startIndex, endIndex } = req.deleteDimension.range;
+            assert.equal(sheetId, state.sheetId);
+            assert.equal(endIndex, startIndex + 1);
+            state.rows.splice(startIndex - 1, 1);
+            state.metadata = state.metadata.filter(meta => {
+              const dim = meta.location.dimensionRange;
+              if (dim?.sheetId !== sheetId || dim.startIndex < startIndex) return true;
+              if (dim.startIndex === startIndex) return false;
+              dim.startIndex--;
+              dim.endIndex--;
+              return true;
+            });
+          }
           if (req.createDeveloperMetadata) {
+            assert.ok(!state.metadata.some(meta => meta.metadataId === req.createDeveloperMetadata.developerMetadata.metadataId));
             state.metadata.push({
               metadataId: state.nextMetadataId++,
               ...req.createDeveloperMetadata.developerMetadata,
@@ -635,6 +651,29 @@ if (!testUrl) {
       assert.equal(mock.state.staticClearUpdateCells.length, 0);
       assert.equal(mock.state.formatMutations.length, 0);
       assert.deepEqual(mock.state.headers, expectedHeaders);
+
+      for (const tracked of [true, false]) {
+        const duplicate = await makeApprovedApp(nameFixture(`Delta${tracked}${runId}`));
+        await syncGoogleWorkspaceSheetItem(duplicate.item1);
+        const before = structuredClone(mock.state.rows);
+        const target = mock.state.metadata.find(meta => meta.metadataValue === duplicate.item1);
+        before.splice(target.location.dimensionRange.startIndex - 1, 1);
+        if (!tracked) {
+          await db.query('DELETE FROM google_workspace_sheet_rows WHERE application_item_id=$1', [duplicate.item1]);
+          mock.state.onAfterBatchGet = ({ valueRanges }) => {
+            const row = target.location.dimensionRange.startIndex + 1;
+            valueRanges[0].valueRange.range = `'${mock.state.sheetTitle}'!${row}:${row}`;
+          };
+        }
+        await transaction(client => purgeDuplicateApplication(client, duplicate.appId));
+        const key = 'sheets-delete:' + duplicate.item1;
+        await db.query("UPDATE integration_jobs SET status='completed' WHERE status='pending' AND dedupe_key<>$1", [key]);
+        assert.equal(await processIntegrationJob(), true);
+        const { rows: [job] } = await db.query('SELECT status,last_error FROM integration_jobs WHERE dedupe_key=$1', [key]);
+        assert.equal(job.status, 'completed', job.last_error || '');
+        assert.deepEqual(mock.state.rows, before);
+        assert.ok(!mock.state.metadata.some(meta => meta.metadataValue === duplicate.item1));
+      }
     } finally {
       globalThis.fetch = originalFetch;
     }

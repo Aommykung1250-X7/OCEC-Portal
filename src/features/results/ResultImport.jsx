@@ -65,7 +65,7 @@ export function ResultImport({
   onDraftReady,
   notify,
 }) {
-  const selectedRound = shell.target;
+  const selectedRound = shell.scope.competitionId && shell.target?.competitionId === shell.scope.competitionId ? shell.target : null;
   const [roster, setRoster] = useState(createEmptyFileState);
   const [awards, setAwards] = useState(createEmptyFileState);
   const [templates, setTemplates] = useState({ roster: null, awards: null });

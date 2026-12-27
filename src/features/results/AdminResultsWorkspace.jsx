@@ -20,6 +20,7 @@ export function AdminResultsWorkspace({
     if (typeof window === 'undefined') return { round: '', step: 'import' };
     const params = new URLSearchParams(window.location.search);
     return {
+      competitionId: params.get('competition') || '',
       round: params.get('round') || '',
       step: params.get('step') || 'import',
     };
@@ -33,29 +34,31 @@ export function AdminResultsWorkspace({
   const [versions, setVersions] = useState([]);
   const [baseVersionId, setBaseVersionId] = useState(null);
 
-  const selectedRoundId = scope.resultRound ?? initialUrlState.round;
-  const selectedRound = useMemo(
-    () => examCatalog.find((r) => r.id === selectedRoundId) || null,
-    [examCatalog, selectedRoundId],
-  );
+  const restoring = scope.resultRound == null && !scope.competitionId;
+  const competitionId = restoring ? initialUrlState.competitionId : scope.competitionId;
+  const requestedRound = restoring ? initialUrlState.round : scope.resultRound;
+  const selectedRound = examCatalog.find(r => r.id === requestedRound && r.competitionId === competitionId);
+  const selectedRoundId = selectedRound?.id || '';
 
   // Sync URL query params so reloading on Step 2–4 restores the exact round & open draft cleanly
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
+    if (competitionId) url.searchParams.set('competition', competitionId);
+    else url.searchParams.delete('competition');
     if (selectedRoundId) url.searchParams.set('round', selectedRoundId);
     else url.searchParams.delete('round');
     if (step && step !== 'import') url.searchParams.set('step', step);
     else url.searchParams.delete('step');
     window.history.replaceState(null, '', `${url.pathname}${url.search}`);
-  }, [selectedRoundId, step]);
+  }, [competitionId, selectedRoundId, step]);
 
-  // Propagate URL round into parent scope if parent scope wasn't set yet
   useEffect(() => {
-    if (initialUrlState.round && scope.resultRound == null) {
-      onScopeChange?.((curr) => ({ ...curr, resultRound: initialUrlState.round }));
+    if (restoring && competitionId && examCatalog.length) {
+      onScopeChange(curr => ({ ...curr, competitionId, resultRound: selectedRoundId }));
     }
-  }, [initialUrlState.round, scope?.resultRound, onScopeChange]);
+    if (examCatalog.length && !selectedRoundId) setStep('import');
+  }, [restoring, competitionId, selectedRoundId, examCatalog, onScopeChange]);
 
   const refreshRoundContext = useCallback(async (roundId) => {
     if (!roundId) {
@@ -127,7 +130,7 @@ export function AdminResultsWorkspace({
   }
 
   const shell = {
-    applications, navigate, notify, examCatalog, scope: {...scope, resultRound:selectedRoundId},
+    applications, navigate, notify, examCatalog, scope: {...scope, competitionId, resultRound:selectedRoundId},
     target:selectedRound, onScopeChange:changeScope,
   };
   if (step === 'import') return (

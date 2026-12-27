@@ -333,7 +333,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "ลบใบสมัครไม่สำเร็จ");
       setResult(null);
-      notify?.(data.sheetRows ? `ลบใบสมัครแล้ว กำลังลบ ${data.sheetRows} แถวใน Google Sheets` : "ลบใบสมัครแล้ว");
+      notify?.(data.sheetRows ? `ลบใบสมัครแล้ว กำลังตรวจสอบและลบแถวใน Google Sheets ${data.sheetRows} รายการ` : "ลบใบสมัครแล้ว");
       await loadPreview();
     } catch (err) {
       await loadPreview();
@@ -399,6 +399,16 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
           <p className="m-0 text-xs text-[#5a6782]">กำลังนับผู้สมัคร…</p>
         ) : preview ? (
           <>
+            {(preview.sheetDeletion?.pending > 0 || preview.sheetDeletion?.failed > 0) && (
+              <div role="status" className="notice notice-amber flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>การลบแถวใน Google Sheets ของรอบนี้</strong>
+                  {preview.sheetDeletion.pending > 0 && <div>รอดำเนินการ {preview.sheetDeletion.pending} รายการ</div>}
+                  {preview.sheetDeletion.failed > 0 && <div>ลบไม่สำเร็จ {preview.sheetDeletion.failed} รายการ ดูสาเหตุได้ที่ประวัติการดำเนินการในหน้า Google Sheets</div>}
+                </div>
+                <Button variant="outline" disabled={submitting} onClick={loadPreview}>อัปเดตสถานะ</Button>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2.5">
               <div className="rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3">
                 <span className="block text-[11px] text-[#5a6782]">ส่งใบสมัครแล้ว</span>

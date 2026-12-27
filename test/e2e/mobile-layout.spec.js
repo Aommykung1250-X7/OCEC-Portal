@@ -217,6 +217,8 @@ test('admin number import gives instructions and its file action separate space'
   const upload = page.locator('.results-import-file-drop');
   await expect(upload.locator('input')).toBeDisabled();
   await verifyMobileWidths(page, testInfo, upload, 'final-number-upload', () => expectUploadLayout(upload));
+  await expect(page.getByLabel('เลือกรายการสอบและรอบ Final')).toBeDisabled();
+  await page.getByRole('combobox',{name:'รายการสอบ',exact:true}).selectOption('bbb');
   await page.getByRole('combobox', { name: 'เลือกรายการสอบและรอบ Final', exact: true }).selectOption(fixture.roundId);
   await expect(upload.locator('input')).toBeEnabled();
   await verifyMobileWidths(page, testInfo, upload, 'final-number-upload-ready', () => expectUploadLayout(upload));

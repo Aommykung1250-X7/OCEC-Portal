@@ -223,6 +223,11 @@ function parseTargetRowValueRange(a1Notation, expectedTitle) {
   const sheetTitle = unquoteSheetTitle(raw.slice(0, bang));
   if (sheetTitle !== expectedTitle) return null;
   const a1 = raw.slice(bang + 1);
+  // A whole-row metadata lookup may use A1 row notation, e.g. 'Heat'!2:2.
+  const wholeRow = a1.match(/^(\d+):\1$/);
+  if (wholeRow && Number.isSafeInteger(Number(wholeRow[1])) && Number(wholeRow[1]) >= 2) {
+    return { sheetTitle, rowNumber: Number(wholeRow[1]), startCol: 1, endCol: Infinity, range: raw };
+  }
   const match = a1.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i);
   if (!match) return null;
   const startCol = columnIndexFromA1(match[1]);
@@ -348,7 +353,8 @@ export async function verifyApplicationSheetClearTarget(request, spreadsheetId, 
  * 1. Verifies target spreadsheet ID, tab sheetId, and current A1:Y1 headers strictly
  *    read-only (never calls `ensureApplicationSheetLayout` or mutates layout).
  * 2. Searches workbook-wide developer metadata (`ocecApplicationItemId`):
- *    - 0 matches -> idempotent no-op ONLY if `hasVerifiedClearEvidence` confirms a prior
+ *    - 0 matches for an untracked duplicate -> skip without recording a clear.
+ *    - Other 0 matches -> idempotent no-op ONLY if `hasVerifiedClearEvidence` confirms a prior
  *      verified clear for this exact `(applicationItemId, spreadsheetId, sheetId)`;
  *      otherwise `manualReviewRequired` (0 writes).
  *    - >1 matches (same-tab or cross-tab) -> `manualReviewRequired` (0 writes).
@@ -369,7 +375,7 @@ export async function clearApplicationSheetRowByItemId(
   spreadsheetId,
   title,
   itemId,
-  { expectedSheetId = null, expectedRowIdentity = null, hasVerifiedClearEvidence = false, deleteRow = false, identityDigest = null } = {},
+  { expectedSheetId = null, expectedRowIdentity = null, hasVerifiedClearEvidence = false, deleteRow = false, untracked = false, identityDigest = null } = {},
 ) {
   const normalizedItemId = String(itemId || '').trim();
   if (!normalizedItemId) throw manualReviewError('Application Item ID is required to clear a Google Sheets row');
@@ -397,6 +403,9 @@ export async function clearApplicationSheetRowByItemId(
         itemId: normalizedItemId,
         sheetId: sheet.sheetId,
       };
+    }
+    if (deleteRow && untracked) {
+      return { cleared: false, skipped: true, reason: 'No tracked row or matching item metadata' };
     }
     throw manualReviewError(
       `Application item ${normalizedItemId} metadata was not found on "${title}" (sheetId ${sheet.sheetId}) and no prior clear record exists; manual inspection required without modifying the sheet`,

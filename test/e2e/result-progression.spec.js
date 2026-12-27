@@ -128,7 +128,9 @@ test('Exam-day grade change keeps HEAT app untouched, walk-in claims FINAL once 
 
   async function publishViaUi(roundId, rosterPath, awardsPath) {
     await adminPage.goto(`/portal-admin/results?round=${encodeURIComponent(roundId)}`);
-    await expect(adminPage.locator('#result-round-select')).toHaveValue(roundId);
+    await expect(adminPage.locator('#result-round-select')).toBeDisabled();
+    await adminPage.getByRole('combobox',{name:'รายการสอบ',exact:true}).selectOption(roundId===heatId?'hkimo':'bbb');
+    await adminPage.locator('#result-round-select').selectOption(roundId);
     await adminPage.getByTestId('upload-roster').setInputFiles(rosterPath);
     await adminPage.getByTestId('upload-awards').setInputFiles(awardsPath);
     await adminPage.getByRole('button', { name: 'เริ่มตรวจสอบและจับคู่ผลสอบ' }).click();

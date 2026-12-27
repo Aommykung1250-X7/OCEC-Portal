@@ -17,7 +17,7 @@ const columns = ['CANDIDATE NO', 'GRADE', 'SCHOOL NAME', 'CANDIDATE NAME'];
 
 function inScope(round, scope) {
   return (!scope.year || formatGregorianCompetitionYear(round.year) === scope.year)
-    && (!scope.competitionId || round.competitionId === scope.competitionId);
+    && Boolean(scope.competitionId) && round.competitionId === scope.competitionId;
 }
 
 function roundLabel(round) {
@@ -98,7 +98,7 @@ export function AdminExamImport({
   const headers = final ? columns : [...columns, 'AWARD'];
   const action = final ? 'บันทึกเลขประจำตัวสอบ' : 'ประกาศผลสอบ';
   const rows = workflow?.rows || [];
-  const disabled = !target || busy || loading || locked;
+  const disabled = !target || !inScope(target, scope) || busy || loading || locked;
   const canCommit = !disabled && workflow?.id && rows.length && rows.every(row => row.matchStatus === 'matched');
 
   function change(patch) {
@@ -133,7 +133,7 @@ export function AdminExamImport({
             <label>รายการสอบ
               <span className="import-select">
                 <select value={scope.competitionId} disabled={busy} onChange={e => change({ competitionId: e.target.value })}>
-                  <option value="">ทุกรายการสอบ</option>
+                  <option value="">เลือกรายการสอบ</option>
                   {[...exams].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
                 </select>
                 <ChevronDown className="import-chevron" size={15} aria-hidden="true" />
@@ -144,7 +144,7 @@ export function AdminExamImport({
                 <select id={final ? undefined : 'result-round-select'} aria-label={final ? 'เลือกรายการสอบและรอบ Final' : 'เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ'}
                   value={target?.id || ''} disabled={busy || !options.length}
                   onChange={e => change({ [final ? 'finalRound' : 'resultRound']: e.target.value })}>
-                  <option value="">เลือกรอบสอบ</option>
+                  <option value="">{scope.competitionId ? 'เลือกรอบสอบ' : 'เลือกรายการสอบก่อน'}</option>
                   {options.map(round => <option key={round.id} value={round.id}>
                     {optionLabel(round)}
                   </option>)}
@@ -156,6 +156,7 @@ export function AdminExamImport({
           <div className="selected-exam" role="status">
             {logo ? <img src={logo} alt="" /> : <CalendarDays size={26} />}
             {target ? <div><strong>{roundLabel(target)}</strong><p>ยืนยันใบสมัครแล้ว {fmt(confirmed)} คน</p></div>
+              : !scope.competitionId ? 'เลือกรายการสอบและรอบสอบก่อนอัปโหลดไฟล์'
               : options.length ? 'เลือกรอบสอบก่อนอัปโหลดไฟล์' : 'ยังไม่มีรอบสอบที่ตรงกับตัวเลือกนี้'}
           </div>
           {settingsActions}

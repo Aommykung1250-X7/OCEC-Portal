@@ -45,6 +45,8 @@ test('Unresolved draft disables publish while v1 stays live, v2 diff & single-pe
     await page.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/results')}&testPersona=admin`);
 
     // 1) Publish v1 cleanly
+    await expect(page.locator('#result-round-select')).toBeDisabled();
+    await page.getByRole('combobox',{ name:'รายการสอบ',exact:true }).selectOption('timo');
     await page.locator('#result-round-select').selectOption(roundId);
     await page.getByTestId('upload-roster').setInputFiles(rosterV1);
     await page.getByTestId('upload-awards').setInputFiles(awardsV1);

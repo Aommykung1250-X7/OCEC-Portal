@@ -420,8 +420,8 @@ test('admin import keeps scope across tabs and provides workbook templates', asy
   await expect(resultTargets.locator('option[value="hkico-heat-2569"]')).toHaveCount(0);
   await resultTargets.selectOption('bbb-heat-2569');
   const resultDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่าง' }).click();
-  expect((await resultDownload).suggestedFilename()).toBe('ocec-results-template.xlsx');
+  await page.getByRole('button', { name: 'ดาวน์โหลดไฟล์ตัวอย่างผลรางวัล' }).click();
+  expect((await resultDownload).suggestedFilename()).toBe('ocec-results-awards.xlsx');
 
   await page.getByRole('button', { name: 'เลขประจำตัว Final', exact: true }).click();
   await expect(year).toHaveValue('2026');
@@ -444,10 +444,10 @@ test('admin import animates menu and tab changes and respects reduced motion', a
   await expect(workspace).toHaveCSS('animation-name', 'adminArrive');
   await expect(workspace).toHaveCSS('animation-duration', '0.36s');
   await expect(workspace.getByText('จับคู่ด้วยเลขประจำตัวสอบ')).toBeVisible();
-  await expect(workspace.getByText('AWARD', { exact: true })).toBeVisible();
+  await expect(workspace.getByText('รางวัล', { exact: true })).toBeVisible();
   await workspace.getByRole('button', { name: 'เลขประจำตัว Final' }).click();
   await expect(workspace.getByText('จับคู่ด้วยชื่อผู้สมัครและโรงเรียน')).toBeVisible();
-  await expect(workspace.getByText('AWARD', { exact: true })).toHaveCount(0);
+  await expect(workspace.getByText('รางวัล', { exact: true })).toHaveCount(0);
   await expect(workspace).toHaveCSS('animation-name', 'adminArrive');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await workspace.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
@@ -460,21 +460,22 @@ test('admin import saves CSV drafts, filters unmatched rows and blocks both comm
   const workspace = page.locator('.admin-import-workspace');
   const upload = workspace.getByLabel('นำเข้าไฟล์', { exact: true });
   const header = 'CANDIDATE NO,GRADE,SCHOOL NAME,CANDIDATE NAME';
-  await expect(upload).toBeDisabled();
-  await workspace.getByLabel('เลือกรายการสอบและรอบเพื่อนำเข้าผลสอบ').selectOption(fixture.roundId);
-  await upload.setInputFiles({
-    name: 'results.csv', mimeType: 'text/csv',
-    buffer: Buffer.from(header + ',AWARD\n91001,PRIMARY 1,Example School,Test User,1ST AWARD'),
+  const resultRound = workspace.locator('#result-round-select');
+  await expect(resultRound).toBeDisabled();
+  await workspace.getByRole('combobox',{name:'รายการสอบ',exact:true}).selectOption('bbb');
+  await resultRound.selectOption(fixture.roundId);
+  await workspace.getByTestId('upload-roster').setInputFiles({
+    name:'roster.csv',mimeType:'text/csv',buffer:Buffer.from(header+'\n91001,PRIMARY 1,Example School,Test User'),
   });
+  await workspace.getByTestId('upload-awards').setInputFiles({
+    name:'results.csv',mimeType:'text/csv',buffer:Buffer.from(header+',AWARD\n91001,PRIMARY 1,Example School,Another User,1ST AWARD'),
+  });
+  await workspace.getByRole('button',{name:'เริ่มตรวจสอบและจับคู่ผลสอบ'}).click();
+  await expect(workspace.getByTestId('unresolved-counter')).toHaveText('รอตรวจสอบ 1');
+  await workspace.getByRole('tab',{name:/ขัดแย้ง/}).click();
   await expect(workspace.getByText('Test User')).toBeVisible();
-  await workspace.getByRole('button', { name: 'จับคู่แล้ว 0' }).click();
-  await expect(workspace.getByText('Test User')).toHaveCount(0);
-  await workspace.getByRole('button', { name: 'ต้องตรวจ 1' }).click();
-  await expect(workspace.getByText('Test User')).toBeVisible();
-  await expect(workspace.getByRole('button', { name: 'ประกาศผลสอบ' })).toBeDisabled();
-  await workspace.getByRole('button', { name: 'ตรวจรายการ' }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('button', { name: 'ปิดหน้าต่าง', exact: true }).click();
+  await workspace.getByRole('button',{name:'ไปสรุปและประกาศผล →'}).click();
+  await expect(workspace.getByRole('button',{name:'ประกาศผลสอบ',exact:true})).toBeDisabled();
   await workspace.getByRole('button', { name: 'เลขประจำตัว Final' }).click();
   await workspace.getByLabel('เลือกรายการสอบและรอบ Final').selectOption(fixture.roundId);
   await expect(upload).toBeEnabled();
@@ -488,5 +489,6 @@ test('admin import saves CSV drafts, filters unmatched rows and blocks both comm
   await expect(workspace.getByText('Final User 13')).toBeVisible();
   await expect(workspace.getByRole('button', { name: 'บันทึกเลขประจำตัวสอบ' })).toBeDisabled();
   await workspace.getByRole('button', { name: 'ผลสอบ', exact: true }).click();
+  await workspace.getByRole('button',{name:'เปิดฉบับร่างเดิมต่อ'}).click();
   await expect(workspace.getByText('Test User')).toBeVisible();
 });

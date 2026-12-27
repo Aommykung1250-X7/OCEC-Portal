@@ -13,6 +13,8 @@ for (const size of [100,1000,5000,10000,20000]) {
       await db.query(`INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date,is_open,active)
         VALUES($1,'hkimo',$1,'2026','HEAT',current_date-20,current_date-10,false,true)`,[id]);
       await page.goto('/api/auth/google/start?returnTo=/portal-admin/results&testPersona=admin');
+      await expect(page.locator('#result-round-select')).toBeDisabled();
+      await page.getByRole('combobox',{ name:'รายการสอบ',exact:true }).selectOption('hkimo');
       await page.locator('#result-round-select').selectOption(id);
       const data=Array.from({length:size},(_,i)=>String(i+1).padStart(6,'0')+',Candidate '+i+',School '+(i%100)+',P4');
       const file=(name,rows)=>({name,mimeType:'text/csv',buffer:Buffer.from(rows.join('\n'))});
