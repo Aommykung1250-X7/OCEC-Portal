@@ -31,6 +31,89 @@ function getAwardTone(award) {
   return "merit";
 }
 
+function getDisplayAwardAndTone(item) {
+  if (item?.status === "no_award") return { label: "ไม่ได้รับรางวัล", tone: "no-award" };
+  if (item?.status === "absent") return { label: "ขาดสอบ", tone: "absent" };
+  return { label: item?.award || "—", tone: getAwardTone(item?.award) };
+}
+
+export function PublicResultCard({
+  item,
+  examCatalog = [],
+  competitionCatalog = [],
+  backendEnabled = false,
+  previewOnly = false,
+  children = null,
+}) {
+  const comp = competitionCatalog.find((c) => c.id === item.competitionId);
+  const meta = getCompetitionDisplayMeta(item, comp);
+  const nextRound = resolveNextRound(item, examCatalog, backendEnabled);
+  const sourceRoundLabel = ROUND_DISPLAY[item.roundType] || item.round || "Heat";
+  const examSummary = formatResultExamSummary(meta.short, item, sourceRoundLabel);
+  const { label: awardLabel, tone: awardTone } = getDisplayAwardAndTone(item);
+
+  return (
+    <article
+      className="pc-result-individual-card"
+      data-result-item-id={item.applicationItemId || ""}
+      data-result-person-id={item.personId || ""}
+      data-competition-id={item.competitionId || ""}
+      data-round-type={item.roundType || ""}
+      data-year={String(item.year || "")}
+    >
+      <div className="pc-result-card-top">
+        <span className="pc-result-round-badge">
+          {examSummary}
+        </span>
+        <span className="pc-result-status-chip">
+          {previewOnly ? "ตัวอย่างก่อนประกาศ" : "ประกาศผลแล้ว"}
+        </span>
+      </div>
+
+      <h3 className="pc-result-candidate-name">
+        {item.candidateName || item.candidate}
+      </h3>
+      {item.candidateNameTh ? (
+        <p className="pc-result-candidate-th">{item.candidateNameTh}</p>
+      ) : null}
+
+      <dl className="pc-result-meta-grid">
+        <div className="pc-result-meta-candidate">
+          <dt>เลขประจำตัวสอบ</dt>
+          <dd className="pc-results-mono">{item.candidateNo || item.examNumber || "—"}</dd>
+        </div>
+        <div>
+          <dt>รายการสอบ</dt>
+          <dd>{examSummary}</dd>
+        </div>
+        <div>
+          <dt>ระดับชั้น</dt>
+          <dd>{item.grade || "—"}</dd>
+        </div>
+        {item.schoolName || item.school ? (
+          <div>
+            <dt>โรงเรียน</dt>
+            <dd>{item.schoolName || item.school}</dd>
+          </div>
+        ) : null}
+      </dl>
+
+      <div className={`pc-result-award-box is-${awardTone}`}>
+        <span className="pc-result-award-round">
+          {examSummary}
+        </span>
+        <div className="pc-result-award-row">
+          <strong className="pc-result-award-value">{awardLabel}</strong>
+        </div>
+        <span className="pc-result-award-elig">
+          {getEligibilityCardCopy(item, nextRound)}
+        </span>
+      </div>
+      {children}
+    </article>
+  );
+}
+
 function getDemoNextRound(row, examCatalog = []) {
   const sourceRoundType = row.roundType || "HEAT";
   const targetRoundType = nextExamRoundType(row.competitionId, sourceRoundType);
@@ -135,17 +218,20 @@ function resolveNextRound(row, examCatalog, backendEnabled) {
   return row?.nextRound || getDemoNextRound(row, examCatalog);
 }
 
-function buildContinueReturnTo(candidateNo, examRoundId, applicationItemId, targetRoundId) {
+function buildContinueReturnTo(candidateNo, examRoundId, applicationItemId, targetRoundId, personId = "") {
   const params = new URLSearchParams();
   if (candidateNo) params.set("candidateNo", String(candidateNo));
   if (examRoundId) params.set("examRoundId", String(examRoundId));
   if (applicationItemId) params.set("continueItem", String(applicationItemId));
+  else if (personId) params.set("continuePerson", String(personId));
   if (targetRoundId) params.set("targetRound", String(targetRoundId));
   const query = params.toString();
   return query ? `/results?${query}` : "/results";
 }
 
 function getEligibilityCardCopy(row, nextRound) {
+  if (row?.status === "absent") return "ขาดสอบ";
+  if (row?.status === "no_award") return row.roundType === "HEAT" ? "ไม่เข้าเกณฑ์สมัครรอบ Final" : "ประกาศผลอย่างเป็นทางการ";
   if (nextRound?.eligible) {
     return nextRound.targetRoundType === "FINAL_X"
       ? "ผ่านเกณฑ์เข้าร่วมรอบ Final X"
@@ -168,12 +254,13 @@ export function PublicResultsPage({
   demoProfile,
 }) {
   const initialParams = useMemo(() => {
-    if (typeof window === "undefined") return { candidateNo: "", examRoundId: "", continueItem: "", targetRound: "" };
+    if (typeof window === "undefined") return { candidateNo: "", examRoundId: "", continueItem: "", continuePerson: "", targetRound: "" };
     const params = new URLSearchParams(window.location.search);
     return {
       candidateNo: String(params.get("candidateNo") || "").trim(),
       examRoundId: String(params.get("examRoundId") || "").trim(),
       continueItem: String(params.get("continueItem") || "").trim(),
+      continuePerson: String(params.get("continuePerson") || "").trim(),
       targetRound: String(params.get("targetRound") || "").trim(),
     };
   }, []);
@@ -242,8 +329,8 @@ export function PublicResultsPage({
   // Authorized choices for the logged-in user (including bound school grants after OAuth return)
   const [authorizedChoices, setAuthorizedChoices] = useState([]);
   const [pendingContinue, setPendingContinue] = useState(() => (
-    initialParams.continueItem
-      ? { itemId: initialParams.continueItem, targetRoundId: initialParams.targetRound }
+    initialParams.continueItem || initialParams.continuePerson
+      ? { itemId: initialParams.continueItem, personId: initialParams.continuePerson, targetRoundId: initialParams.targetRound }
       : null
   ));
 
@@ -253,7 +340,7 @@ export function PublicResultsPage({
   const resultRowsRef = useRef(resultRows);
   resultRowsRef.current = resultRows;
 
-  const cardKeyFor = (item) => `${item.applicationItemId || item.applicationId}:${item.targetId || item.roundType}`;
+  const cardKeyFor = (item) => `${item.personId || item.applicationItemId || item.applicationId}:${item.targetId || item.roundType}`;
 
   const fetchEligibilityChoices = useCallback(async (signal) => {
     if (!backendEnabled || !authProfile) return [];
@@ -297,6 +384,7 @@ export function PublicResultsPage({
       nextParams.set("candidateNo", trimmed);
       nextParams.set("examRoundId", examRoundId);
       nextParams.delete("continueItem");
+      nextParams.delete("continuePerson");
       nextParams.delete("targetRound");
       window.history.replaceState(null, "", `/results?${nextParams.toString()}`);
     }
@@ -375,13 +463,16 @@ export function PublicResultsPage({
         const choices = await fetchEligibilityChoices();
         if (cancelled) return;
         setAuthorizedChoices(choices);
-        const matched = choices.find((choice) => choice.sourceApplicationItemId === pendingContinue.itemId
-          && (!pendingContinue.targetRoundId || choice.item.roundId === pendingContinue.targetRoundId));
+        const matched = choices.find((choice) => (
+          (pendingContinue.personId && choice.personId === pendingContinue.personId)
+          || (pendingContinue.itemId && choice.sourceApplicationItemId === pendingContinue.itemId)
+        ) && (!pendingContinue.targetRoundId || choice.item.roundId === pendingContinue.targetRoundId));
 
         const cleanContinueQuery = () => {
           if (typeof window !== "undefined") {
             const cleanedParams = new URLSearchParams(window.location.search);
             cleanedParams.delete("continueItem");
+            cleanedParams.delete("continuePerson");
             cleanedParams.delete("targetRound");
             const qs = cleanedParams.toString();
             window.history.replaceState(null, "", qs ? `/results?${qs}` : "/results");
@@ -401,7 +492,10 @@ export function PublicResultsPage({
           autoContinueHandledRef.current = true;
           setPendingContinue(null);
           cleanContinueQuery();
-          const card = matchedCards.find((row) => row.applicationItemId === pendingContinue.itemId);
+          const card = matchedCards.find((row) => (
+            (pendingContinue.personId && row.personId === pendingContinue.personId)
+            || (pendingContinue.itemId && row.applicationItemId === pendingContinue.itemId)
+          ));
           if (card) {
             const nextRound = resolveNextRound(card, examCatalog, backendEnabled);
             setVerifyCard(card);
@@ -409,7 +503,9 @@ export function PublicResultsPage({
             setVerifyMode("account");
             setVerifyError("");
             setVerifyNotice(
-              `บัญชี Google ที่เข้าสู่ระบบอยู่ (${authProfile.email}) ไม่มีสิทธิ์เข้าถึงใบสมัครต้นทางของผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่มด้วยเลข 4 ตัวท้ายของหมายเลขโทรศัพท์`,
+              card.versioned && !card.schoolVerification
+                ? `บัญชี Google ที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่ได้ผูกเป็นเจ้าของผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ยืนยันไว้ หรือติดต่อเจ้าหน้าที่ OCEC เพื่อผูกบัญชีเจ้าของผลสอบ`
+                : `บัญชี Google ที่เข้าสู่ระบบอยู่ (${authProfile.email}) ไม่มีสิทธิ์เข้าถึงใบสมัครต้นทางของผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่มด้วยเลข 4 ตัวท้ายของหมายเลขโทรศัพท์`,
             );
           }
         }
@@ -482,8 +578,10 @@ export function PublicResultsPage({
       try {
         const choices = await fetchEligibilityChoices();
         setAuthorizedChoices(choices);
-        const matched = choices.find((choice) => choice.sourceApplicationItemId === item.applicationItemId
-          && (!targetRoundId || choice.item.roundId === targetRoundId));
+        const matched = choices.find((choice) => (
+          (item.personId && choice.personId === item.personId)
+          || (item.applicationItemId && choice.sourceApplicationItemId === item.applicationItemId)
+        ) && (!targetRoundId || choice.item.roundId === targetRoundId));
         if (matched && typeof onContinueFinal === "function") {
           onContinueFinal(matched);
           return;
@@ -492,7 +590,9 @@ export function PublicResultsPage({
         setVerifyTargetRoundId(targetRoundId);
         setVerifyMode("account");
         setVerifyNotice(
-          `บัญชีที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่พบสิทธิ์สำหรับผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่ม`,
+          item.versioned && !item.schoolVerification
+            ? `บัญชีที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่พบสิทธิ์สำหรับผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ยืนยันไว้ หรือติดต่อเจ้าหน้าที่ OCEC เพื่อผูกบัญชีเจ้าของผลสอบ`
+            : `บัญชีที่เข้าสู่ระบบอยู่ (${authProfile.email}) ยังไม่พบสิทธิ์สำหรับผลสอบนี้ กรุณาเข้าสู่ระบบด้วยบัญชีที่ใช้สมัครรอบก่อนหน้า หรือยืนยันตัวตนสำหรับผู้สมัครแบบกลุ่ม`,
         );
       } catch (error) {
         setVerifyCard(item);
@@ -533,7 +633,7 @@ export function PublicResultsPage({
           candidateName,
           finalRoundId: targetRoundId,
           phoneLast4: digits,
-          ...(item.applicationItemId ? { sourceApplicationItemId: item.applicationItemId } : {}),
+          ...(item.versioned ? {resultPersonId:item.personId} : item.applicationItemId ? { sourceApplicationItemId: item.applicationItemId } : {}),
         }),
       });
       const result = await response.json().catch(() => ({}));
@@ -560,9 +660,9 @@ export function PublicResultsPage({
       if (!response.ok) throw new Error(result.error || "ไม่สามารถยืนยันสิทธิ์ด้วยบัญชีนี้ได้");
       const choices = result.choices || [];
       setAuthorizedChoices(choices);
-      const matched = choices.find((choice) => choice.sourceApplicationItemId === item.applicationItemId
+      const matched = choices.find((choice) => (item.versioned ? choice.personId === item.personId : choice.sourceApplicationItemId === item.applicationItemId)
         && (!targetRoundId || choice.item.roundId === targetRoundId))
-        || (!item.applicationItemId ? choices.find((choice) => choice.schoolGrant && choice.item.roundId === targetRoundId) : null);
+        || (!item.versioned && !item.applicationItemId ? choices.find((choice) => choice.schoolGrant && choice.item.roundId === targetRoundId) : null);
       if (!matched) throw new Error("ไม่พบสิทธิ์ที่ยืนยันสำหรับรายการนี้ โปรดลองยืนยันตัวตนอีกครั้ง");
       onContinueFinal?.(matched);
     } catch (error) {
@@ -577,7 +677,7 @@ export function PublicResultsPage({
       onSignIn?.(demoProfile);
       return;
     }
-    const returnTo = buildContinueReturnTo(item.candidateNo || item.examNumber || submittedQuery, item.targetId, item.applicationItemId, targetRoundId);
+    const returnTo = buildContinueReturnTo(item.candidateNo || item.examNumber || submittedQuery, item.targetId, item.applicationItemId, targetRoundId, item.personId || "");
     const params = new URLSearchParams({ returnTo });
     if (schoolFlow) params.set("flow", "final");
     window.location.assign(`/api/auth/google/start?${params.toString()}`);
@@ -712,65 +812,17 @@ export function PublicResultsPage({
                   const targetLabel = nextRound.targetRoundType === "FINAL_X" ? "Final X" : "Final";
                   const sourceRoundLabel = ROUND_DISPLAY[item.roundType] || item.round || "Heat";
                   const examSummary = formatResultExamSummary(meta.short, item, sourceRoundLabel);
-                  const awardTone = getAwardTone(item.award);
                   const isSchoolVerified = schoolVerifiedKey === key;
+                  const allowLegacySchoolVerify = !item.versioned || item.schoolVerification;
 
                   return (
-                    <article
-                      className="pc-result-individual-card"
+                    <PublicResultCard
                       key={key}
-                      data-result-item-id={item.applicationItemId || ""}
-                      data-competition-id={item.competitionId || ""}
-                      data-round-type={item.roundType || ""}
-                      data-year={String(item.year || "")}
+                      item={item}
+                      examCatalog={examCatalog}
+                      competitionCatalog={competitionCatalog}
+                      backendEnabled={backendEnabled}
                     >
-                      <div className="pc-result-card-top">
-                        <span className="pc-result-round-badge">
-                          {examSummary}
-                        </span>
-                        <span className="pc-result-status-chip">ประกาศผลแล้ว</span>
-                      </div>
-
-                      <h3 className="pc-result-candidate-name">
-                        {item.candidateName || item.candidate}
-                      </h3>
-                      {item.candidateNameTh ? (
-                        <p className="pc-result-candidate-th">{item.candidateNameTh}</p>
-                      ) : null}
-
-                      <dl className="pc-result-meta-grid">
-                        <div className="pc-result-meta-candidate">
-                          <dt>เลขประจำตัวสอบ</dt>
-                          <dd className="pc-results-mono">{item.candidateNo || item.examNumber || "—"}</dd>
-                        </div>
-                        <div>
-                          <dt>รายการสอบ</dt>
-                          <dd>{examSummary}</dd>
-                        </div>
-                        <div>
-                          <dt>ระดับชั้น</dt>
-                          <dd>{item.grade || "—"}</dd>
-                        </div>
-                        {item.schoolName || item.school ? (
-                          <div>
-                            <dt>โรงเรียน</dt>
-                            <dd>{item.schoolName || item.school}</dd>
-                          </div>
-                        ) : null}
-                      </dl>
-
-                      <div className={`pc-result-award-box is-${awardTone}`}>
-                        <span className="pc-result-award-round">
-                          {examSummary}
-                        </span>
-                        <div className="pc-result-award-row">
-                          <strong className="pc-result-award-value">{item.award}</strong>
-                        </div>
-                        <span className="pc-result-award-elig">
-                          {getEligibilityCardCopy(item, nextRound)}
-                        </span>
-                      </div>
-
                       {nextRound.eligible ? (
                         <div className="pc-result-card-action">
                           {nextRound.status === "open" && nextRound.canApply ? (
@@ -876,30 +928,32 @@ export function PublicResultsPage({
                             </div>
                           ) : null}
 
-                          <div className="pc-card-verify-tabs" role="tablist" aria-label="วิธียืนยันสิทธิ์">
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={verifyMode === "account"}
-                              className={`pc-card-verify-tab${verifyMode === "account" ? " is-active" : ""}`}
-                              onClick={() => { setVerifyMode("account"); setVerifyError(""); }}
-                            >
-                              สมัครด้วยบัญชีตนเอง
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={verifyMode === "school"}
-                              className={`pc-card-verify-tab${verifyMode === "school" ? " is-active" : ""}`}
-                              onClick={() => { setVerifyMode("school"); setVerifyError(""); }}
-                            >
-                              สมัครแบบกลุ่ม
-                            </button>
-                          </div>
+                          {allowLegacySchoolVerify ? (
+                            <div className="pc-card-verify-tabs" role="tablist" aria-label="วิธียืนยันสิทธิ์">
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={verifyMode === "account"}
+                                className={`pc-card-verify-tab${verifyMode === "account" ? " is-active" : ""}`}
+                                onClick={() => { setVerifyMode("account"); setVerifyError(""); }}
+                              >
+                                สมัครด้วยบัญชีตนเอง
+                              </button>
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={verifyMode === "school"}
+                                className={`pc-card-verify-tab${verifyMode === "school" ? " is-active" : ""}`}
+                                onClick={() => { setVerifyMode("school"); setVerifyError(""); }}
+                              >
+                                สมัครแบบกลุ่ม
+                              </button>
+                            </div>
+                          ) : null}
 
                           {verifyError ? <p className="pc-results-error" role="alert">{verifyError}</p> : null}
 
-                          {verifyMode === "account" ? (
+                          {verifyMode === "account" || !allowLegacySchoolVerify ? (
                             <div className="pc-card-verify-body" role="tabpanel">
                               <p className="pc-card-verify-desc">
                                 {authProfile
@@ -983,7 +1037,7 @@ export function PublicResultsPage({
                           )}
                         </div>
                       ) : null}
-                    </article>
+                    </PublicResultCard>
                   );
                 })}
               </div>

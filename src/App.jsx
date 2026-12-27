@@ -47,6 +47,7 @@ import { DEMO_PAST_PAPER_SALE_SETTINGS, DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG,
 import { getCompetitionExamEmailValue, getCompetitionExamPrice, validateSlipFile, readFileAsDataUrl } from "./features/applications/formUtils.js";
 import { EditMethodPage, EditVerifyPage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
 import { PublicResultsPage } from "./features/results/ResultsPages.jsx";
+import { AdminResultsWorkspace } from "./features/results/AdminResultsWorkspace.jsx";
 import {
   EXAM_ROUND_LABELS,
   getActiveExamYear,
@@ -2029,8 +2030,9 @@ function App() {
               : {}),
             templatePublicationOptOut: Boolean(applicant.templatePublicationOptOut),
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
-            ...(applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
-            ...(applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
+            ...(applicant.sourceResultRightId ? { sourceResultRightId: applicant.sourceResultRightId } : {}),
+            ...(!applicant.sourceResultRightId && applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
+            ...(!applicant.sourceResultRightId && applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
             ...(applicant.tempLinkToken || values.tempLinkToken ? { tempLinkToken: applicant.tempLinkToken || values.tempLinkToken } : {}),
           };
         };
@@ -2426,8 +2428,11 @@ function App() {
     if (!exam) return null;
     const sourceExamNumber = item.sourceExamNumber || "";
     const prefill = {
-      id: choice.sourceHeatApplicationId,
+      id: choice.sourceHeatApplicationId || "",
       sourceApplicationItemId: choice.sourceApplicationItemId || "",
+      sourceResultRightId: choice.sourceResultRightId || "",
+      fromResultRight: Boolean(choice.fromResultRight || choice.sourceResultRightId),
+      boundApplicationId: choice.boundApplicationId || null,
       year: item.year,
       heatId: item.roundType === "FINAL_X" ? "" : sourceExamNumber,
       finalId: item.roundType === "FINAL_X" ? sourceExamNumber : "",
@@ -2455,7 +2460,14 @@ function App() {
         city: applicant.address?.city || "", province: applicant.address?.province || "", postalCode: applicant.address?.postalCode || "",
       },
     };
-    return { heatId: choice.sourceHeatApplicationId, mode: "account", allowedRoundIds: [item.roundId], prefill, ownerId: authProfile?.id };
+    return {
+      heatId: choice.sourceHeatApplicationId || choice.sourceResultRightId || "",
+      sourceResultRightId: choice.sourceResultRightId || "",
+      mode: "account",
+      allowedRoundIds: [item.roundId],
+      prefill,
+      ownerId: authProfile?.id,
+    };
   }
 
   async function continueVerifiedFinal(choice) {
@@ -2468,20 +2480,32 @@ function App() {
     if (!access) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
     setFinalAccess(access);
     setPersona("candidate");
+    const searchParams = choice.sourceResultRightId
+      ? { right: choice.sourceResultRightId, round: choice.item.roundId }
+      : { item: choice.sourceApplicationItemId, round: choice.item.roundId };
     navigate("apply-final", access.heatId, "", undefined, {
-      search: new URLSearchParams({ item: choice.sourceApplicationItemId, round: choice.item.roundId }).toString(),
+      search: new URLSearchParams(searchParams).toString(),
     });
   }
 
   const finalRouteParams = page === "apply-final" ? new URLSearchParams(window.location.search) : null;
   const finalRouteItem = finalRouteParams?.get("item");
+  const finalRouteRight = finalRouteParams?.get("right");
   const finalRouteRound = finalRouteParams?.get("round");
-  const hasFinalRoute = Boolean(finalRouteItem && finalRouteRound);
-  const finalRouteVerified = hasFinalRoute && finalAccess?.ownerId === authProfile?.id
-    && finalAccess?.prefill?.sourceApplicationItemId === finalRouteItem && finalAccess.allowedRoundIds.includes(finalRouteRound);
+  const hasFinalRoute = Boolean((finalRouteItem || finalRouteRight) && finalRouteRound);
+  const finalRouteVerified = Boolean(
+    hasFinalRoute
+    && authProfile?.id
+    && finalAccess?.ownerId === authProfile.id
+    && finalAccess?.allowedRoundIds?.includes(finalRouteRound)
+    && (
+      (finalRouteRight && finalAccess?.prefill?.sourceResultRightId === finalRouteRight)
+      || (finalRouteItem && finalAccess?.prefill?.sourceApplicationItemId === finalRouteItem)
+    ),
+  );
   // Match the result to the current URL and account before the first effect runs.
   const finalCheckKey = BACKEND_ENABLED && hasFinalRoute && authUserId && examCatalog.length && !tempInviteToken && !finalRouteVerified
-    ? JSON.stringify([authUserId, finalRouteItem, finalRouteRound, finalRetry])
+    ? JSON.stringify([authUserId, finalRouteItem || "", finalRouteRight || "", finalRouteRound, finalRetry])
     : null;
   useEffect(() => {
     if (!finalCheckKey) {
@@ -2494,7 +2518,10 @@ function App() {
         if (!response.ok) throw new Error("Final eligibility unavailable");
         const { choices } = await response.json();
         if (controller.signal.aborted) return;
-        const choice = choices.find((entry) => entry.sourceApplicationItemId === finalRouteItem && entry.item.roundId === finalRouteRound);
+        const choice = choices.find((entry) => entry.item.roundId === finalRouteRound && (
+          (finalRouteRight && entry.sourceResultRightId === finalRouteRight)
+          || (finalRouteItem && entry.sourceApplicationItemId === finalRouteItem)
+        ));
         const access = choice && prepareVerifiedFinalAccess(choice);
         if (access) setFinalAccess(access);
         else setFinalCheck({ key: finalCheckKey, status: "ineligible" });
@@ -2503,7 +2530,7 @@ function App() {
         if (!controller.signal.aborted) setFinalCheck({ key: finalCheckKey, status: "error" });
       });
     return () => controller.abort();
-  }, [finalCheckKey, finalRouteItem, finalRouteRound, examCatalog, gradeCatalogEntries, centerCatalog]);
+  }, [finalCheckKey, finalRouteItem, finalRouteRight, finalRouteRound, examCatalog, gradeCatalogEntries, centerCatalog]);
 
   const content = (() => {
     const needsAccountData = page === "applications" || page === "school-application-group"
@@ -2730,7 +2757,24 @@ function App() {
       case "admin-form-options":
         return <AdminRoundPage pageMode="form-options" onDeleteCenter={deleteAdminCenter} examCatalog={examCatalog} onUpdateExam={updateExam} onCreateYearlyRounds={createAdminYearlyRounds} onSaveCatalog={saveAdminCatalog} onCatalogSynced={applyLoadedCatalog} onSaveExam={saveAdminExam} onReloadCatalog={reloadAdminCatalog} onRoundShirtImagesChange={handleRoundShirtImagesChange} catalogSaveState={catalogSaveState} catalogRevision={catalogRevision} backendEnabled={BACKEND_ENABLED} centerCatalog={centerCatalog} setCenterCatalog={setCenterCatalog} centerPosterVersion={centerPosterVersion} onCenterPosterVersionChange={setCenterPosterVersion} competitionCatalog={competitionCatalog} setCompetitionCatalog={setCompetitionCatalog} publicVisibility={publicVisibility} setPublicVisibility={setPublicVisibility} pastPaperCatalog={pastPaperCatalog} paymentAccounts={paymentAccounts} setPaymentAccounts={setPaymentAccounts} notify={notify} />;
       case "admin-results":
-        return <AdminResultsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} resultWorkflows={resultWorkflows} onImportDraft={importResultDraft} onResolveConflict={resolveResultConflict} onPublishResult={publishResults} notify={notify} navigate={navigate} />;
+        return (
+          <AdminResultsWorkspace
+            examCatalog={effectiveExamCatalog}
+            competitionCatalog={competitionCatalog}
+            scope={examImportScope}
+            onScopeChange={setExamImportScope}
+            onResultsPublished={async () => {
+              try {
+                const refreshed = await refreshPublicCatalog();
+                setExamCatalog(refreshed.exams || []);
+                setProgressionResultsPublished(Boolean(refreshed.progressionResultsPublished));
+              } catch {
+                // Non-blocking refresh; admin already received publish confirmation
+              }
+            }}
+            notify={notify}
+          />
+        );
       case "admin-final-ids":
         return <AdminFinalIdsPage scope={examImportScope} onScopeChange={setExamImportScope} applications={applications} examCatalog={examCatalog} onImport={importFinalIds} onResolveRow={resolveFinalIdRow} onApply={saveFinalIds} notify={notify} navigate={navigate} />;
       case "admin-sheets":

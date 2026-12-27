@@ -39,7 +39,10 @@ export async function purgeDuplicateApplication(client, id) {
   const ids = items.map(item => item.id);
   const linked = await client.query(`SELECT 1 FROM applications WHERE source_heat_application_id=$1
     UNION ALL SELECT 1 FROM results WHERE application_item_id=ANY($2)
-    UNION ALL SELECT 1 FROM final_invitations WHERE heat_application_item_id=ANY($2) AND claimed_application_id IS NOT NULL`, [id,ids]);
+    UNION ALL SELECT 1 FROM final_invitations WHERE heat_application_item_id=ANY($2) AND claimed_application_id IS NOT NULL
+    UNION ALL SELECT 1 FROM result_owners WHERE active=true AND (application_id=$1 OR application_item_id=ANY($2))
+    UNION ALL SELECT 1 FROM result_school_links WHERE item_id=ANY($2)
+    UNION ALL SELECT 1 FROM result_rights WHERE claimed_application_id=$1 OR claimed_item_id=ANY($2)`, [id,ids]);
   if (linked.rowCount) conflict('ใบสมัครนี้มีผลสอบหรือใช้สิทธิ์รอบถัดไปแล้ว กรุณาตรวจสอบรายการที่เชื่อมโยงก่อนลบ');
 
   const { rows: payments } = await client.query('SELECT id FROM payments WHERE application_id=$1 OR school_batch_id=$2 FOR UPDATE',

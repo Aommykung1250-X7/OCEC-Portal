@@ -153,7 +153,11 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const draftKey = hasTempLink
     ? `invite:${tempLinkContext.draftScopeId || tempLinkContext.roundId}`
     : isFinal
-      ? selectedRound && prefill?.sourceApplicationItemId ? `final:${selectedRound.id}:${prefill.sourceApplicationItemId}` : ""
+      ? selectedRound && prefill?.sourceResultRightId
+        ? `final:${selectedRound.id}:right:${prefill.sourceResultRightId}`
+        : selectedRound && prefill?.sourceApplicationItemId
+          ? `final:${selectedRound.id}:${prefill.sourceApplicationItemId}`
+          : ""
       : examYear ? `heat:${examYear}` : "";
   async function prepareDraftSnapshot(snapshot) {
     const legacyPhotos = snapshot.schoolBatch.applicants.filter(({ certificatePhoto }) => certificatePhoto?.dataBase64);
@@ -427,7 +431,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setIsSubmitting(true);
     try {
       const expectedPastPaperPrices = Object.fromEntries(selectedPastPapers.map((paper) => [paper.id, Number(paper.price || 0)]));
-      const outcome = await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, expectedPastPaperPrices, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.id || "", sourceApplicationItemId: prefill?.sourceApplicationItemId || "" });
+      const outcome = await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, expectedPastPaperPrices, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.sourceResultRightId ? "" : (prefill?.id || ""), sourceApplicationItemId: prefill?.sourceResultRightId ? "" : (prefill?.sourceApplicationItemId || ""), sourceResultRightId: prefill?.sourceResultRightId || "" });
       if (outcome?.ok === false) {
         if (["PAST_PAPER_NOT_FOR_SALE", "PAST_PAPER_PRICE_CHANGED"].includes(outcome.code)) {
           update("confirmDetails", false);

@@ -88,6 +88,9 @@ jobs:
           test/e2e/results-page.spec.js
           test/e2e/final-eligibility.spec.js
           test/e2e/final-x.spec.js
+          test/e2e/result-import.spec.js
+          test/e2e/result-versions.spec.js
+          test/e2e/result-progression.spec.js
           test/e2e/admin-slip-approval.spec.js
           test/e2e/admin-catalog-conflict.spec.js
           test/e2e/admin-review-updates.spec.js

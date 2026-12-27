@@ -55,6 +55,11 @@ export const RELEASE_MIGRATIONS = Object.freeze([
   '044_retention_runs.sql',
   '045_public_year_visibility.sql',
   '046_heat_duplicate_removal.sql',
+  '047_result_drafts.sql',
+  '048_result_versions.sql',
+  '049_result_rights.sql',
+  '050_result_owners.sql',
+  '051_result_roster_references.sql',
 ]);
 
 export const LATEST_RELEASE_MIGRATION = RELEASE_MIGRATIONS[RELEASE_MIGRATIONS.length - 1];

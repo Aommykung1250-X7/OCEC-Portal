@@ -98,7 +98,7 @@ async function execute(job, lease) {
     if (job.last_error === 'GMAIL_IN_FLIGHT') {
       throw Object.assign(new Error('ตรวจสอบกล่องส่งแล้วก่อนส่งอีเมลซ้ำ'), { manualReviewRequired: true });
     }
-    const mail = job.payload.resultBatchId ? await progressionMail(job.payload) : job.payload;
+    const mail = (job.payload.resultBatchId || job.payload.resultRightId) ? await progressionMail(job.payload) : job.payload;
     if (!mail) return;
     const payload = { ...mail, messageId: `ocec-job-${job.id}@portal` };
     if (payload.encryptedText) {

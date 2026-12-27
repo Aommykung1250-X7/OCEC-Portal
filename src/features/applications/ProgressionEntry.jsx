@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
-function openApplication(item, round) {
-  window.location.replace('/apply/final?' + new URLSearchParams({ item, round }));
+function openApplication(item, round, rightId = '') {
+  const params = rightId ? { right: rightId, round } : { item, round };
+  window.location.replace('/apply/final?' + new URLSearchParams(params));
 }
 
 export function ProgressionEntry({ item, target }) {
@@ -17,7 +18,7 @@ export function ProgressionEntry({ item, target }) {
         const data = await response.json();
         if (controller.signal.aborted) return;
         if (data.state === 'claimed') return window.location.replace('/applications/' + data.id);
-        if (data.state === 'ready') return openApplication(item, data.round);
+        if (data.state === 'ready') return openApplication(item, data.round, data.rightId || '');
         if (data.state === 'verify') {
           setRound(data.round);
           setNotice('กรอกข้อมูลผู้เข้าสอบที่สมัครแบบกลุ่มเพื่อเปิดแบบฟอร์ม');

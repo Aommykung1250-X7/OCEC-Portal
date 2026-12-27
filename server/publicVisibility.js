@@ -85,12 +85,20 @@ async function resolveDefaultRoundYear(client) {
 
 async function resolveDefaultResultYears(client) {
   const publishedRes = await client.query(
-    `SELECT MAX(${CANONICAL_YEAR_SQL('coalesce(res.snapshot_year, r.year)')}) AS latest_year
-     FROM results res
-     JOIN application_items ai ON ai.id = res.application_item_id
-     JOIN exam_rounds r ON r.id = ai.exam_round_id
-     WHERE ${ACTIVE_PUBLISHED_GUARD_SQL}
-       AND coalesce(res.snapshot_year, r.year) ~ '^[0-9]{4}$'`,
+    `SELECT MAX(y) AS latest_year FROM (
+       SELECT ${CANONICAL_YEAR_SQL('coalesce(res.snapshot_year, r.year)')} AS y
+       FROM results res
+       JOIN application_items ai ON ai.id = res.application_item_id
+       JOIN exam_rounds r ON r.id = ai.exam_round_id
+       WHERE ${ACTIVE_PUBLISHED_GUARD_SQL}
+         AND coalesce(res.snapshot_year, r.year) ~ '^[0-9]{4}$'
+         AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = r.id)
+       UNION ALL
+       SELECT ${CANONICAL_YEAR_SQL('r.year')} AS y
+       FROM result_heads h
+       JOIN exam_rounds r ON r.id = h.exam_round_id
+       WHERE r.year ~ '^[0-9]{4}$'
+     ) published_years`,
   );
   const fromPublished = normalizeAcademicYear(publishedRes.rows[0]?.latest_year);
   if (fromPublished) return [fromPublished];
@@ -133,6 +141,12 @@ export async function loadPublicVisibilityState(client = getPool()) {
        JOIN application_items ai ON ai.id = res.application_item_id
        JOIN exam_rounds r ON r.id = ai.exam_round_id
        WHERE ${ACTIVE_PUBLISHED_GUARD_SQL} AND coalesce(res.snapshot_year, r.year) ~ '^[0-9]{4}$'
+         AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = r.id)
+       UNION
+       SELECT ${CANONICAL_YEAR_SQL('r.year')} AS y
+       FROM result_heads h
+       JOIN exam_rounds r ON r.id = h.exam_round_id
+       WHERE r.year ~ '^[0-9]{4}$'
        UNION
        SELECT ${CANONICAL_YEAR_SQL('r.year')} AS y
        FROM applications a

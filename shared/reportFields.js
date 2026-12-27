@@ -50,7 +50,9 @@ export const groups = {
 };
 export const fields = Object.assign({}, ...Object.values(groups));
 const preset = (columns, mode = 'item', extra = {}) => ({ columns: columns.split(' '), mode, ...extra });
+export const RESULT_ROSTER = 'รายชื่อสำหรับจับคู่ผลสอบ';
 export const presets = {
+  [RESULT_ROSTER]: preset('number full school grade mode center itemId', 'item', { status: 'confirmed', split: true }),
   สรุปใบสมัคร: preset('id full school exam year submitted status total round number source issue', 'application'),
   ใบสมัครฉบับเต็ม: preset(
     'submitted status first last thaiFirst thaiLast birth school email phone address source exam round year grade mode center online papers fee paperTotal total expected payment',

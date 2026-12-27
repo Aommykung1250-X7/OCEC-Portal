@@ -139,3 +139,20 @@ test('publication opt-out is per applicant and remains distinct from consent and
     assert.equal(csv, expected.map(([value]) => '"' + value + '"').join('\r\n'));
   }
 });
+
+test('results roster preset roundtrips approved numbered entries with no personal contacts',async()=>{
+  const {presets,RESULT_ROSTER}=await import('../shared/reportFields.js');
+  const {mapSheet,suggestColumnMapping}=await import('../shared/resultColumns.js');
+  const options={...presets[RESULT_ROSTER],name:RESULT_ROSTER,format:'xlsx'};
+  const itemId='e6f54a81-8430-4bc7-bf3d-924495880ad9';
+  const item={short:'BBB',roundType:'HEAT',examNumber:'001',grade:'P4',format:'online',applicationItemId:itemId};
+  const app={id:'a',year:'2027',status:'confirmed',studentInformation:{},school:'ABC',candidate:'Ada A',competitions:[item,{...item,examNumber:''}]};
+  const rows=buildRows([app,{...app,status:'pending'}],options);
+  assert.equal(rows.length,1);
+  const [sheet]=await read(await reportFile(rows,options));
+  const mapped=mapSheet('roster',sheet.data,suggestColumnMapping('roster',sheet.data[0]));
+  assert.deepEqual(mapped.errors,[]);
+  assert.equal(mapped.rows[0].itemId,itemId);
+  assert.equal(mapped.rows[0].no,'001');
+  assert.ok(!options.columns.includes('phone') && !options.columns.includes('email'));
+});

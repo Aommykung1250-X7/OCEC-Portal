@@ -7,6 +7,8 @@ import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
 import { enqueueCertificatePhotoRenameJobs, enqueueIntegrationJob } from './integrationQueue.js';
 import { expandAcademicYearValues, getEffectivePublicResultYearValues } from './publicVisibility.js';
+import { listVersionedPublishedResults, listVersionedResultFilters } from './resultReadModel.js';
+import { hasResultHead } from './resultVersions.js';
 
 const clean = (value, length = 255) => String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, length);
 const normalized = (value) => clean(value).toLocaleLowerCase('en');
@@ -100,6 +102,7 @@ async function lockExamRoundResults(client, examRoundId) {
 }
 
 async function hasPublishedResultsForRound(client, examRoundId) {
+  if (await hasResultHead(client, examRoundId)) return true;
   const publishedBatch = await client.query("SELECT 1 FROM result_import_batches WHERE exam_round_id=$1 AND status='published' LIMIT 1", [examRoundId]);
   if (publishedBatch.rowCount) return true;
   const publishedRows = await client.query(`SELECT 1 FROM results res
@@ -512,8 +515,13 @@ export async function listPublishedResults(filters = {}) {
   const candidateNameThExpr = "coalesce(res.snapshot_candidate_name_th, concat_ws(' ', nullif(ap.first_name_th, ''), nullif(ap.last_name_th, '')))";
   const schoolNameExpr = "coalesce(res.snapshot_school_name, ap.school_name, '')";
 
-  const conditions = [activePublishedResultGuard];
+  const conditions = [
+    activePublishedResultGuard,
+    'NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = ai.exam_round_id)',
+  ];
   const params = [];
+
+  const versionedRows = await listVersionedPublishedResults(getPool(), filters);
 
   if (filters.ownerId) {
     params.push(filters.ownerId);
@@ -577,17 +585,8 @@ export async function listPublishedResults(filters = {}) {
     )`);
   }
 
-  let limitClause = '';
   const limit = Number.parseInt(filters.limit, 10);
-  if (Number.isInteger(limit) && limit > 0) {
-    params.push(Math.min(limit, 5000));
-    limitClause += ` LIMIT $${params.length}`;
-  }
   const offset = Number.parseInt(filters.offset, 10);
-  if (Number.isInteger(offset) && offset > 0) {
-    params.push(offset);
-    limitClause += ` OFFSET $${params.length}`;
-  }
 
   const result = await getPool().query(`SELECT a.id AS application_id,ai.id AS application_item_id,
       ${candidateNoExpr} AS candidate_no,
@@ -609,7 +608,7 @@ export async function listPublishedResults(filters = {}) {
     JOIN applicants ap ON ap.id=a.applicant_id JOIN grade_catalog g ON g.id=ai.grade_id JOIN exam_rounds r ON r.id=ai.exam_round_id
     JOIN competitions c ON c.id=r.competition_id
     WHERE ${conditions.join(' AND ')}
-    ORDER BY res.published_at DESC,${gradeSortExpr},${candidateNameExpr},res.id${limitClause}`, params);
+    ORDER BY res.published_at DESC,${gradeSortExpr},${candidateNameExpr},res.id`, params);
 
   const itemIds = result.rows.map((row) => row.application_item_id);
   const invitationsByItem = new Map();
@@ -635,9 +634,10 @@ export async function listPublishedResults(filters = {}) {
     }
   }
 
-  return result.rows.map((row) => {
+  const legacyMapped = result.rows.map((row) => {
     const nextRound = buildNextRoundState(row, { today, invitationsByItem, activeTargetRounds });
     return {
+      sourceType: 'legacy',
       applicationId: row.application_id,
       applicationItemId: row.application_item_id,
       targetId: row.target_id,
@@ -652,17 +652,31 @@ export async function listPublishedResults(filters = {}) {
       examNumber: row.candidate_no || '',
       candidateNo: row.candidate_no || '',
       grade: row.grade,
+      gradeSortOrder: row.grade_sort_order ?? 999,
       school: row.school_name,
       schoolName: row.school_name,
       candidate: row.candidate_name,
       candidateName: row.candidate_name,
       candidateNameTh: row.candidate_name_th || '',
+      status: 'awarded',
       award: row.award,
       eligibleForFinal: nextRound.eligible,
       result: nextRound.eligible ? 'pass' : 'not-passed',
       nextRound,
     };
   });
+
+  const combined = [...versionedRows, ...legacyMapped].sort((left, right) => {
+    const tDiff = new Date(right.publishedAt || 0).getTime() - new Date(left.publishedAt || 0).getTime();
+    if (tDiff !== 0) return tDiff;
+    const gDiff = (left.gradeSortOrder ?? 999) - (right.gradeSortOrder ?? 999);
+    if (gDiff !== 0) return gDiff;
+    return String(left.candidateName || '').localeCompare(String(right.candidateName || ''), 'en');
+  });
+
+  const start = Number.isInteger(offset) && offset > 0 ? offset : 0;
+  const end = Number.isInteger(limit) && limit > 0 ? start + Math.min(limit, 5000) : undefined;
+  return combined.slice(start, end);
 }
 
 export async function listPublishedResultFilters() {
@@ -670,7 +684,7 @@ export async function listPublishedResultFilters() {
   if (!visibleYearValues.length) {
     return { targets: [], competitions: [], years: [], rounds: [], grades: [] };
   }
-  const [targetsRes, gradesRes] = await Promise.all([
+  const [targetsRes, gradesRes, versionedFilters] = await Promise.all([
     getPool().query(`SELECT coalesce(res.snapshot_exam_round_id, r.id) AS target_id,
         coalesce(res.snapshot_competition_id, r.competition_id) AS competition_id,
         coalesce(res.snapshot_competition_short_name, c.short_name) AS short_name,
@@ -682,6 +696,7 @@ export async function listPublishedResultFilters() {
       FROM results res JOIN application_items ai ON ai.id=res.application_item_id
       JOIN exam_rounds r ON r.id=ai.exam_round_id JOIN competitions c ON c.id=r.competition_id
       WHERE ${activePublishedResultGuard}
+        AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = r.id)
         AND coalesce(res.snapshot_year, r.year)=ANY($1::text[])
       GROUP BY 1,2,3,4,5,6,7
       ORDER BY MAX(res.published_at) DESC,6 DESC,3`, [visibleYearValues]),
@@ -691,11 +706,13 @@ export async function listPublishedResultFilters() {
       JOIN exam_rounds r ON r.id=ai.exam_round_id
       JOIN grade_catalog g ON g.id=ai.grade_id
       WHERE ${activePublishedResultGuard}
+        AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = r.id)
         AND coalesce(res.snapshot_year, r.year)=ANY($1::text[])
       ORDER BY 2,1`, [visibleYearValues]),
+    listVersionedResultFilters(getPool(), visibleYearValues),
   ]);
 
-  const targets = targetsRes.rows.map((row) => ({
+  const legacyTargets = targetsRes.rows.map((row) => ({
     targetId: row.target_id,
     competitionId: row.competition_id,
     shortName: row.short_name || row.competition_title,
@@ -707,6 +724,12 @@ export async function listPublishedResultFilters() {
     count: row.result_count,
   }));
 
+  const targets = [...versionedFilters.targets, ...legacyTargets].sort(
+    (left, right) => new Date(right.publishedAt || 0).getTime() - new Date(left.publishedAt || 0).getTime()
+      || Number(right.year) - Number(left.year)
+      || String(left.shortName || '').localeCompare(String(right.shortName || '')),
+  );
+
   const competitions = [...new Map(targets.map((t) => [t.competitionId, {
     id: t.competitionId,
     short: t.shortName,
@@ -714,7 +737,11 @@ export async function listPublishedResultFilters() {
   }])).values()];
   const years = [...new Set(targets.map((t) => String(t.year)))].sort((a, b) => Number(b) - Number(a));
   const rounds = [...new Set(targets.map((t) => t.roundType))];
-  const grades = gradesRes.rows.map((row) => row.label);
+  const gradeMap = new Map();
+  for (const g of [...versionedFilters.grades, ...gradesRes.rows.map((r) => ({ label: r.label, sortOrder: r.sort_order }))]) {
+    if (!gradeMap.has(g.label)) gradeMap.set(g.label, g.sortOrder ?? 999);
+  }
+  const grades = [...gradeMap.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([label]) => label);
 
   return { targets, competitions, years, rounds, grades };
 }
@@ -862,16 +889,24 @@ async function latestFinalBatch(roundId, batchId = null, client = getPool()) {
 
 export async function getFinalIdImport(roundId) { return latestFinalBatch(roundId); }
 
+const ELIGIBLE_FINAL_ID_ITEM_SQL = `(
+  EXISTS (
+    SELECT 1 FROM final_invitations fi
+    JOIN results source_result ON source_result.application_item_id=fi.heat_application_item_id AND source_result.eligible_for_final=true
+    WHERE fi.final_exam_round_id=ai.exam_round_id AND fi.claimed_application_id=a.id
+  )
+  OR EXISTS (
+    SELECT 1 FROM result_rights rr
+    WHERE rr.id=ai.source_result_right_id AND rr.target_round_id=ai.exam_round_id AND rr.state='claimed' AND rr.claimed_item_id=ai.id
+  )
+)`;
+
 async function getEligibleFinalIdCandidates(client, roundId) {
   const { rows } = await client.query(`SELECT ai.id AS application_item_id,g.label AS grade,ap.school_name,
       concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en) AS candidate_name
     FROM application_items ai JOIN applications a ON a.id=ai.application_id JOIN applicants ap ON ap.id=a.applicant_id
     JOIN grade_catalog g ON g.id=ai.grade_id
-    WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL AND EXISTS (
-      SELECT 1 FROM final_invitations fi
-      JOIN results source_result ON source_result.application_item_id=fi.heat_application_item_id AND source_result.eligible_for_final=true
-      WHERE fi.final_exam_round_id=ai.exam_round_id AND fi.claimed_application_id=a.id
-    )`, [roundId]);
+    WHERE ai.exam_round_id=$1 AND a.status<>'draft' AND a.deleted_at IS NULL AND ${ELIGIBLE_FINAL_ID_ITEM_SQL}`, [roundId]);
   return rows;
 }
 
@@ -921,9 +956,7 @@ export async function resolveFinalIdImportRow(rowId, action, applicationItemId, 
     if (action === 'manual_match') {
       const target = await client.query(`SELECT ai.id FROM application_items ai JOIN applications a ON a.id=ai.application_id
         JOIN exam_rounds fr ON fr.id=ai.exam_round_id WHERE ai.id=$1 AND ai.exam_round_id=$2 AND a.status<>'draft'
-        AND EXISTS (SELECT 1 FROM final_invitations fi JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
-          JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-          WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id)`, [applicationItemId,row.exam_round_id]);
+        AND ${ELIGIBLE_FINAL_ID_ITEM_SQL}`, [applicationItemId,row.exam_round_id]);
       if (!target.rowCount) throw fail('ใบสมัครที่เลือกไม่อยู่ในรอบนี้');
       itemId = target.rows[0].id;
     } else if (action !== 'confirm' && action !== 'use_application') throw fail('คำสั่งแก้ไขรายการไม่ถูกต้อง');
@@ -949,9 +982,7 @@ export async function applyFinalIds(examRoundId, adminId) {
     for (const row of rows.rows) {
       const updated = await client.query(`UPDATE application_items ai SET exam_number=$1 FROM applications a,exam_rounds fr
         WHERE ai.id=$2 AND ai.exam_round_id=$3 AND a.id=ai.application_id AND a.deleted_at IS NULL AND fr.id=ai.exam_round_id
-          AND EXISTS (SELECT 1 FROM final_invitations fi JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
-            JOIN results heat_result ON heat_result.application_item_id=heat_item.id AND heat_result.eligible_for_final=true
-            WHERE fi.final_exam_round_id=fr.id AND fi.claimed_application_id=a.id)
+          AND ${ELIGIBLE_FINAL_ID_ITEM_SQL}
         RETURNING ai.id`, [row.candidate_no, row.application_item_id, examRoundId]);
       if (!updated.rowCount) throw fail('ไม่สามารถบันทึกเลขประจำตัวสอบ Final ให้ใบสมัครที่เลือกได้');
       appliedItemIds.push(row.application_item_id);

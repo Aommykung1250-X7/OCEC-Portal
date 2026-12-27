@@ -1,6 +1,8 @@
+import { ensureResultRightsForOpenTargets } from './resultRights.js';
 import { useSecureCookies } from './config.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { getPool } from './db.js';
+import { listAvailableResultRightChoicesForUser } from './claimResultRight.js';
 
 const normalizeName = (value) => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -72,6 +74,7 @@ const eligibleInvitations = `SELECT fi.id AS invitation_id, fi.heat_application_
   JOIN competitions c ON c.id=final_round.competition_id
   WHERE fi.claimed_application_id IS NULL AND final_round.active=true
     AND heat_application.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id=heat_item.exam_round_id)
     AND ${activePublishedBatchClause}
     AND ${eligibleAwardClause}
     AND ${CANONICAL_YEAR_SQL('heat_round.year')}=${CANONICAL_YEAR_SQL('final_round.year')} AND final_round.final_manually_closed=false
@@ -89,15 +92,18 @@ export async function searchSchoolFinalEligibility(candidateName) {
   const result = await getPool().query(`${eligibleInvitations} AND heat_application.source='school'
     AND lower(regexp_replace(trim(concat_ws(' ',ap.first_name_en,nullif(ap.middle_name_en,''),ap.last_name_en)), '[[:space:]]+', ' ', 'g'))=$1
     ORDER BY final_round.year,final_round.title,heat_application.submitted_at DESC`, [name]);
+  await ensureResultRightsForOpenTargets(getPool());
+  const versioned = await getPool().query(`SELECT target_round_id final_exam_round_id,competition,year,round_type
+    FROM available_school_results WHERE lower(candidate_name)=$1`,[name]);
   const seen = new Set();
-  return result.rows.filter((row) => {
+  return [...result.rows,...versioned.rows].filter((row) => {
     if (seen.has(row.final_exam_round_id)) return false;
     seen.add(row.final_exam_round_id);
     return true;
   }).map((row) => ({ finalRoundId: row.final_exam_round_id, competition: row.competition, round: row.round_type === 'FINAL_X' ? 'FINAL X' : 'FINAL ROUND', year: row.year }));
 }
 
-export async function createFinalVerificationGrant({ candidateName, finalRoundId, phoneLast4, sourceApplicationItemId = null }) {
+export async function createFinalVerificationGrant({ candidateName, finalRoundId, phoneLast4, sourceApplicationItemId = null, resultPersonId = null }) {
   const name = normalizeName(candidateName);
   if (name.length < 3 || !/^[0-9]{4}$/.test(String(phoneLast4)) || !finalRoundId) throw genericError();
   await ensureFinalXInvitations();
@@ -114,6 +120,22 @@ export async function createFinalVerificationGrant({ candidateName, finalRoundId
     AND ${nameClause}
     AND right(regexp_replace(ap.contact_phone, '[^0-9]', '', 'g'),4)=$3${itemClause}
     ORDER BY heat_application.submitted_at DESC`, params);
+  if (!sourceApplicationItemId) {
+    await ensureResultRightsForOpenTargets(getPool());
+    const school = await getPool().query(`SELECT * FROM available_school_results
+      WHERE lower(candidate_name)=$1 AND target_round_id=$2
+      AND right(regexp_replace(contact_phone,'[^0-9]','','g'),4)=$3
+      AND ($4::uuid IS NULL OR person_id=$4)`,[name,finalRoundId,phoneLast4,resultPersonId]);
+    if (school.rowCount + (resultPersonId ? 0 : matches.rowCount)>1) throw ambiguousError();
+    if (school.rowCount===1) {
+      const row=school.rows[0];
+      const token=randomBytes(32).toString('base64url');
+      await getPool().query(`INSERT INTO final_verification_grants(token_hash,result_right_id,heat_application_id,heat_application_item_id,expires_at)
+        VALUES($1,$2,$3,$4,now()+interval '10 minutes')`,[hash(token),row.right_id,row.application_id,row.item_id]);
+      return token;
+    }
+    if (resultPersonId) throw genericError();
+  }
   if (matches.rowCount > 1) throw ambiguousError();
   if (matches.rowCount !== 1) throw genericError();
   const row = matches.rows[0];
@@ -170,11 +192,14 @@ function toChoice(row) {
 
 export async function listFinalEligibilityForUser(userId, token) {
   await ensureFinalXInvitations();
-  const owned = await getPool().query(`${eligibleInvitations}
+  const [resultRightsChoices, owned] = await Promise.all([
+    listAvailableResultRightChoicesForUser(getPool(), userId, finalGrantHash(token)),
+    getPool().query(`${eligibleInvitations}
     AND ((heat_round.round_type='HEAT' AND heat_application.source='self')
       OR (heat_round.round_type='FINAL' AND heat_application.source IN ('final','self')))
     AND heat_application.owner_user_id=$1
-    ORDER BY final_round.year,final_round.title,heat_application.submitted_at DESC,heat_application.id`, [userId]);
+    ORDER BY final_round.year,final_round.title,heat_application.submitted_at DESC,heat_application.id`, [userId]),
+  ]);
   let school = [];
   if (token) {
     const verified = await getPool().query(`${eligibleInvitations} AND heat_application.source='school'
@@ -184,7 +209,7 @@ export async function listFinalEligibilityForUser(userId, token) {
       ORDER BY final_round.year,final_round.title,heat_application.submitted_at DESC`, [userId, hash(token)]);
     school = verified.rows;
   }
-  return [...owned.rows, ...school].map(toChoice);
+  return [...resultRightsChoices, ...owned.rows.map(toChoice), ...school.map(toChoice)];
 }
 
 export async function ensureFinalXInvitations(db = getPool()) {
@@ -222,9 +247,39 @@ export async function ensureFinalXInvitations(db = getPool()) {
     ON CONFLICT(heat_application_item_id,final_exam_round_id) DO NOTHING`);
 }
 
-// A mail link selects an item. It never grants access to its applicant or to an earlier round.
+// A mail link selects an item or resultRightId. It never grants access to its applicant or to an earlier round.
 export async function resolveProgressionLink(item, target, userId) {
   await ensureFinalXInvitations();
+  // 1) Check versioned result_rights first (authorized strictly via active result_owners!)
+  const rightRes = await getPool().query(
+    `SELECT rr.id, rr.state, rr.target_round_id, rr.claimed_application_id,
+            tr.final_manually_closed, tr.schedule_confirmed, tr.manual_open_override, tr.open_date, tr.close_date,
+            (now() AT TIME ZONE 'Asia/Bangkok')::date AS today
+     FROM result_rights rr
+     JOIN result_heads h ON h.exam_round_id = rr.source_round_id AND h.current_version_id = rr.source_version_id
+     JOIN result_owners ro ON ro.exam_round_id = rr.source_round_id AND ro.person_id = rr.person_id AND ro.active = true AND ro.user_id = $3
+     JOIN exam_rounds tr ON tr.id = rr.target_round_id AND tr.active = true
+     WHERE rr.id = $1 AND ($2::text IS NULL OR rr.target_round_id = $2)`,
+    [item, target || null, userId],
+  );
+  if (rightRes.rowCount === 1) {
+    const r = rightRes.rows[0];
+    if (r.state === 'claimed' && r.claimed_application_id) {
+      return { state: 'claimed', id: r.claimed_application_id };
+    }
+    const today = r.today instanceof Date ? r.today.toISOString().slice(0, 10) : String(r.today || '').slice(0, 10);
+    const openDate = r.open_date instanceof Date ? r.open_date.toISOString().slice(0, 10) : String(r.open_date || '').slice(0, 10);
+    const closeDate = r.close_date instanceof Date ? r.close_date.toISOString().slice(0, 10) : String(r.close_date || '').slice(0, 10);
+    const isOpen = !r.final_manually_closed && (
+      (r.manual_open_override && (!closeDate || today <= closeDate))
+      || (r.schedule_confirmed && openDate && closeDate && today >= openDate && today <= closeDate)
+    );
+    if (r.state === 'available' && isOpen) {
+      return { state: 'ready', round: r.target_round_id, rightId: r.id };
+    }
+    return { state: 'unavailable' };
+  }
+
   const params = [item, target || null];
   const { rows } = await getPool().query(`${eligibleInvitations}
     AND heat_item.id=$1 AND ($2::text IS NULL OR fi.final_exam_round_id=$2)

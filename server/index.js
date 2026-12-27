@@ -60,6 +60,14 @@ import { adminReviewQueueQuerySchema, listAdminReviewQueue } from './adminReview
 import { registerStagedUploadRoutes, stagedStorageEnabled } from './stagedUploads.js';
 import { portalMetrics, registerPortalMetrics } from './portalMetrics.js';
 import { submissionAdmission } from './submissionAdmission.js';
+import { registerResultDraftRoutes } from './resultDraftRoutes.js';
+import { registerResultVersionRoutes } from './resultVersionRoutes.js';
+import { previewRights, syncRights } from './resultRights.js';
+import { checkCutover } from './resultCutover.js';
+import { bindResultOwnerTransaction, listRoundOwnerBindings, searchUsersForBinding } from './resultOwners.js';
+import { resultModeFor } from './resultMode.js';
+
+export { resultModeFor };
 
 export function sanitizeRequestPath(rawUrl) {
   const text = String(rawUrl || '/');
@@ -225,6 +233,19 @@ export function buildApp({
       ...(['STAGED_UPLOAD_EXPIRED', 'STAGED_UPLOAD_MISSING', 'STAGED_UPLOAD_BEING_VERIFIED'].includes(error.code) ? { code: error.code } : {}),
       ...(status === 409 && error.existingApplicationId ? { existingApplicationId: error.existingApplicationId } : {}),
       ...(['CATALOG_REVISION_CONFLICT', 'CATALOG_REVISION_REQUIRED'].includes(error.code) ? { code: error.code, currentRevision: error.currentRevision } : {}),
+      ...([
+        'RESULT_MODE_OFF', 'PUBLISH_DISABLED', 'DRAFT_NOT_FOUND', 'REVISION_CONFLICT',
+        'STALE_VERSION', 'CONTINUITY_CONFLICT', 'CLAIMED_RIGHT_CHANGED',
+        'SYNC_HOOK_REQUIRED', 'CONFIRM_REQUIRED', 'UNRESOLVED_ISSUES', 'MISSING_REASON',
+        'RESULT_OWNER_MISMATCH', 'RIGHT_ALREADY_CLAIMED', 'RIGHT_REVOKED', 'STALE_RESULT_RIGHT',
+        'ROW_COUNT_MISMATCH', 'MAX_ROWS_EXCEEDED', 'DUPLICATE_LINE',
+      ].includes(error.code) ? {
+        code: error.code,
+        ...(error.currentRevision !== undefined ? { currentRevision: error.currentRevision } : {}),
+        ...(error.conflicts ? { conflicts: error.conflicts } : {}),
+        ...(error.affectedRights ? { affectedRights: error.affectedRights } : {}),
+        ...(error.issues ? { issues: error.issues } : {}),
+      } : {}),
     });
   });
 
@@ -312,6 +333,7 @@ export function buildApp({
   app.post('/api/public/final-eligibility/verify', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('final-verify', 30, 8), schema: { body: {
     type: 'object', additionalProperties: false, required: ['candidateName', 'finalRoundId', 'phoneLast4'], properties: {
       candidateName: { type: 'string', minLength: 3, maxLength: 255 }, finalRoundId: { type: 'string', minLength: 1, maxLength: 120 },
+      resultPersonId: { type: 'string', format: 'uuid' },
       phoneLast4: { type: 'string', pattern: '^\\d{4}$' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
     },
@@ -524,6 +546,7 @@ export function buildApp({
         recipientName: { type: 'string', minLength: 1, maxLength: 160 },
         expiresAt: { type: 'string', minLength: 10, maxLength: 64 },
         sourceApplicationItemId: { type: ['string', 'null'], format: 'uuid' },
+        sourceResultRightId: { type: ['string', 'null'], format: 'uuid' },
       },
     },
   } }, async (request, reply) => reply.code(201).send(await createTempRegistrationLink(request.params.id, request.body, request.user.id)));
@@ -607,6 +630,56 @@ export function buildApp({
   app.post('/api/admin/exams/:id/results/draft', { preHandler: requireAdmin, schema: { params: examIdParams, body: { type: 'object', additionalProperties: false, required: ['fileName','rows'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, rows: resultRowsSchema(resultRowSchema) } } } }, async (request) => ({ workflow: await importResultRows(request.params.id,request.body.fileName,request.body.rows,request.user.id) }));
   app.patch('/api/admin/result-import-rows/:id/resolve', { preHandler: requireAdmin, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } }, body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'string', enum: ['confirm','use_application','manual_match'] }, applicationItemId: { type: 'string', format: 'uuid' } } } } }, async (request) => ({ workflow: await resolveResultImportRow(request.params.id,request.body.action,request.body.applicationItemId,request.user.id) }));
   app.post('/api/admin/exams/:id/results/publish', { preHandler: requireAdmin, schema: { params: examIdParams, body: { type: 'object', additionalProperties: false, required: ['confirm'], properties: { confirm: { const: true } } } } }, async (request) => publishResultBatch(request.params.id,request.user.id));
+
+  registerResultDraftRoutes(app, requireAdmin);
+  registerResultVersionRoutes(app, requireAdmin, syncRights, {
+    previewRightsHook: previewRights,
+    checkCutoverHook: checkCutover,
+  });
+
+  app.get('/api/admin/exams/:id/result-owners', {
+    onRequest: sensitiveNoStore,
+    preHandler: requireAdmin,
+    schema: { params: examIdParams },
+  }, async (request) => ({ owners: await listRoundOwnerBindings(request.params.id) }));
+
+  app.get('/api/admin/result-owners/users', {
+    onRequest: sensitiveNoStore,
+    preHandler: requireAdmin,
+    schema: {
+      querystring: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { q: { type: 'string', maxLength: 160 } },
+      },
+    },
+  }, async (request) => ({ users: await searchUsersForBinding(request.query?.q || '') }));
+
+  app.post('/api/admin/result-owners', {
+    onRequest: sensitiveNoStore,
+    preHandler: requireAdmin,
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['examRoundId', 'personId', 'userId', 'reason'],
+        properties: {
+          examRoundId: { type: 'string', minLength: 1, maxLength: 120 },
+          personId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          reason: { type: 'string', minLength: 1, maxLength: 500 },
+          applicationItemId: { type: ['string', 'null'], format: 'uuid' },
+          queueMail: { type: 'boolean' },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const binding = await bindResultOwnerTransaction({
+      ...request.body,
+      actorId: request.user.id,
+    });
+    return reply.code(201).send({ binding });
+  });
 
   app.get('/api/admin/final-ids', { preHandler: requireAdmin, schema: { querystring: { type: 'object', additionalProperties: false, properties: { roundId: { type: 'string', maxLength: 120 } } } } }, async (request) => ({ workflow: await getFinalIdImport(request.query?.roundId) }));
   app.post('/api/admin/exams/:id/final-ids/draft', { preHandler: requireAdmin, schema: { params: examIdParams, body: { type: 'object', additionalProperties: false, required: ['fileName','rows'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 255 }, rows: resultRowsSchema(finalIdRowSchema) } } } }, async (request) => ({ workflow: await importFinalIds(request.params.id,request.body.fileName,request.body.rows,request.user.id) }));
@@ -725,6 +798,7 @@ export function buildApp({
       templatePublicationOptOut: { type: 'boolean' },
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
+      sourceResultRightId: { type: 'string', format: 'uuid' },
       certificatePhoto: certificatePhotoSchema,
       tempLinkToken: { type: 'string', minLength: 20, maxLength: 128 },
     },

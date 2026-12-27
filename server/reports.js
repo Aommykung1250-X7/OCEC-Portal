@@ -1,5 +1,5 @@
 import writeExcelFile from 'write-excel-file/node';
-import { fields, presets } from '../shared/reportFields.js';
+import { fields, presets, RESULT_ROSTER } from '../shared/reportFields.js';
 import { reportRow, matches, clearFilters, states } from '../shared/adminRows.js';
 import { listAllApplications } from './applications.js';
 import { getPool } from './db.js';
@@ -61,6 +61,7 @@ export function buildRows(applications, options, awards = new Map()) {
       continue;
     const items = app.competitions.filter(
       (c) =>
+        (options.name !== RESULT_ROSTER || (r.status === 'confirmed' && String(c.examNumber || '').trim())) &&
         (f.exam === 'all' || c.short === f.exam) &&
         (f.round === 'all' || c.roundType.replace('_', ' ') === f.round.toUpperCase()) &&
         (!options.awardsOnly || awards.has(c.applicationItemId)),
@@ -187,7 +188,7 @@ export async function reportFile(rows, options) {
       sheets.set(key, {
         sheet,
         stickyRowsCount: 1,
-        columns: headers.map((h) => ({ width: Math.max(22, h.length + 6) })),
+        columns: headers.map((h) => ({ width: h === fields.itemId ? 42 : Math.max(22, h.length + 6) })),
         data: [
           headers.map((value) => ({ value, fontWeight: 'bold', color: '#FFFFFF', backgroundColor: '#193D80' })),
         ],
@@ -259,10 +260,24 @@ export function registerReports(app, guards) {
     const applications = await listAllApplications();
     const awards = new Map();
     if (options.awardsOnly || options.columns.includes('award')) {
-      const published = await getPool().query(
-        "SELECT application_item_id,award FROM results WHERE published_at IS NOT NULL AND award<>''",
-      );
+      const [published, versioned] = await Promise.all([
+        getPool().query(
+          `SELECT res.application_item_id, res.award
+           FROM results res
+           JOIN application_items ai ON ai.id = res.application_item_id
+           WHERE res.published_at IS NOT NULL AND res.award <> ''
+             AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = ai.exam_round_id)`,
+        ),
+        getPool().query(
+          `SELECT ro.application_item_id, e.award
+           FROM result_heads h
+           JOIN result_entries e ON e.version_id = h.current_version_id
+           JOIN result_owners ro ON ro.exam_round_id = h.exam_round_id AND ro.person_id = e.person_id AND ro.active = true
+           WHERE ro.application_item_id IS NOT NULL AND e.status = 'awarded' AND e.award <> ''`,
+        ),
+      ]);
       for (const r of published.rows) awards.set(r.application_item_id, r.award);
+      for (const r of versioned.rows) awards.set(r.application_item_id, r.award);
     }
     const rows = buildRows(applications, options, awards);
     if (preview)

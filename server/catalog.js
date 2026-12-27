@@ -86,14 +86,24 @@ async function hasSourceResultsPublished(client, competitionId, year, roundTypeV
   const expanded = expandAcademicYearValues([year]);
   const years = expanded.length ? expanded : [String(year ?? '')];
   const res = await client.query(
-    `SELECT 1
-     FROM results r
-     JOIN application_items ai ON ai.id = r.application_item_id
-     JOIN exam_rounds sr ON sr.id = ai.exam_round_id
-     WHERE sr.competition_id = $1
-       AND sr.year = ANY($2::text[])
-       AND sr.round_type = $3
-       AND r.published_at IS NOT NULL
+    `SELECT 1 FROM (
+       SELECT sr.id
+       FROM results r
+       JOIN application_items ai ON ai.id = r.application_item_id
+       JOIN exam_rounds sr ON sr.id = ai.exam_round_id
+       WHERE sr.competition_id = $1
+         AND sr.year = ANY($2::text[])
+         AND sr.round_type = $3
+         AND r.published_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = sr.id)
+       UNION ALL
+       SELECT sr.id
+       FROM result_heads h
+       JOIN exam_rounds sr ON sr.id = h.exam_round_id
+       WHERE sr.competition_id = $1
+         AND sr.year = ANY($2::text[])
+         AND sr.round_type = $3
+     ) published_sources
      LIMIT 1`,
     [competitionId, years, sourceType],
   );
@@ -144,7 +154,12 @@ async function loadCatalogWithClient(client) {
      FROM results res
      JOIN application_items ai ON ai.id = res.application_item_id
      JOIN exam_rounds sr ON sr.id = ai.exam_round_id
-     WHERE res.published_at IS NOT NULL`,
+     WHERE res.published_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = sr.id)
+     UNION
+     SELECT DISTINCT sr.competition_id, sr.year, sr.round_type
+     FROM result_heads h
+     JOIN exam_rounds sr ON sr.id = h.exam_round_id`,
   );
   const revisionResult = await client.query('SELECT revision FROM catalog_revisions WHERE singleton=true');
   const publicVisibility = await loadPublicVisibilityState(client);

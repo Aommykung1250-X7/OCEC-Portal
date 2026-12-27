@@ -41,6 +41,7 @@ function serializeLink(row) {
     recipientEmail: row.recipient_email,
     recipientName: row.recipient_name,
     sourceApplicationItemId: row.source_application_item_id || null,
+    sourceResultRightId: row.source_result_right_id || null,
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
     revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null,
     usedAt: row.used_at ? new Date(row.used_at).toISOString() : null,
@@ -64,6 +65,14 @@ async function queryRoundWithSourceStatus(client, roundId) {
                   AND sr.year = r.year
                   AND sr.round_type = CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE 'HEAT' END
                   AND res.published_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = sr.id)
+              ) OR EXISTS (
+                SELECT 1
+                FROM result_heads h
+                JOIN exam_rounds sr ON sr.id = h.exam_round_id
+                WHERE sr.competition_id = r.competition_id
+                  AND sr.year = r.year
+                  AND sr.round_type = CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE 'HEAT' END
               )
             END AS source_results_published
      FROM exam_rounds r
@@ -79,12 +88,16 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
   const recipientName = String(payload?.recipientName || '').trim();
   const expiresAtRaw = String(payload?.expiresAt || '').trim();
   const sourceApplicationItemId = payload?.sourceApplicationItemId ? String(payload.sourceApplicationItemId).trim() : null;
+  const sourceResultRightId = payload?.sourceResultRightId ? String(payload.sourceResultRightId).trim() : null;
 
   if (recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
     throw httpError(400, 'กรุณาระบุอีเมลผู้สมัครให้ถูกต้อง');
   }
-  if (!recipientEmail && sourceApplicationItemId) {
-    throw httpError(400, 'ต้องระบุอีเมลเมื่อเจาะจงใบสมัครต้นทาง');
+  if (sourceApplicationItemId && sourceResultRightId) {
+    throw httpError(400, 'ระบุได้เพียง sourceApplicationItemId หรือ sourceResultRightId อย่างใดอย่างหนึ่ง');
+  }
+  if (!recipientEmail && (sourceApplicationItemId || sourceResultRightId)) {
+    throw httpError(400, 'ต้องระบุอีเมลเมื่อเจาะจงสิทธิ์ต้นทาง');
   }
   if (!recipientName || recipientName.length > 160) {
     throw httpError(400, 'กรุณาระบุชื่อผู้สมัคร (ไม่เกิน 160 ตัวอักษร)');
@@ -129,9 +142,9 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
     const inserted = await client.query(
       `INSERT INTO registration_invite_links(
          token_hash, exam_round_id, competition_id, year, round_type,
-         recipient_email, recipient_name, source_application_item_id, expires_at, created_by
+         recipient_email, recipient_name, source_application_item_id, source_result_right_id, expires_at, created_by
        )
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        RETURNING *`,
       [
         tokenHash,
@@ -142,6 +155,7 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
         recipientEmail,
         recipientName,
         sourceApplicationItemId,
+        sourceResultRightId,
         expiresAt.toISOString(),
         actorId,
       ],
@@ -214,6 +228,85 @@ export async function revokeTempRegistrationLink(linkId, actorId) {
 async function findEligibleSourceForTempFinalLink(client, linkRow, userId) {
   const sourceRoundType = getSourceRoundTypeFor(linkRow.round_type);
   if (!sourceRoundType || !userId) return null;
+
+  // 1) Check versioned result_rights first (explicit source_result_right_id OR verified owner in result_owners!)
+  const rightRows = await client.query(
+    `SELECT rr.id AS right_id, rr.exam_no, rr.candidate_name, rr.school_name, rr.grade_label, rr.format, rr.center, rr.award,
+            c.id AS competition_id, c.short_name, c.name AS competition_name,
+            ro.application_id, ap.first_name_en, ap.middle_name_en, ap.last_name_en, ap.first_name_th, ap.last_name_th,
+            ap.gender, ap.certificate_school_name, ap.date_of_birth, ap.contact_email, ap.contact_phone, ap.address
+     FROM result_rights rr
+     JOIN result_heads h ON h.exam_round_id = rr.source_round_id AND h.current_version_id = rr.source_version_id
+     JOIN competitions c ON c.id = rr.competition_id
+     LEFT JOIN result_owners ro ON ro.exam_round_id = rr.source_round_id AND ro.person_id = rr.person_id AND ro.active = true
+     LEFT JOIN applications a ON a.id = ro.application_id AND a.deleted_at IS NULL
+     LEFT JOIN applicants ap ON ap.id = a.applicant_id
+     WHERE rr.target_round_id = $1
+       AND rr.state = 'available'
+       AND (
+         ($2::uuid IS NOT NULL AND rr.id = $2::uuid)
+         OR (ro.user_id = $3)
+       )
+     ORDER BY ($2::uuid IS NOT NULL AND rr.id = $2::uuid) DESC, rr.created_at DESC
+     LIMIT 1`,
+    [linkRow.exam_round_id, linkRow.source_result_right_id || null, userId],
+  );
+  if (rightRows.rowCount) {
+    const rr = rightRows.rows[0];
+    const parts = String(rr.candidate_name || '').trim().split(/\s+/).filter(Boolean);
+    const firstName = parts[0] || rr.first_name_en || '';
+    const lastName = parts.length > 1 ? parts[parts.length - 1] : (rr.last_name_en || '');
+    const middleName = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
+    const dob = rr.date_of_birth instanceof Date ? rr.date_of_birth.toISOString().slice(0, 10) : String(rr.date_of_birth || '').slice(0, 10);
+    const addr = rr.address || {};
+    const fmt = rr.format === 'online' ? 'Online' : 'Paper-Based';
+    return {
+      sourceResultRightId: rr.right_id,
+      sourceHeatApplicationId: null,
+      sourceApplicationItemId: null,
+      sourceExamNumber: rr.exam_no || '',
+      sourceGrade: rr.grade_label,
+      year: linkRow.year,
+      roundType: linkRow.round_type,
+      candidate: rr.candidate_name,
+      school: rr.school_name,
+      contactEmail: rr.contact_email || linkRow.recipient_email || '',
+      format: fmt,
+      center: rr.center || '',
+      examEmail: fmt === 'Online' ? (rr.contact_email || linkRow.recipient_email || '') : '',
+      heatId: sourceRoundType === 'HEAT' ? rr.exam_no : '',
+      finalId: sourceRoundType === 'FINAL' ? rr.exam_no : '',
+      competitions: [{
+        id: rr.competition_id,
+        short: rr.short_name,
+        name: rr.competition_name,
+        grade: rr.grade_label,
+        sourceGrade: rr.grade_label,
+        format: fmt,
+        center: rr.center || '',
+        examEmail: fmt === 'Online' ? (rr.contact_email || linkRow.recipient_email || '') : '',
+        roundId: linkRow.exam_round_id,
+      }],
+      studentInformation: {
+        firstName,
+        middleName,
+        lastName,
+        thaiFirstName: rr.first_name_th || '',
+        thaiLastName: rr.last_name_th || '',
+        gender: rr.gender || '',
+        certificateSchoolName: rr.certificate_school_name || '',
+        dateOfBirth: dob,
+        schoolName: rr.school_name || '',
+        email: rr.contact_email || linkRow.recipient_email || '',
+        phone: rr.contact_phone || '',
+        address1: addr.address1 || '',
+        address2: addr.address2 || '',
+        city: addr.city || '',
+        province: addr.province || '',
+        postalCode: addr.postalCode || '',
+      },
+    };
+  }
 
   const rows = await client.query(
     `SELECT a.id AS source_application_id, a.source, a.owner_user_id,
@@ -326,6 +419,14 @@ export async function validateTempRegistrationLink(rawToken, user = null) {
                   AND sr.year = r.year
                   AND sr.round_type = CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE 'HEAT' END
                   AND rr.published_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id = sr.id)
+              ) OR EXISTS (
+                SELECT 1
+                FROM result_heads h
+                JOIN exam_rounds sr ON sr.id = h.exam_round_id
+                WHERE sr.competition_id = r.competition_id
+                  AND sr.year = r.year
+                  AND sr.round_type = CASE WHEN r.round_type = 'FINAL_X' THEN 'FINAL' ELSE 'HEAT' END
               )
             END AS source_results_published
      FROM registration_invite_links l

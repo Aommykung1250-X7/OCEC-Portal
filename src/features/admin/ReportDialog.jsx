@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Download, GripVertical, History, Save, X } from 'lucide-react';
-import { fields, groups, presets } from '../../../shared/reportFields.js';
+import { fields, groups, presets, RESULT_ROSTER } from '../../../shared/reportFields.js';
 import { clearFilters, reviewFilters } from './adminReport.js';
 import { Dialog } from './AdminRecords.jsx';
 import { TemplateLibrary, TemplateConfirmation } from './ReportTemplates.jsx';
@@ -116,6 +116,7 @@ export function ReportDialog({ report, years, applications, close }) {
     setScope('custom');
     update({
       name: value,
+      ...(value === RESULT_ROSTER ? {format:'xlsx'} : {}),
       columns: p.columns,
       mode: p.mode,
       split: !!p.split,
@@ -243,6 +244,7 @@ export function ReportDialog({ report, years, applications, close }) {
                 </label>
               ))}
             </div>
+            {config.name === RESULT_ROSTER && <p>ส่งออกเฉพาะใบสมัครที่อนุมัติและมีเลขสอบแล้ว แยกชีตตามรายการและรอบ เลือกชีตที่ตรงกับไฟล์รางวัล เก็บรหัสรายการสมัครไว้กับเจ้าของแถวเดิม และเว้นว่างสำหรับผู้เข้าสอบที่เพิ่มภายหลัง</p>}
             <div className="oc-grid">
               <Select
                 label="รูปแบบรายงาน"

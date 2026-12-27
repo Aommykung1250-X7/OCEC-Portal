@@ -16,6 +16,13 @@ function normalizeCell(value) {
   return value;
 }
 
+function normalizeExportCell(value) {
+  if (value && typeof value === "object" && "value" in value) return value;
+  const normalized = normalizeCell(value);
+  if (typeof normalized === "string") return { type: String, value: normalized };
+  return normalized;
+}
+
 function csvDelimiter(text) {
   const firstLine = text.split(/\r?\n/, 1)[0] || "";
   const counts = [",", ";", "\t"].map((delimiter) => {
@@ -118,7 +125,7 @@ export async function downloadWorkbook(sheets, filename) {
   const usedNames = new Set();
   const preparedSheets = sheets.map(({ name, rows }) => ({
     sheet: sheetName(name, usedNames),
-    data: (rows || []).map((row) => (row || []).map(normalizeCell)),
+    data: (rows || []).map((row) => (row || []).map(normalizeExportCell)),
   }));
   const workbook = await writeXlsxFile(preparedSheets);
   const outputName = String(filename || "export.xlsx").endsWith(".xlsx") ? filename : `${filename || "export"}.xlsx`;
