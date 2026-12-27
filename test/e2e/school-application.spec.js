@@ -328,14 +328,14 @@ test('school application keeps applicant changes across steps and submits the re
   await page.getByLabel('รูปนักเรียน', { exact: true }).setInputFiles({ ...receipt, name: 'school-portrait.png' });
   await expect(page.getByText('school-portrait.png')).toBeVisible();
   await expect.poll(async () => {
-    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2026')).json();
     return draft?.snapshot?.schoolBatch?.applicants?.[0]?.certificatePhoto?.fileName;
   }).toBe('school-portrait.png');
   await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
   const slip = page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร');
   await expect(page.locator('.student-photo-form')).toHaveCount(0);
   await slip.setInputFiles(receipt);
-  await expect.poll(async () => (await (await page.request.get('/api/registration-drafts/heat%3A2569')).json()).draft?.snapshot?.step).toBe(4);
+  await expect.poll(async () => (await (await page.request.get('/api/registration-drafts/heat%3A2026')).json()).draft?.snapshot?.step).toBe(4);
   await page.reload();
   await expect(page.locator('.applicant-review-details')).toContainText('Ada Applicant');
   await expect(page.getByText('school-portrait.png')).toBeVisible();
@@ -494,7 +494,7 @@ test('downloaded group template imports without address or center and keeps lead
   const center = await page.locator('.competition-center-field select').inputValue();
   expect(center).not.toBe('');
   await expect.poll(async () => {
-    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2026')).json();
     const members = draft?.snapshot?.schoolBatch?.applicants;
     return [members?.[1]?.declinedPapers, members?.[2]?.address1, members?.[2]?.centersByCompetition?.hkiso];
   }).toEqual([true, '12 Example', center]);
@@ -573,7 +573,7 @@ test('summary resumes after reload, flags changed prices and adds an independent
   await page.locator('.past-paper-option input').check();
   await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
   await expect.poll(async () => {
-    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2569')).json();
+    const { draft } = await (await page.request.get('/api/registration-drafts/heat%3A2026')).json();
     return draft?.snapshot.step === 4 && draft.snapshot.paperPrices?.['school-test-paper'];
   }).toBe('250');
   price = 300;
