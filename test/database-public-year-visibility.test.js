@@ -41,7 +41,7 @@ if (!testUrl) {
   test('admin-controlled public visible years filter /results, /status, and /edit independently while preserving owner & admin history', async () => {
     const db = getPool();
     const run = randomBytes(4).toString('hex');
-    const priorVisibility = (await db.query('SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true')).rows[0] || null;
+    const priorVisibility = (await db.query('SELECT results_years, status_years, final_years FROM public_visibility_settings WHERE singleton=true')).rows[0] || null;
     const priorAdminEmails = process.env.ADMIN_EMAILS;
 
     const usersRes = await db.query(
@@ -151,7 +151,7 @@ if (!testUrl) {
 
     try {
       // 1) Safe default when unconfigured (NULL): latest academic year with data is visible, older year is hidden
-      await db.query('UPDATE public_visibility_settings SET results_years=NULL, status_years=NULL WHERE singleton=true');
+      await db.query('UPDATE public_visibility_settings SET results_years=NULL, status_years=NULL, final_years=NULL WHERE singleton=true');
 
       const defaultAdminCat = (await app.inject({ method: 'GET', url: '/api/admin/catalog', headers: { cookie: adminCookie } })).json();
       assert.equal(defaultAdminCat.publicVisibility.resultsConfigured, false);
@@ -166,6 +166,12 @@ if (!testUrl) {
       assert.deepEqual(defaultPublicCatRes.json().publicStatusYears, [latestYear]);
       assert.equal(Object.hasOwn(defaultPublicCatRes.json(), 'publicVisibility'), false);
 
+      assert.equal(defaultPublicCatRes.json().publicFinalYears, null);
+      const finalOnly = await saveVisibility({finalYears:[olderYearBe]});
+      assert.equal(finalOnly.statusCode,200,finalOnly.body);
+      assert.deepEqual(finalOnly.json().catalog.publicVisibility.finalYears,[olderYear]);
+      const publicYears = async () => (await app.inject({method:'GET',url:'/api/catalog'})).json().publicFinalYears;
+      assert.deepEqual(await publicYears(),[olderYear]);
       const defaultFilters = await listPublishedResultFilters();
       assert.ok(defaultFilters.targets.some((t) => t.targetId === roundLatest));
       assert.ok(!defaultFilters.targets.some((t) => t.targetId === roundOld));
@@ -214,13 +220,20 @@ if (!testUrl) {
       const auditRes = await db.query(
         "SELECT before_data->'publicVisibility' AS before_vis, after_data->'publicVisibility' AS after_vis FROM audit_logs WHERE entity_type='catalog' AND entity_id='options' ORDER BY created_at DESC LIMIT 1",
       );
-      assert.deepEqual(auditRes.rows[0].after_vis, { resultsYears: [olderYear], statusYears: [latestYear] });
+      assert.deepEqual(auditRes.rows[0].after_vis, { resultsYears: [olderYear], statusYears: [latestYear], finalYears:[olderYear] });
 
       // 4) Omitting publicVisibility on a normal options save preserves existing visibility settings
       const preserveRes = await saveVisibility(undefined);
       assert.equal(preserveRes.statusCode, 200, preserveRes.body);
       assert.deepEqual(preserveRes.json().catalog.publicVisibility.resultsYears, [olderYear]);
       assert.deepEqual(preserveRes.json().catalog.publicVisibility.statusYears, [latestYear]);
+
+      assert.deepEqual(await publicYears(),[olderYear]);
+      assert.equal((await saveVisibility({finalYears:[]})).statusCode,200);
+      assert.deepEqual(await publicYears(),[]);
+      assert.equal((await saveVisibility({finalYears:['invalid']})).statusCode,400);
+      assert.equal((await saveVisibility({finalYears:null})).statusCode,200);
+      assert.equal(await publicYears(),null);
 
       // 5) Enable both years (accepting both BE and CE inputs) -> both appear across results, status, and edit
       const bothRes = await saveVisibility({ resultsYears: [olderYearBe, latestYear], statusYears: [olderYear, latestYearBe] });
@@ -281,8 +294,8 @@ if (!testUrl) {
     } finally {
       process.env.ADMIN_EMAILS = priorAdminEmails;
       await db.query(
-        'UPDATE public_visibility_settings SET results_years=$1, status_years=$2 WHERE singleton=true',
-        [priorVisibility?.results_years ?? null, priorVisibility?.status_years ?? null],
+        'UPDATE public_visibility_settings SET results_years=$1, status_years=$2, final_years=$3 WHERE singleton=true',
+        [priorVisibility?.results_years ?? null, priorVisibility?.status_years ?? null, priorVisibility?.final_years ?? null],
       );
       await db.query('DELETE FROM results WHERE application_item_id IN (SELECT id FROM application_items WHERE application_id=ANY($1::uuid[]))', [[appOld.id, appLatest.id]]);
       await db.query('DELETE FROM result_import_batches WHERE exam_round_id=ANY($1::text[])', [[roundOld, roundLatest]]);

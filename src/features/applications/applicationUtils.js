@@ -1,4 +1,4 @@
-import { isEligibleForNextRound, nextExamRoundType } from '../../../shared/examProgression.js';
+import { bbbRankPattern, isEligibleForNextRound, nextExamRoundType } from '../../../shared/examProgression.js';
 import { computeRoundLifecycle } from '../../../shared/roundLifecycle.js';
 import { compareCompetitionYearsDescending, EXAM_ROUND_LABELS, formatGregorianCompetitionYear } from '../../../shared/competitionDisplay.js';
 import { getExamRoundType } from "../../examUtils.js";
@@ -24,7 +24,7 @@ export function normalizeAwardLabel(award) {
   const normalizedAward = String(award || "").trim().toUpperCase().replace(/\s+/g, " ");
   const medalMatch = normalizedAward.match(/^(GOLD|SILVER|BRONZE)(?: (?:MEDAL|AWARD))?$/);
   if (medalMatch) return `${medalMatch[1]} AWARD`;
-  const ordinalMatch = normalizedAward.match(/^(1ST|2ND|3RD)(?: (?:AWARD|PLACE|PRIZE))?$/);
+  const ordinalMatch = normalizedAward.match(bbbRankPattern);
   return ordinalMatch ? ordinalMatch[1] : normalizedAward;
 }
 

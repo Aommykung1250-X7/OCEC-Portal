@@ -1,5 +1,5 @@
+import { publishedRight } from './publishFixture.js';
 import { pngBytes, jpgBytes } from './uploadFixtures.js';
-import { progressionMail } from '../server/progressionMail.js';
 import { resolveProgressionLink } from '../server/finalEligibility.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
@@ -74,7 +74,9 @@ if (!process.env.TEST_DATABASE_URL) {
     await db.query("UPDATE exam_rounds SET year='2569',final_manually_closed=true WHERE id='test-bbb-x'");
     await assert.rejects(createIndividualDraft(candidate, user));
     await db.query("UPDATE exam_rounds SET final_manually_closed=false WHERE id='test-bbb-x'");
-    const ownDraft = await createIndividualDraft(candidate, user);
+    await assert.rejects(createIndividualDraft(candidate,user),{statusCode:403});
+    const ownDraft = await createIndividualDraft({...candidate,source:'final',sourceHeatApplicationId:undefined,
+      ...await publishedRight(db,'test-bbb-x',user)}, user);
     assert.ok(ownDraft.id);
     await db.query('DELETE FROM application_items WHERE application_id=$1', [ownDraft.id]);
     await db.query('DELETE FROM applications WHERE id=$1', [ownDraft.id]);
@@ -89,6 +91,7 @@ if (!process.env.TEST_DATABASE_URL) {
     const grant = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(token)])).rows[0];
     await bindFinalGrantToUser(grant.id, other);
     assert.equal((await listFinalEligibilityForUser(other, token))[0].item.roundType, 'FINAL_X');
+    Object.assign(candidate,{source:'final',sourceHeatApplicationId:undefined},await publishedRight(db,'test-bbb-x',other));
     const schoolDraft = await createIndividualDraft(candidate, other, token);
     await db.query('DELETE FROM application_items WHERE application_id=$1', [schoolDraft.id]);
     await db.query('DELETE FROM applications WHERE id=$1', [schoolDraft.id]);
@@ -105,7 +108,7 @@ if (!process.env.TEST_DATABASE_URL) {
       const finalPhoto={fileName:'photo.jpg',mimeType:'image/jpeg',dataBase64:jpgBytes.toString('base64')};
       const finalCandidate={...candidate,items:candidate.items.map(item=>({...item,packageCode:'onsite_ceremony',shirtSize:'M',guests:[]})),certificatePhoto:finalPhoto};
       await assert.rejects(submitIndividualApplication({ ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') } }, other, token), (error) => error.statusCode === 503 && error.message.includes('Google Workspace'));
-      assert.equal((await db.query("SELECT claimed_application_id FROM final_invitations WHERE final_exam_round_id='test-bbb-x' AND heat_application_item_id=$1", [sourceItem])).rows[0].claimed_application_id, null);
+      assert.equal((await db.query('SELECT claimed_application_id FROM result_rights WHERE id=$1',[candidate.sourceResultRightId])).rows[0].claimed_application_id, null);
       await installMockGoogleWorkspace();
       const mockFetch = globalThis.fetch;
       globalThis.fetch = async (url, options = {}) => {
@@ -116,7 +119,7 @@ if (!process.env.TEST_DATABASE_URL) {
       };
       const submission = { ...finalCandidate, source: 'final', slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: pngBytes.toString('base64') } };
       const submitted = await submitIndividualApplication(submission, other, token);
-      assert.equal((await db.query("SELECT claimed_application_id FROM final_invitations WHERE final_exam_round_id='test-bbb-x' AND heat_application_item_id=$1", [sourceItem])).rows[0].claimed_application_id, submitted.id);
+      assert.equal((await db.query('SELECT claimed_application_id FROM result_rights WHERE id=$1',[candidate.sourceResultRightId])).rows[0].claimed_application_id, submitted.id);
       await assert.rejects(submitIndividualApplication(submission, other, token), (error) => [403,409].includes(error.statusCode));
       folders.length = 0;
       uploads.length = 0;
@@ -224,17 +227,11 @@ if (!process.env.TEST_DATABASE_URL) {
       ], admin);
       const heatPublished = await publishResultBatch(heatRoundId, admin);
       assert.equal(heatPublished.eligibleForFinal, 2);
-      async function invitations(batchId, label) {
-        const jobs = await db.query("SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND payload->>'resultBatchId'=$1",[batchId]);
-        const mails = await Promise.all(jobs.rows.map(job => progressionMail(job.payload)));
-        assert.deepEqual(mails.map(mail => mail.to).sort(), [selfApplicant.contactEmail,schoolApplicant.contactEmail].sort());
-        for (const mail of mails) {
-          assert.ok(mail.html.includes('>' + label + '</a>'));
-          assert.ok(mail.text.includes('/apply/final?next='));
-        }
-        return jobs.rows;
+      async function assertNoAwardMail(batchId) {
+        const jobs = await db.query("SELECT 1 FROM integration_jobs WHERE kind='gmail.send' AND payload->>'resultBatchId'=$1",[batchId]);
+        assert.equal(jobs.rowCount,0);
       }
-      await invitations(heatPublished.batchId,'สมัครรอบ FINAL');
+      await assertNoAwardMail(heatPublished.batchId);
 
       // Submit real BBB Final (source='final') for Self Heat owner via API
       const selfFinalRes = await app.inject({
@@ -245,7 +242,7 @@ if (!process.env.TEST_DATABASE_URL) {
           applicant: selfApplicant,
           items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
           pastPaperIds: [],
-          sourceHeatApplicationId: selfHeat.id,
+          ...await publishedRight(db,finalRoundId,selfOwner),
           source: 'final',
           slip,
           certificatePhoto,
@@ -271,7 +268,7 @@ if (!process.env.TEST_DATABASE_URL) {
           applicant: schoolApplicant,
           items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'S', guests: [] }],
           pastPaperIds: [],
-          sourceHeatApplicationId: schoolHeatId,
+          ...await publishedRight(db,finalRoundId,schoolStudent),
           source: 'final',
           slip,
           certificatePhoto,
@@ -313,8 +310,9 @@ if (!process.env.TEST_DATABASE_URL) {
       ], admin);
       const finalPublished = await publishResultBatch(finalRoundId, admin);
       assert.equal(finalPublished.eligibleForFinal, 2);
-      const nextJobs = await invitations(finalPublished.batchId,'สมัครรอบ FINAL X');
-      const links = await Promise.all(nextJobs.map(({payload}) => resolveProgressionLink(payload.sourceItemId,finalXRoundId,selfOwner)));
+      await assertNoAwardMail(finalPublished.batchId);
+      const sources=await db.query('SELECT id FROM application_items WHERE application_id=ANY($1::uuid[])',[[selfFinalId,schoolFinalId]]);
+      const links = await Promise.all(sources.rows.map(({id}) => resolveProgressionLink(id,finalXRoundId,selfOwner)));
       assert.deepEqual(links.map(link => link.state).sort(),['ready','unavailable']);
 
       // Both owners of source='final' applications see Final X eligibility via API!
@@ -333,11 +331,13 @@ if (!process.env.TEST_DATABASE_URL) {
       assert.deepEqual(coordElig.json().choices, []);
 
       // Bystander and coordinator are rejected with 403 if they try to submit Final X for these applications
+      const selfRight=await publishedRight(db,finalXRoundId,selfOwner);
+      const schoolRight=await publishedRight(db,finalXRoundId,schoolStudent);
       const finalXPayload = (applicant, sourceFinalId) => ({
         applicant,
         items: [{ roundId: finalXRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'L', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: sourceFinalId,
+        ...(sourceFinalId===selfFinalId ? selfRight : schoolRight),
         source: 'final',
         slip,
         certificatePhoto,

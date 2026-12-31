@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -491,7 +492,7 @@ if (!testUrl) {
         applicant: applicantA,
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: appA.id,
+        ...await publishedRight(db,finalRoundId,ownerA),
         source: 'final',
         slip,
         certificatePhoto: photo,

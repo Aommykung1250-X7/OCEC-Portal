@@ -98,7 +98,7 @@ export function ApplicationReviewBlock({ title, onEdit, disabled, children }) {
 
 export function ApplicationPaymentTotals({ papers, registration, guest, total }) {
   return (
-    <div className="payment-total-grid my-4 grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm tabular-nums">
+    <div className="payment-total-grid my-4 grid gap-2 rounded-xl border border-ocec-border bg-ocec-background p-3 text-sm tabular-nums" data-final-totals-summary={guest !== undefined || undefined}>
       <div className="flex justify-between gap-3"><span>ข้อสอบเก่า</span><strong>{baht(papers)}</strong></div>
       <div className="flex justify-between gap-3"><span>ค่าสมัครสอบ</span><strong>{baht(registration)}</strong></div>
       {guest !== undefined ? <div className="flex justify-between gap-3"><span>ผู้ติดตาม (Guest)</span><strong>{baht(guest)}</strong></div> : null}

@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { pngBytes } from './uploadFixtures.js';
 import { nameFixture } from './nameFixture.js';
 import { APPLICATION_HEADERS } from '../server/applicationSheetLayout.js';
@@ -1287,7 +1288,7 @@ if (!testUrl) {
     assert.ok(publishedHeat, 'the result publication fixture must run first');
     const input = candidate('Result', publishedHeat.finalRoundId);
     input.pastPaperIds = [];
-    input.sourceHeatApplicationId = publishedHeat.applicationId;
+    Object.assign(input,{source:'final'},await publishedRight(getPool(),publishedHeat.finalRoundId,ownerId));
     const finalApplication = await createIndividualDraft(input, ownerId);
     await getPool().query("UPDATE applications SET status='pending',submitted_at=now() WHERE id=$1", [finalApplication.id]);
     await getPool().query('UPDATE final_invitations SET claimed_application_id=$1 WHERE heat_application_item_id=$2 AND final_exam_round_id=$3', [finalApplication.id, publishedHeat.itemId, publishedHeat.finalRoundId]);

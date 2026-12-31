@@ -1,10 +1,13 @@
+import {publishedRight} from './publishFixture.js';
+import {enqueueRegistration} from '../server/registrationQueue.js';
 import assert from 'node:assert/strict';
 import { createHash,randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { app } from '../server/index.js';
-import { getPool } from '../server/db.js';
+import { getPool, transaction } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { listMyApplications,submitIndividualApplication,uploadCertificatePhoto,removeCertificatePhoto,updateAdminApplication } from '../server/applications.js';
+import { createIndividualDraft, createSchoolDraft, listMyApplications, submitIndividualApplication,
+  uploadCertificatePhoto, removeCertificatePhoto, updateAdminApplication, validateRegistrationQueueEntry } from '../server/applications.js';
 import { loadCatalog,updateExamRound } from '../server/catalog.js';
 import { installMockGoogleWorkspace } from './e2e/google-workspace-mock.js';
 
@@ -45,7 +48,7 @@ else {
     const sourceAward=competition==='bbb'&&type==='FINAL'?'1ST AWARD':'GOLD AWARD';
     await getPool().query("INSERT INTO results(application_item_id,award,eligible_for_final,published_at) VALUES($1,$2,true,now())",[sourceItem,sourceAward]);
     await getPool().query('INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id) VALUES($1,$2)',[sourceItem,targetId]);
-    return {targetId,sourceRound,source,sourceItem,candidate:{applicant,items:[{roundId:targetId,gradeId:'grade-1',format:'paper',centerId:'center-554',packageCode:'onsite_ceremony',shirtSize:'SS',guests:[guest,guest]}],pastPaperIds:[],sourceHeatApplicationId:source,source:'final',slip:photo,certificatePhoto:photo}};
+    return {targetId,sourceRound,source,sourceItem,candidate:{applicant,items:[{roundId:targetId,gradeId:'grade-1',format:'paper',centerId:'center-554',packageCode:'onsite_ceremony',shirtSize:'SS',guests:[guest,guest]}],pastPaperIds:[],...await publishedRight(getPool(),targetId,owner),source:'final',slip:photo,certificatePhoto:photo}};
   }
   test('Final package totals, Guest roster and required photo are persisted before success',async()=>{
     const f=await fixture();
@@ -182,16 +185,54 @@ else {
     assert.equal(new Set(files.rows.map(row=>row.file_name)).size,2);
     for (const row of files.rows) assert.match(row.file_name, /^APP-[A-F0-9]{8}_Anna_Smith\.png$/);
   });
-  test('one applicant selects packages and up to four Guests independently for two competitions',async()=>{
+  test('FINAL processes a request accepted before manual closure and rejects new queue entries', async () => {
+    const { candidate, targetId } = await fixture('timo');
+    const validate = () => transaction(client => validateRegistrationQueueEntry(client, 'individual', { id: owner }, candidate));
+    await validate();
+    const acceptedAt = (await getPool().query('SELECT now() AS accepted')).rows[0].accepted;
+    await getPool().query('UPDATE exam_rounds SET final_manually_closed=true WHERE id=$1', [targetId]);
+    await assert.rejects(validate, /Exam round is closed/);
+    await assert.rejects(submitIndividualApplication(candidate, owner), /Exam round is closed/);
+    const options = { acceptedAt, requestId: randomUUID() };
+    const processAccepted = () => submitIndividualApplication(candidate, owner, null, options);
+    const application = await processAccepted();
+    assert.equal((await processAccepted()).id, application.id);
+    assert.equal((await getPool().query('SELECT 1 FROM payments WHERE application_id=$1', [application.id])).rowCount, 1);
+  });
+
+  test('FINAL refuses batches, mixed items, stale confirmations and duplicate claims',async()=>{
     const first=await fixture('timo'),second=await fixture('hkiso');
-    await getPool().query('UPDATE application_items SET application_id=$1 WHERE id=$2',[first.source,second.sourceItem]);
-    const created=await submitIndividualApplication({...first.candidate,items:[{...first.candidate.items[0],packageCode:'onsite',guests:[]},{...second.candidate.items[0],shirtSize:'5XL',guests:Array(4).fill(guest)}]},owner);
-    assert.equal(created.total,30400);
-    const saved=(await listMyApplications(owner)).find(row=>row.id===created.id);
-    assert.equal(saved.competitions.find(row=>row.id==='timo').guests.length,0);
-    assert.equal(saved.competitions.find(row=>row.id==='hkiso').guests.length,4);
-    assert.equal(saved.competitions.find(row=>row.id==='hkiso').shirtSize,'5XL');
-    assert.equal((await getPool().query('SELECT count(*)::int AS count FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id WHERE ai.application_id=$1',[created.id])).rows[0].count,2);
+    const a=first.candidate,b=second.candidate;
+    const batch={source:'manual',schoolName:'School',applicants:[a]};
+    await assert.rejects(createSchoolDraft(batch,owner,'test@example.test'),{statusCode:403});
+    await assert.rejects(enqueueRegistration('school',{id:owner},randomUUID(),batch),{statusCode:403});
+    for(const extra of [b.items[0],{...b.items[0],roundId:'bbb-heat-2569'}]){
+      await assert.rejects(submitIndividualApplication({...a,items:[...a.items,extra]},owner),{statusCode:403});
+    }
+    await assert.rejects(createIndividualDraft({...a,sourceIdentity:undefined},owner),{statusCode:403});
+    await assert.rejects(createIndividualDraft({...a,sourceIdentity:{...a.sourceIdentity,candidateName:'Wrong Student'}},owner),{statusCode:403});
+    await assert.rejects(createIndividualDraft({...a,sourceResultVersionId:randomUUID()},owner),{statusCode:409});
+    await assert.rejects(createIndividualDraft({...a,sourceResultVersionId:undefined},owner),{statusCode:403});
+    await assert.rejects(createIndividualDraft({...a,items:b.items},owner),{statusCode:403});
+    const input={...a,items:[{...a.items[0],packageCode:'onsite',guests:[]}]};
+    await createIndividualDraft(input,owner);
+    const ids=[randomUUID(),randomUUID()];
+    const send=requestId=>submitIndividualApplication(input,owner,null,{requestId});
+    const results=await Promise.allSettled(ids.map(send));
+    const winner=results.findIndex(r=>r.status==='fulfilled');
+    assert.notEqual(winner,-1);
+    assert.equal(results[1-winner].reason.statusCode,409);
+    const created=results[winner].value;
+    assert.equal((await send(ids[winner])).id,created.id);
+    assert.equal((await getPool().query('SELECT 1 FROM payments WHERE application_id=$1',[created.id])).rowCount,1);
+    const other=await submitIndividualApplication({...b,items:[{...b.items[0],shirtSize:'5XL',guests:Array(4).fill(guest)}]},owner);
+    assert.equal(created.total+other.total,30400);
+    const saved=await listMyApplications(owner);
+    assert.equal(saved.find(row=>row.id===created.id).competitions[0].guests.length,0);
+    const booking=saved.find(row=>row.id===other.id).competitions[0];
+    assert.equal(booking.guests.length,4);
+    assert.equal(booking.shirtSize,'5XL');
+    assert.equal((await getPool().query('SELECT 1 FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id WHERE ai.application_id=ANY($1::uuid[])',[[created.id,other.id]])).rowCount,2);
   });
 
   test('unified Final pricing enforces at-least-1 on save, blocks opening Guest-only, supports 0=free, and rejects unconfigured packages/Guests', async () => {

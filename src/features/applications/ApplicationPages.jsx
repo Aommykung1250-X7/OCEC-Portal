@@ -33,7 +33,7 @@ function applicationTitle(application) {
 }
 function groupTitle(group) { return applicationTitle({year:group.year,competitions:[group.competition]}); }
 
-function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [], today, authProfile, hasFinalApplication = false, onConfirmFinal }) {
+function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [], today, authProfile, hasFinalApplication = false }) {
   const examItems = (application.competitions || []).map(item => {
     const roundType = item.roundType || getApplicationRoundType(application);
     const round = examCatalog.find(exam => exam.id === item.roundId)
@@ -46,19 +46,11 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
     return {key:item.applicationItemId || item.id,title,date,time:start ? [start.slice(0,5),end?.slice(0,5)].filter(Boolean).join("–") + " น." : "ยังไม่กำหนดเวลา"};
   });
   const resultState = getApplicationHeatResultState(application, resultRows, today);
-  const finalRounds = getEligibleFinalRounds(application, examCatalog, resultRows, today);
-  const nextRoundLabel = finalRounds.some((round) => round.roundType === "FINAL_X") ? "Final X" : "Final";
-  const isOwnAccountApplication = Boolean(authProfile?.email
-    && !authProfile?.isAdmin
-    && application.source === "self"
-    && application.contactEmail?.toLowerCase() === authProfile.email.toLowerCase());
-  const canConfirmFinal = isOwnAccountApplication && !hasFinalApplication && finalRounds.length > 0 && typeof onConfirmFinal === "function";
-  const hasFinalOpportunity = canConfirmFinal;
   const resultStageLabel = resultState?.status === "waiting"
     ? "รอประกาศผลการสอบ"
     : resultState?.status === "published" ? "ประกาศผลสอบ" : "";
   return (
-    <article className={`application-card${hasFinalOpportunity ? " application-card-final-eligible" : ""}`}>
+    <article className={"application-card"}>
       <div className="application-card-header flex flex-wrap items-start gap-2.5">
         <div className="candidate-avatar">{application.candidate.split(" ").map((part) => part[0]).slice(0, 2).join("")}</div>
         <div className="application-card-title min-w-0 flex-1">
@@ -68,7 +60,6 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
         </div>
         <div className="application-card-status-group ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1.5">
           {resultStageLabel ? <span className={`application-result-stage ${resultState.status === "published" ? "is-published" : "is-waiting"}`}><span className="status-dot" aria-hidden="true" />{resultStageLabel}</span> : <StatusBadge status={application.status} />}
-          {hasFinalOpportunity ? <div className="application-final-chip"><Icon name="award" size={15} /><span><strong>ได้รับสิทธิ์สมัครรอบ {nextRoundLabel} แล้ว</strong></span><Button variant="success" className="application-final-chip-button" onClick={() => onConfirmFinal(application, finalRounds)}>ยืนยัน</Button></div> : null}
         </div>
       </div>
       <div className="application-meta-grid grid grid-cols-[1.1fr_.9fr_.8fr] gap-2 my-4 border-y border-[#eef1f5] py-3 max-[600px]:grid-cols-2">
@@ -187,7 +178,7 @@ export function SchoolApplicationGroupPage({ applications, groupKey, navigate })
   );
 }
 
-export function ApplicationsPage({ applications, navigate, resultRows = [], examCatalog = [], today, authProfile, onConfirmFinal }) {
+export function ApplicationsPage({ applications, navigate, resultRows = [], examCatalog = [], today, authProfile }) {
   const [filter, setFilter] = useState("ทั้งหมด");
   const filters = ["ทั้งหมด", "บันทึกใบสมัคร", "อนุมัติแล้ว"];
   const matchesFilter = (application) => filter === "ทั้งหมด" || (filter === "บันทึกใบสมัคร" ? application.status === "pending" : application.status === "confirmed");
@@ -242,7 +233,6 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
               today={today}
               authProfile={authProfile}
               hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === application.id)}
-              onConfirmFinal={onConfirmFinal}
             />
           ))}
           {visibleCount === 0 ? (
@@ -606,7 +596,7 @@ const schoolEmailStatus = {
   running: "กำลังส่ง",
 };
 
-export function ApplicationDetailPage({ application, schoolApplicants = [], navigate, resultRows = [], examCatalog, today, authProfile, hasFinalApplication = false, onConfirmFinal, onSaveCertificatePhoto, finalShirtImages, onSaveShirtSizes }) {
+export function ApplicationDetailPage({ application, schoolApplicants = [], navigate, resultRows = [], examCatalog, today, authProfile, hasFinalApplication = false, onSaveCertificatePhoto, finalShirtImages, onSaveShirtSizes }) {
   if (!application) {
     return (
       <div className="pc-results-wrap pc-service-wrap pc-app-detail-page">
@@ -626,13 +616,6 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
   const canEdit = isApplicationEditable(application, examCatalog);
   const applicationResults = resultRows.filter((result) => result.applicationId === application.id);
   const certificatePhotoAvailability = getCertificatePhotoAvailability(application, examCatalog, today);
-  const finalRounds = getEligibleFinalRounds(application, examCatalog, resultRows, today);
-  const nextRoundLabel = finalRounds.some((round) => round.roundType === "FINAL_X") ? "Final X" : "Final";
-  const isOwnAccountApplication = Boolean(authProfile?.email
-    && !authProfile?.isAdmin
-    && application.source === "self"
-    && application.contactEmail?.toLowerCase() === authProfile.email.toLowerCase());
-  const canConfirmFinal = isOwnAccountApplication && !hasFinalApplication && finalRounds.length > 0 && typeof onConfirmFinal === "function";
   const studentInformation = application.studentInformation || {};
   const submittedLabel = formatApplicationSubmittedAt(application.submitted);
   const pendingNotice = application.status === "pending" ? (
@@ -712,10 +695,6 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
               <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (application.status === "confirmed" ? "timeline-done" : "timeline-current")}><span>{application.status === "confirmed" ? <Icon name="check" size={13} /> : "2"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>{application.status === "confirmed" ? "ผู้สมัครตรวจสอบและยืนยันข้อมูลแล้ว" : "บันทึกใบสมัครแล้ว · รอตรวจข้อมูลและหลักฐาน"}</strong><small>{application.status === "confirmed" ? "ตรวจสอบเรียบร้อย" : "เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน"}</small></div></div>
               <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (applicationResults.length ? "timeline-done" : "")}><span>{applicationResults.length ? <Icon name="check" size={13} /> : "3"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>ประกาศผลสอบ</strong><small>{applicationResults.length ? resultSummary : "รอประกาศผลการสอบ"}</small></div></div>
             </div>
-            {canConfirmFinal ? <div className="detail-final-confirm grid gap-[11px] mb-[14px] rounded-[12px] border border-[#bbf7d0] bg-[#f0fdf4] p-3.5">
-              <div className="flex items-center gap-[9px]"><span className="detail-final-confirm-icon"><Icon name="award" size={18} /></span><span className="grid min-w-0 gap-[3px]"><strong>ได้รับสิทธิ์สมัครรอบ {nextRoundLabel}</strong><small>ยืนยันสิทธิ์เพื่อไปสมัครสอบ {nextRoundLabel}</small></span></div>
-              <Button className="w-full min-h-[42px]" icon="arrow" onClick={() => onConfirmFinal(application, finalRounds)}>ยืนยันสิทธิ์ {nextRoundLabel}</Button>
-            </div> : null}
             <div className="timeline-contact flex items-start gap-[7px] rounded-[10px] border border-[#e2e8f4] bg-[#f6f8fc] p-3 text-xs leading-[1.55] text-[#455675]">
               <Icon name="mail" size={16} className="shrink-0" />
               {schoolApplicants.length ? (

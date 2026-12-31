@@ -339,3 +339,41 @@ test('system settings accordion keeps competitions on top and saves public visib
   await savedRestore;
   await expect(settings.getByLabel('แสดงผลสอบปี 2026')).toBeChecked();
 });
+
+test('FINAL year selection persists and controls both homepage and dropdown independently',async({page,browser})=>{
+  const {publishedFinal}=await import('./final-entry.js');
+  const f=await publishedFinal();
+  await formOptionsPage(page);
+  let settings=await openAccordion(page,'ตั้งค่าระบบ');
+  const year='แสดงรายการสมัคร FINAL ปี 2026';
+  const saved=()=>page.waitForResponse(r=>r.url().endsWith('/api/admin/catalog/options')&&r.request().method()==='PUT'&&r.ok());
+  await expect(settings.getByLabel(year)).toBeChecked();
+  const [hidden]=await Promise.all([saved(),settings.getByLabel(year).uncheck()]);
+  const {publicVisibility}=hidden.request().postDataJSON();
+  expect(publicVisibility.finalYears).not.toContain('2026');
+  expect(publicVisibility).not.toHaveProperty('resultsYears');
+  expect(publicVisibility).not.toHaveProperty('statusYears');
+  await page.reload();
+  settings=await openAccordion(page,'ตั้งค่าระบบ');
+  await expect(settings.getByLabel(year)).not.toBeChecked();
+  const parent=await browser.newPage({viewport:{width:375,height:800}});
+  try {
+    await parent.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+    const button=parent.getByRole('button',{name:'เข้าสู่การสมัครสอบรอบ FINAL',exact:true});
+    await expect(parent.getByRole('button',{name:'เข้าสู่การสมัครสอบรอบ HEAT',exact:true})).toBeEnabled();
+    await expect(button).toBeDisabled();
+    await parent.goto('/apply/final');
+    await expect(parent.locator('.final-entry')).toContainText('ไม่มีรายการสอบ');
+    const hiddenResult=await parent.request.post('/api/applications/final-eligibility/lookup',{
+      data:{targetRoundId:f.roundId,examNo:f.examNo,candidateName:f.name},
+    });
+    expect(await hiddenResult.json()).toEqual({status:'contact_admin'});
+    await Promise.all([saved(),settings.getByLabel(year).check()]);
+    await parent.reload();
+    await expect(parent.getByLabel('เลือกรายการสอบ',{exact:true}).locator('option[value="'+f.roundId+'"]')).toHaveCount(1);
+    await parent.goto('/');
+    await expect(button).toBeEnabled();
+    await Promise.all([saved(),settings.getByRole('button',{name:'กลับไปแสดงทุกปีอัตโนมัติ'}).click()]);
+    await expect(settings.getByText('ทุกปีอัตโนมัติ',{exact:true})).toBeVisible();
+  } finally {await parent.close();}
+});

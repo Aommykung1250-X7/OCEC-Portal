@@ -11,7 +11,7 @@ test('public results page shows the three-step guide even when no results are pu
     body: JSON.stringify({ results: [], total: 0, filters: { targets: [], competitions: [], years: [], rounds: [], grades: [] } }),
   }));
   await page.goto('/results');
-  const guide = page.getByRole('region', { name: 'ขั้นตอนการตรวจผลและสมัครรอบถัดไป' });
+  const guide = page.getByRole('region', { name: 'ขั้นตอนการตรวจผล' });
   const input = page.getByLabel('เลขประจำตัวสอบ');
   await expect(input).toBeVisible();
   await expect(guide.getByRole('listitem')).toHaveCount(3);
@@ -58,7 +58,7 @@ test('exact exam-number search preserves leading zeros, submits on Enter, hides 
   await expect(card.locator('.pc-result-round-badge')).toHaveText('BBB HEAT 2026');
   await expect(card.getByRole('definition').filter({ hasText: /^BBB HEAT 2026$/ })).toBeVisible();
   await expect(card).not.toContainText(/ปี\s+2569/);
-  await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toHaveCount(0);
   const lookup = resultRequests.find(({ pathname }) => pathname === '/api/results');
   expect(lookup.searchParams.get('candidateNo')).toBe(published.examNumber);
   expect(lookup.searchParams.get('examRoundId')).toBe('bbb-heat-2569');
@@ -109,8 +109,8 @@ test('duplicate exam numbers return only the selected round and verify the selec
   await expect(cards).toContainText(timo.name);
   await expect(cards).toContainText('GOLD AWARD');
   await expect(cards).not.toContainText(bbb.name);
-  await cards.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await expect(cards.locator('.pc-card-verify-panel')).toContainText('TIMO');
+  await expect(cards.getByRole('button', { name: 'สมัครสอบ Final', exact: true })).toHaveCount(0);
+  await expect(cards.locator('.pc-card-verify-panel')).toHaveCount(0);
 });
 
 test('stale search responses do not overwrite the latest search and API errors display clearly', async ({ page }) => {

@@ -60,7 +60,7 @@ const ACTIVE_PUBLISHED_GUARD_SQL = `res.published_at IS NOT NULL AND (
 
 async function loadSingletonRow(client) {
   const { rows } = await client.query(
-    'SELECT results_years, status_years, updated_at, updated_by FROM public_visibility_settings WHERE singleton=true',
+    'SELECT results_years, status_years, final_years, updated_at, updated_by FROM public_visibility_settings WHERE singleton=true',
   );
   return rows[0] || null;
 }
@@ -122,6 +122,7 @@ async function resolveDefaultStatusYears(client) {
 
 export async function loadPublicVisibilityState(client = getPool()) {
   const row = await loadSingletonRow(client);
+  const finalYears = normalizePublicYears(row?.final_years ?? null, 'finalYears');
   const resultsConfigured = Array.isArray(row?.results_years);
   const statusConfigured = Array.isArray(row?.status_years);
 
@@ -160,12 +161,14 @@ export async function loadPublicVisibilityState(client = getPool()) {
     ...yearsRes.rows.map((item) => normalizeAcademicYear(item.y)).filter(Boolean),
     ...resultsYears,
     ...statusYears,
+    ...(finalYears || []),
   ]);
   const availableYears = [...availableSet].sort((left, right) => Number(right) - Number(left));
 
   return {
     resultsYears,
     statusYears,
+    finalYears,
     resultsConfigured,
     statusConfigured,
     availableYears,
@@ -204,8 +207,10 @@ export function normalizePublicVisibilityInput(input) {
   }
   const hasResults = Object.hasOwn(input, 'resultsYears');
   const hasStatus = Object.hasOwn(input, 'statusYears');
-  if (!hasResults && !hasStatus) return undefined;
+  const hasFinal = Object.hasOwn(input, 'finalYears');
+  if (!hasResults && !hasStatus && !hasFinal) return undefined;
   return {
+    ...(hasFinal && { finalYears: normalizePublicYears(input.finalYears, 'finalYears') }),
     hasResults,
     hasStatus,
     resultsYears: hasResults ? normalizePublicYears(input.resultsYears, 'resultsYears') : undefined,
@@ -217,7 +222,7 @@ export async function persistPublicVisibilitySettings(client, normalizedInput, a
   if (!normalizedInput) return;
   await client.query('INSERT INTO public_visibility_settings (singleton) VALUES (true) ON CONFLICT (singleton) DO NOTHING');
   const { rows: [current] } = await client.query(
-    'SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true FOR UPDATE',
+    'SELECT results_years, status_years, final_years FROM public_visibility_settings WHERE singleton=true FOR UPDATE',
   );
   const nextResults = normalizedInput.hasResults ? normalizedInput.resultsYears : (current?.results_years ?? null);
   const nextStatus = normalizedInput.hasStatus ? normalizedInput.statusYears : (current?.status_years ?? null);
@@ -225,9 +230,10 @@ export async function persistPublicVisibilitySettings(client, normalizedInput, a
     `UPDATE public_visibility_settings
      SET results_years = $1::text[],
          status_years = $2::text[],
+         final_years = $4::text[],
          updated_at = now(),
          updated_by = $3
      WHERE singleton = true`,
-    [nextResults, nextStatus, actorId || null],
+    [nextResults, nextStatus, actorId || null, normalizedInput.finalYears === undefined ? current.final_years : normalizedInput.finalYears],
   );
 }

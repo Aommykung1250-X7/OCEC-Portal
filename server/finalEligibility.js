@@ -31,7 +31,7 @@ const activePublishedBatchClause = `(
 
 const eligibleAwardClause = `(
   (heat_round.round_type='HEAT' AND final_round.round_type='FINAL' AND (
-    (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
+    (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE|PRIZE AWARD))?$')
     OR (heat_round.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
   ))
   OR (heat_round.round_type='FINAL' AND final_round.round_type='FINAL_X' AND final_round.competition_id='bbb'
@@ -228,7 +228,7 @@ export async function ensureFinalXInvitations(db = getPool()) {
             WHERE existing.heat_application_item_id = ai.id AND er.round_type = 'FINAL'
           )
           AND (
-            (source.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
+            (source.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE|PRIZE AWARD))?$')
             OR (source.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
           ))
         OR (source.competition_id='bbb' AND source.round_type='FINAL' AND target.round_type='FINAL_X'

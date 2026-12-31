@@ -330,6 +330,7 @@ export function toPublicCatalogDto(catalog) {
   if (!catalog) return catalog;
   return {
     progressionResultsPublished: Boolean(catalog.progressionResultsPublished),
+    publicFinalYears: catalog.publicVisibility?.finalYears ?? null,
     publicStatusYears: Array.isArray(catalog.publicVisibility?.statusYears) ? catalog.publicVisibility.statusYears : [],
     competitions: (catalog.competitions || []).map((comp) => ({
       id: comp.id,
@@ -875,7 +876,7 @@ async function catalogAuditSnapshot(client) {
     'pastPapers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'competitionId',competition_id,'paperRoundType',paper_round_type,'paperYear',paper_year,'group',group_name,'title',title,'detail',detail,'priceSatang',price_satang,'active',active,'archived',archived,'needsReview',needs_review) ORDER BY id),'[]'::jsonb) FROM past_papers),
     'paymentAccounts',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'bankName',bank_name,'accountName',account_name,'accountLast4',right(regexp_replace(account_number,'[^0-9]','','g'),4),'category',category,'showInForm',show_in_form,'showInHeatForm',show_in_heat_form,'showInFinalForm',show_in_final_form,'active',active) ORDER BY id),'[]'::jsonb) FROM payment_accounts),
     'competitions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'short',short_name,'name',name,'subject',subject,'active',active,'pastPapersConfigured',past_papers_configured,'selectedPastPaperIds',selected_past_paper_ids,'excludedPastPaperIds',excluded_past_paper_ids) ORDER BY id),'[]'::jsonb) FROM competitions),
-    'publicVisibility',coalesce((SELECT jsonb_build_object('resultsYears',results_years,'statusYears',status_years) FROM public_visibility_settings WHERE singleton=true), jsonb_build_object('resultsYears',NULL,'statusYears',NULL))
+    'publicVisibility',coalesce((SELECT jsonb_build_object('resultsYears',results_years,'statusYears',status_years,'finalYears',final_years) FROM public_visibility_settings WHERE singleton=true), jsonb_build_object('resultsYears',NULL,'statusYears',NULL,'finalYears',NULL))
   ) AS snapshot`);
   return result.rows[0].snapshot;
 }

@@ -11,7 +11,7 @@ import { normalizeIdentityText as normalize, registrationIdentity } from '../sha
 import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
 import { applicationEditWindow, assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
-import { finalGrantHash, ensureFinalXInvitations } from './finalEligibility.js';
+import { ensureFinalXInvitations } from './finalEligibility.js';
 import { deleteGoogleDriveFile, downloadGoogleDriveFile, EMAIL_BRAND, uploadGoogleDriveFile } from './googleWorkspace.js';
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
 import { paymentSlipDisplayName } from './paymentSlipFiles.js';
@@ -359,10 +359,43 @@ async function hasSourcePublishedInTx(client, competitionId, year, roundType) {
   return res.rowCount > 0;
 }
 
+function checkFinalShape(candidate, isFinal, batch) {
+  if (!isFinal) {
+    if (candidate.source === 'final' || candidate.sourceResultRightId || candidate.sourceResultVersionId || candidate.sourceIdentity)
+      throw invalid('สิทธิ์ไม่ตรงกับรอบสอบ', 403);
+    return;
+  }
+  if (batch || candidate.items.length !== 1) throw invalid('FINAL รับสมัครรายบุคคลครั้งละหนึ่งรายการเท่านั้น', 403);
+  if (candidate.source !== 'final' || !candidate.sourceResultRightId || !candidate.sourceResultVersionId || !candidate.sourceIdentity ||
+      candidate.sourceHeatApplicationId || candidate.sourceApplicationItemId)
+    throw invalid('กรุณาตรวจสอบสิทธิ์จากผลสอบฉบับล่าสุดอีกครั้ง', 403);
+}
+
+// Called in the queue transaction after idempotent replay detection, before pinning files.
+export async function validateRegistrationQueueEntry(client, kind, user, body, token) {
+  const batch = kind === 'school';
+  const candidates = batch ? body.applicants : [body];
+  const ids = candidates.flatMap(c => c.items.map(item => item.roundId));
+  const {rows} = await client.query('SELECT id,round_type FROM exam_rounds WHERE id=ANY($1::text[]) FOR SHARE',[ids]);
+  const finals = new Set(rows.filter(row => ['FINAL','FINAL_X'].includes(row.round_type)).map(row => row.id));
+  for (const candidate of candidates) {
+    const isFinal = candidate.items.some(item => finals.has(item.roundId));
+    checkFinalShape(candidate, isFinal, batch);
+    if (isFinal) {
+      const tempLink = candidate.tempLinkToken && await lockAndVerifyTempLinkInTx(client,candidate.tempLinkToken,{
+        roundIds:[candidate.items[0].roundId],userEmail:user.email,
+      });
+      await resolveDraft(client,candidate,user.id,token,true,{tempLink});
+    }
+  }
+}
+
 async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, requireFinalDetails = false, options = {}) {
   const tempLink = options.tempLink || null;
-  const roundTypes = await client.query('SELECT id,round_type FROM exam_rounds WHERE id=ANY($1::text[])', [candidate.items.map(item => item.roundId)]);
+  const roundTypes = await client.query('SELECT id,round_type,competition_id FROM exam_rounds WHERE id=ANY($1::text[])', [candidate.items.map(item => item.roundId)]);
   const overseasRoundIds = new Set(roundTypes.rows.filter(round => ['FINAL','FINAL_X'].includes(round.round_type)).map(round => round.id));
+  if (roundTypes.rows.some(r => r.round_type === 'FINAL_X' && r.competition_id !== 'bbb')) throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
+  checkFinalShape(candidate, overseasRoundIds.size > 0, options.batch);
   const bookingItems = candidate.items.map(item => overseasRoundIds.has(item.roundId) && item.format === 'paper'
     ? { ...item, centerId: FINAL_ONSITE_CENTER.id } : item);
   const itemIds = bookingItems.map((item) => item.roundId);
@@ -399,7 +432,10 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     const closeDate = dateOnly(round.close_date);
     const sourcePublished = await hasSourcePublishedInTx(client, round.competition_id, round.year, round.round_type);
     const tempLinkCoversRound = Boolean(tempLink && tempLink.exam_round_id === item.roundId);
-    if (tempLinkCoversRound) {
+    if (overseasRoundIds.has(item.roundId) && tempLink &&
+        (!tempLinkCoversRound || tempLink.source_result_right_id !== candidate.sourceResultRightId))
+      throw invalid('ลิงก์ไม่ตรงกับสิทธิ์ผู้เข้าสอบ',403);
+    if (tempLinkCoversRound || (options.acceptedAt && overseasRoundIds.has(item.roundId))) {
       if (!sourcePublished) throw invalid(`Exam round requires published source results: ${item.roundId}`, 403);
     } else {
       const lifecycle = computeRoundLifecycle({
@@ -429,90 +465,21 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
       const enabled = await client.query('SELECT 1 FROM exam_round_centers WHERE exam_round_id=$1 AND center_id=$2', [item.roundId, item.centerId]);
       if (!enabled.rowCount) throw invalid(`Exam center is not open for ${item.roundId}`);
     }
-    let finalInvitationId = null;
+    let boundApplicationId = null;
     let finalGrantId = null;
     let sourceResultRightId = null;
-    if (round.round_type === 'FINAL_X' && round.competition_id !== 'bbb') throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
-    if (['FINAL', 'FINAL_X'].includes(round.round_type)) {
-      const hasRightSource = Boolean(candidate.sourceResultRightId);
-      const hasLegacySource = Boolean(candidate.sourceHeatApplicationId || candidate.sourceApplicationItemId);
-      if (hasRightSource && hasLegacySource) {
-        throw invalid('กรุณาเลือกแหล่งสิทธิ์สมัครรอบถัดไปเพียงหนึ่งชนิด (sourceResultRightId หรือใบสมัครต้นทางเดิม)', 400);
-      }
-      if (hasRightSource) {
-        const right = await claimResultRight(client, {
-          grantHash: finalGrantHash(finalGrantToken), acceptedAt: options.acceptedAt ?? null,
-          sourceResultRightId: candidate.sourceResultRightId,
-          targetRoundId: item.roundId,
-          userId: ownerId,
-          tempLinkRightId: tempLinkCoversRound ? (tempLink.source_result_right_id || null) : null,
-        });
-        finalGrantId = right.grantId || null;
-        sourceResultRightId = candidate.sourceResultRightId;
-      } else {
-        await ensureFinalXInvitations(client);
-        if (!candidate.sourceHeatApplicationId) throw invalid('Final registration requires an eligible previous-round application', 403);
-        const invitation = await client.query(`SELECT fi.id,fg.id AS grant_id FROM final_invitations fi
-        JOIN application_items heat_item ON heat_item.id=fi.heat_application_item_id
-        JOIN applications heat_application ON heat_application.id=heat_item.application_id AND heat_application.deleted_at IS NULL
-        JOIN applicants heat_ap ON heat_ap.id=heat_application.applicant_id
-        JOIN exam_rounds heat_round ON heat_round.id=heat_item.exam_round_id
-        JOIN results res ON res.application_item_id=heat_item.id AND res.eligible_for_final=true AND res.published_at IS NOT NULL
-        LEFT JOIN final_verification_grants fg ON fg.final_invitation_id=fi.id
-          AND fg.heat_application_id=heat_application.id AND fg.heat_application_item_id=heat_item.id
-          AND fg.token_hash=$6 AND fg.verified_user_id=$3
-          AND fg.expires_at>COALESCE($11::timestamptz, now()) AND fg.claimed_at IS NULL
-        WHERE fi.final_exam_round_id=$1 AND heat_application.id=$2
-          AND NOT EXISTS (SELECT 1 FROM result_heads rh WHERE rh.exam_round_id=heat_item.exam_round_id)
-          AND ((heat_round.round_type='HEAT' AND heat_application.source='self' AND heat_application.owner_user_id=$3)
-            OR (heat_round.round_type='FINAL' AND heat_application.source IN ('final','self') AND heat_application.owner_user_id=$3)
-            OR (heat_application.source='school' AND fg.id IS NOT NULL)
-            OR ($9::text IS NOT NULL AND (lower(heat_ap.contact_email)=lower($9) OR ($10::uuid IS NOT NULL AND heat_item.id=$10::uuid))))
-          AND (
-            NOT EXISTS (
-              SELECT 1 FROM result_import_batches rb_any
-              WHERE rb_any.exam_round_id=heat_item.exam_round_id AND rb_any.status='published'
-            )
-            OR EXISTS (
-              SELECT 1 FROM result_import_batches rb_active
-              WHERE rb_active.id=res.published_batch_id AND rb_active.status='published'
-            )
-            OR (
-              res.published_batch_id IS NULL
-              AND EXISTS (
-                SELECT 1 FROM result_import_rows ir_active
-                JOIN result_import_batches rb_active ON rb_active.id=ir_active.batch_id AND rb_active.status='published'
-                WHERE ir_active.application_item_id=res.application_item_id
-              )
-            )
-          )
-          AND heat_round.year=ANY($7::text[]) AND (
-            (heat_round.round_type='HEAT' AND $8::text='FINAL' AND (
-              (heat_round.competition_id='bbb' AND upper(trim(res.award)) ~ '^(1ST|2ND|3RD)( (AWARD|PLACE|PRIZE))?$')
-              OR (heat_round.competition_id<>'bbb' AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$')
-            ))
-            OR (heat_round.round_type='FINAL' AND $8::text='FINAL_X' AND heat_round.competition_id='bbb'
-              AND upper(trim(res.award)) ~ '^(GOLD|SILVER|BRONZE)( (MEDAL|AWARD))?$'))
-          AND heat_round.competition_id=$4 AND ($5::uuid IS NULL OR heat_item.id=$5::uuid) AND fi.claimed_application_id IS NULL
-        LIMIT 1 FOR UPDATE OF fi`, [
-            item.roundId,
-            candidate.sourceHeatApplicationId,
-            ownerId,
-            round.competition_id,
-            candidate.sourceApplicationItemId || null,
-            finalGrantHash(finalGrantToken),
-            yearQueryValues(round.year),
-            round.round_type,
-            tempLinkCoversRound ? tempLink.recipient_email : null,
-            tempLinkCoversRound ? (tempLink.source_application_item_id || null) : null,
-            options.acceptedAt ?? null,
-          ]);
-        if (!invitation.rowCount) throw invalid('This application is not eligible for the selected Final round', 403);
-        finalInvitationId = invitation.rows[0].id;
-        finalGrantId = invitation.rows[0].grant_id;
-      }
+    if (overseasRoundIds.has(round.id)) {
+      const right = await claimResultRight(client, {
+        sourceIdentity: candidate.sourceIdentity,
+        sourceResultRightId: candidate.sourceResultRightId, sourceResultVersionId: candidate.sourceResultVersionId,
+        targetRoundId: item.roundId, userId: ownerId,
+      });
+      boundApplicationId = right.boundApplicationId;
+      finalGrantId = right.grantId || null;
+      sourceResultRightId = right.id;
     }
-    const key = duplicateKey(candidate.applicant, item.roundId);
+    // Draft rows never reserve the identity used by an actual submission.
+    const key = sourceResultRightId && !requireFinalDetails ? randomUUID() : duplicateKey(candidate.applicant, item.roundId);
     const duplicate = await client.query(`SELECT ai.application_id, a.owner_user_id FROM application_items ai
       JOIN applications a ON a.id=ai.application_id WHERE ai.duplicate_key=$1 AND a.deleted_at IS NULL`, [key]);
     if (duplicate.rowCount) throw invalid('Duplicate application', 409, { existingApplicationId: duplicate.rows[0].owner_user_id === ownerId ? duplicate.rows[0].application_id : null });
@@ -520,7 +487,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
     if (!isFinal && (item.packageCode || item.shirtSize || item.guests?.length)) throw invalid('แพ็กเกจและ Guest ใช้เฉพาะรอบ Final');
     const finalSelection = isFinal && (requireFinalDetails || item.packageCode !== undefined) ? resolveStoredFinalSelection(round,item) : null;
     const fee = finalSelection ? Math.round(finalSelection.total*100) : item.format === 'online' ? round.online_price_satang : round.paper_price_satang;
-    resolved.push({ input: item, round, fee, key, finalInvitationId, finalGrantId, sourceResultRightId, finalSelection });
+    resolved.push({ boundApplicationId, input: item, round, fee, key, finalGrantId, sourceResultRightId, finalSelection });
   }
   const paperIds = candidate.pastPaperIds || [];
   if (new Set(paperIds).size !== paperIds.length) throw invalid('ไม่สามารถเลือกข้อสอบเก่าซ้ำรายการเดิมได้');
@@ -603,7 +570,7 @@ async function resolveDraft(client, candidate, ownerId, finalGrantToken = null, 
 
 async function insertDraft(client, candidate, ownerId, source, batchId = null, status = 'draft', finalGrantToken = null, options = {}) {
   if (batchId && (!candidate.applicant.schoolName?.trim() || candidate.applicant.schoolName.trim() === 'Other')) throw invalid('กรุณาระบุโรงเรียนของผู้สมัครแต่ละคน');
-  const { items, papers } = await resolveDraft(client, candidate, ownerId, finalGrantToken, status !== 'draft', options);
+  const { items, papers } = await resolveDraft(client, candidate, ownerId, finalGrantToken, status !== 'draft', { ...options, batch: Boolean(batchId) });
   const hasFinal = items.some(({ round }) => ['FINAL', 'FINAL_X'].includes(round.round_type));
   if (status !== 'draft' && hasFinal && source !== 'final') throw invalid('Final registration requires the Final flow', 403);
   if (status !== 'draft' && hasFinal && !candidate.certificatePhoto) throw invalid('กรุณาแนบรูปนักเรียนก่อนส่งใบสมัคร Final / Final X');
@@ -615,9 +582,9 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
   const paperTotal = papers.reduce((sum, paper) => sum + paper.price_satang, 0);
   const application = await client.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,paper_total_satang,source_heat_application_id,marketing_consent,template_publication_opt_out,submitted_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz,now())) RETURNING id`,
-  [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, candidate.sourceHeatApplicationId || null,
+  [applicant.rows[0].id, ownerId, batchId, source, status, registration, paperTotal, items[0]?.boundApplicationId || null,
     Boolean(candidate.marketingConsent), candidate.templatePublicationOptOut ?? null, options.acceptedAt ?? null]);
-  for (const { input, round, fee, key, finalInvitationId, finalGrantId, sourceResultRightId, finalSelection } of items) {
+  for (const { input, round, fee, key, finalGrantId, sourceResultRightId, finalSelection } of items) {
     const centerName = ['FINAL', 'FINAL_X'].includes(round.round_type) && input.format !== 'online'
       ? (String(round.venue_name || '').trim() || round.center_name)
       : round.center_name;
@@ -632,10 +599,6 @@ async function insertDraft(client, candidate, ownerId, source, batchId = null, s
         applicationId: application.rows[0].id,
         itemId: insertedItem.rows[0].id,
       });
-    }
-    if (finalInvitationId && status !== 'draft') {
-      const claimed = await client.query('UPDATE final_invitations SET claimed_application_id=$1 WHERE id=$2 AND claimed_application_id IS NULL', [application.rows[0].id, finalInvitationId]);
-      if (!claimed.rowCount) throw invalid('Final eligibility was already used by another application', 409);
     }
     if (status !== 'draft' && finalGrantId) {
         const consumed = await client.query(`UPDATE final_verification_grants SET claimed_at=now()
@@ -1439,7 +1402,12 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
 
         let finalInvitationId = null;
         if (round.round_type === 'FINAL_X' && round.competition_id !== 'bbb') throw invalid('Final X เปิดให้เฉพาะ BBB', 403);
-        if (['FINAL', 'FINAL_X'].includes(round.round_type)) {
+        if (retained && prior.source_result_right_id) {
+          const claimed = await client.query(`SELECT 1 FROM result_rights
+            WHERE id=$1 AND target_round_id=$2 AND claimed_application_id=$3 AND claimed_item_id=$4 AND state='claimed'`,
+            [prior.source_result_right_id, round.id, applicationId, prior.id]);
+          if (!claimed.rowCount) throw invalid('สิทธิ์ไม่ตรงกับใบสมัครนี้', 403);
+        } else if (['FINAL', 'FINAL_X'].includes(round.round_type)) {
           if (round.round_type === 'FINAL_X') await ensureFinalXInvitations(client);
           if (!application.source_heat_application_id) throw invalid('ไม่พบใบสมัครรอบก่อนหน้าที่ใช้ยืนยันสิทธิ์', 403);
           const invitation = await client.query(`SELECT fi.id FROM final_invitations fi

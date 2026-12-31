@@ -40,3 +40,14 @@ test('other competitions end at Final and BBB ends at Final X, regardless of awa
   }
   for (const award of ['GOLD AWARD','1ST AWARD']) assert.equal(isFinalEligible(award, 'bbb', 'FINAL_X'), false);
 });
+
+test('BBB HEAT accepts the full Prize Award spelling only for the top three ranks', () => {
+  for (const award of ['1st Prize Award','2nd Prize Award','3rd Prize Award',' 1ST   prize  award ']) {
+    assert.equal(isFinalEligible(award,'bbb','HEAT'),true,award);
+    assert.equal(isFinalEligible(award,'bbb','FINAL'),false,award);
+    for (const id of ['timo','hkimo','hkiso','hkico']) assert.equal(isFinalEligible(award,id),false,award);
+  }
+  for (const award of ['4th Prize Award','Merit Award','Participation','1st Award Award','2nd Place Award']) {
+    assert.equal(isFinalEligible(award,'bbb'),false,award);
+  }
+});

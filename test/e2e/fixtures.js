@@ -227,7 +227,7 @@ export async function snapshotCatalogState() {
       client.query('SELECT id, competition_id, group_name, title, detail, price_satang, active, archived, paper_round_type, paper_year, needs_review FROM past_papers ORDER BY id'),
       client.query('SELECT id, academic_year, registration_round_type FROM past_paper_sale_settings ORDER BY id'),
       client.query('SELECT sale_setting_id, past_paper_id FROM past_paper_sale_items ORDER BY sale_setting_id, past_paper_id'),
-      client.query('SELECT results_years, status_years FROM public_visibility_settings WHERE singleton=true'),
+      client.query('SELECT results_years, status_years, final_years FROM public_visibility_settings WHERE singleton=true'),
     ]);
     return {
       competitions: competitions.rows,
@@ -433,11 +433,11 @@ export async function restoreCatalogState(snapshot) {
 
     if (snapshot.publicVisibility) {
       await client.query(
-        `INSERT INTO public_visibility_settings(singleton, results_years, status_years)
-         VALUES(true, $1::text[], $2::text[])
+        `INSERT INTO public_visibility_settings(singleton, results_years, status_years, final_years)
+         VALUES(true, $1::text[], $2::text[], $3::text[])
          ON CONFLICT (singleton) DO UPDATE SET
-           results_years=EXCLUDED.results_years, status_years=EXCLUDED.status_years, updated_at=now()`,
-        [snapshot.publicVisibility.results_years, snapshot.publicVisibility.status_years],
+           results_years=EXCLUDED.results_years, status_years=EXCLUDED.status_years, final_years=EXCLUDED.final_years, updated_at=now()`,
+        [snapshot.publicVisibility.results_years, snapshot.publicVisibility.status_years, snapshot.publicVisibility.final_years],
       );
     } else {
       await client.query('DELETE FROM public_visibility_settings WHERE singleton=true');

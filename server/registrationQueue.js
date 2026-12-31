@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { submitIndividualApplication, submitSchoolBatch } from './applications.js';
+import { submitIndividualApplication, submitSchoolBatch, validateRegistrationQueueEntry } from './applications.js';
 import { submissionRequestHash } from './applicationSubmissionReceipts.js';
 import { getPool, transaction } from './db.js';
 import { decryptQueuedEmailText, encryptQueuedEmailText } from './integrationQueue.js';
@@ -55,6 +55,7 @@ export async function enqueueRegistration(kind, user, requestId, body, finalGran
       if (previous.request_hash !== hash) throw rejection('ข้อมูลการส่งเปลี่ยนไป กรุณาตรวจสอบใบสมัคร');
       return publicStatus(previous);
     }
+    await validateRegistrationQueueEntry(client, kind, user, body, finalGrantToken);
     const { rows: [row] } = await client.query(`
       INSERT INTO registration_queue(owner_id, kind, request_id, request_hash, payload)
       SELECT $1,$2,$3,$4,$5

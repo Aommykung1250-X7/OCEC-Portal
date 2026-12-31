@@ -161,13 +161,12 @@ if (!databaseUrl) {
     assert.equal(ownedByOwner[0].schoolName, 'Alpha School');
     assert.equal((await ownedEntries(db, strangerSameName.id)).length, 0);
 
-    // Progression email job queued ONLY for ownerUser!
+    // Owner binding does not send award notifications.
     const mailAfter = await db.query(
       "SELECT payload FROM integration_jobs WHERE kind='gmail.send' AND payload->>'resultVersionId' = $1",
       [v1.id],
     );
-    assert.equal(mailAfter.rowCount, 1);
-    assert.equal(mailAfter.rows[0].payload.ownerUserId, ownerUser.id);
+    assert.equal(mailAfter.rowCount, 0);
 
     // Purge guard MUST block purging the bound application!
     await assert.rejects(

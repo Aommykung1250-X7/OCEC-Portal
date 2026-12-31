@@ -1,7 +1,7 @@
 import { formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { useEffect, useState } from "react";
 import { Button, CivilDateInput, Field, Icon } from "../../components/ui/index.jsx";
-import { isCivilDate } from "../../examUtils.js";
+import { getExamRoundType, isCivilDate } from "../../examUtils.js";
 import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 
 export function ReopenRoundDialog({ exam, onConfirm, onClose, busy = false }) {
@@ -71,6 +71,10 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState("");
+  const type = getExamRoundType(exam);
+  const final = type !== "HEAT";
+  const [examNo, setExamNo] = useState("");
+  const [preview, setPreview] = useState(null);
   const [recipientName, setRecipientName] = useState("");
   const [{ expiryDate, expiryTime }, setExpiry] = useState(() => {
     const [date, time] = defaultExpiry().split("T");
@@ -97,10 +101,33 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
     void loadLinks();
   }, [exam.id]);
 
+  async function checkNumber() {
+    if (!examNo.trim() || creating) return;
+    setCreating(true);
+    setPreview(null);
+    setCreatedUrl("");
+    setError("");
+    try {
+      const response = await fetch(`/api/admin/exams/${encodeURIComponent(exam.id)}/temp-links/preview`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ examNo: examNo.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "ตรวจสอบเลขสอบไม่สำเร็จ");
+      setPreview(data);
+      setRecipientName(data.name);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
   async function handleCreate(event) {
     event.preventDefault();
     setError("");
     setCreatedUrl("");
+    if (final && !preview?.eligible) return checkNumber();
     if (!recipientName.trim()) { setError("กรุณากรอกชื่อผู้สมัคร"); return; }
     if (!isCivilDate(expiryDate) || !expiryTime) { setError("กรุณากำหนดวันและเวลาหมดอายุของลิงก์"); return; }
     const isoWithBangkokOffset = `${expiryDate}T${expiryTime}:00+07:00`;
@@ -112,6 +139,8 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           recipientName: recipientName.trim(),
+          ...(final && { examNo: examNo.trim(), sourceResultRightId: preview.sourceResultRightId,
+            sourceResultVersionId: preview.sourceResultVersionId }),
           expiresAt: isoWithBangkokOffset,
         }),
       });
@@ -120,6 +149,8 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
       const fullUrl = new URL(result.path, window.location.origin).toString();
       setCreatedUrl(fullUrl);
       setRecipientName("");
+      setPreview(null);
+      setExamNo("");
       notify?.("สร้างลิงก์สมัครชั่วคราวแล้ว");
       await loadLinks();
     } catch (createError) {
@@ -178,9 +209,21 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         </div>
 
         <form className="grid gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5" onSubmit={handleCreate}>
-          <Field label="ชื่อผู้สมัคร" required>
+          {final ? <>
+            <Field label={`เลขประจำตัวสอบ ${type === "FINAL_X" ? "FINAL" : "HEAT"}`} required>
+              <input type="text" maxLength={120} value={examNo} disabled={creating} required
+                onChange={event => { setExamNo(event.target.value); setPreview(null); setError(""); setCreatedUrl(""); }} />
+            </Field>
+            <Button variant="outline" disabled={!examNo.trim() || creating} onClick={checkNumber}>ตรวจสอบผลสอบ</Button>
+            {preview && <div role="status" className="rounded-xl border border-ocec-border bg-white p-3 text-sm">
+              <strong>{preview.name}</strong>
+              <p>{preview.grade} · {preview.competition} · {preview.sourceRound} {formatGregorianCompetitionYear(preview.year)}</p>
+              <p>รางวัล {preview.award || "—"}</p>
+              <strong>{preview.eligible ? "ผ่านเกณฑ์และยังไม่ได้ใช้สิทธิ์" : "ไม่มีสิทธิ์สมัครหรือใช้สิทธิ์แล้ว"}</strong>
+            </div>}
+          </> : <Field label="ชื่อผู้สมัคร" required>
             <input maxLength={160} value={recipientName} onChange={(event) => setRecipientName(event.target.value)} placeholder="เช่น Nicha Srisawat" required />
-          </Field>
+          </Field>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="วันหมดอายุ (เวลาไทย)" required>
               <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink" value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
@@ -191,7 +234,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
           </div>
           {error ? <p className="m-0 text-xs font-semibold text-red-700" role="alert">{error}</p> : null}
           <div className="flex justify-end">
-            <Button type="submit" icon="plus" disabled={creating}>{creating ? "กำลังสร้างลิงก์…" : "สร้างลิงก์สมัครชั่วคราว"}</Button>
+            <Button type="submit" icon="plus" disabled={creating || (final && !preview?.eligible)}>{creating ? "กำลังดำเนินการ…" : final ? "ยืนยันและสร้างลิงก์เฉพาะผู้สมัคร" : "สร้างลิงก์สมัครชั่วคราว"}</Button>
           </div>
         </form>
 

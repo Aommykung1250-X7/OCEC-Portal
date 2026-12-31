@@ -1,3 +1,47 @@
+.final-entry .pc-result-award-box {
+  padding: clamp(14px, 3vw, 20px);
+  text-align: left;
+  color: white;
+  background: linear-gradient(120deg, var(--ink), #164fba);
+
+  &.is-gold {
+    color: #462900;
+    background: linear-gradient(115deg, #f6bd38, #ffe292 33%, #fff3bf 49%, #ffda70 70%, #edac26);
+  }
+  &.is-silver {
+    color: #1b304e;
+    background: linear-gradient(115deg, #b7c6da, #e0e9f4 33%, #f8fbff 49%, #d6e1ef 70%, #abbcd1);
+  }
+  &.is-bronze {
+    color: #421c0d;
+    background: linear-gradient(115deg, #dc905d, #f3b989 33%, #ffdbb7 49%, #efb181 70%, #d78b59);
+  }
+
+  .pc-result-award-round { color: inherit; font-size: 15px; font-weight: 600; }
+  .pc-result-award-value { color: inherit; }
+}
+
+.final-entry .pc-result-award-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: clamp(21px, 4vw, 28px);
+  overflow-wrap: anywhere;
+
+  svg { flex-shrink: 0; }
+}
+
+.final-entry .pc-result-award-box.is-merit .pc-result-award-value {
+  font-size: clamp(16px, 5vw, 24px);
+}
+
+.final-entry :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 15px;
+  text-overflow: ellipsis;
+}
+
 /* Scope only to the individual and school registration forms, including Final. */
 .pc-form-theme:has(.application-form-heading) {
   --primary: var(--action);

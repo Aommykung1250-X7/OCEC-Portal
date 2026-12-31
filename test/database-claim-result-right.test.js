@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
+import { transaction } from '../server/db.js';
+import { claimResultRight } from '../server/claimResultRight.js';
 import { createIndividualDraft } from '../server/applications.js';
 import { listAvailableResultRightChoicesForUser } from '../server/claimResultRight.js';
 import { getPool } from '../server/db.js';
@@ -21,6 +23,7 @@ if (!databaseUrl) {
   });
 
   test.after(async () => {
+
     await getPool().end();
   });
 
@@ -72,6 +75,7 @@ if (!databaseUrl) {
          ($2,'hkimo','HKIMO Final CR',$3,'FINAL',current_date-1,current_date+10,true,true,true)`,
       [heatId, finalId, year],
     );
+
     const gradeP4 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 4'")).rows[0].id;
     const gradeP5 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 5'")).rows[0].id;
     const gradeP6 = (await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 6'")).rows[0].id;
@@ -151,9 +155,11 @@ if (!databaseUrl) {
     assert.equal(walkInChoices[0].item.sourceExamNumber, '50100');
     const walkInRightId = walkInChoices[0].sourceResultRightId;
 
+    const sourceResultVersionId=(await db.query('SELECT current_version_id FROM result_heads WHERE exam_round_id=$1',[heatId])).rows[0].current_version_id;
     const basePayload = (rightId, email, firstName, lastName, gradeId) => ({
       source: 'final',
-      ...(rightId ? { sourceResultRightId: rightId } : {}),
+      ...(rightId ? { sourceResultRightId: rightId, sourceResultVersionId,
+        sourceIdentity:{examNo:rightId===right1Id?'50099':'50100',candidateName:firstName+' '+lastName} } : {}),
       applicant: {
         firstNameEn: firstName,
         lastNameEn: lastName,
@@ -214,17 +220,24 @@ if (!databaseUrl) {
 
     // Walk-in submits FINAL concurrently twice -> strictly 1 succeeds, 1 rejected!
     const walkInPayload = basePayload(walkInRightId, ownerWalkIn.email, 'Walkin', 'Star', gradeP6);
+    const draft = await createIndividualDraft(walkInPayload,ownerWalkIn.id);
+    const {rows:[item]}=await db.query('SELECT id FROM application_items WHERE application_id=$1',[draft.id]);
+    const claim=()=>transaction(client=>claimResultRight(client,{sourceResultRightId:walkInRightId,sourceResultVersionId,
+      targetRoundId:finalId,userId:ownerWalkIn.id,applicationId:draft.id,itemId:item.id}));
     const results = await Promise.allSettled([
-      createIndividualDraft(walkInPayload, ownerWalkIn.id),
-      createIndividualDraft(walkInPayload, ownerWalkIn.id),
+      claim(),
+      claim(),
     ]);
     assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
     assert.equal(results.filter((r) => r.status === 'rejected').length, 1);
 
     // Replay after claimed MUST fail!
     await assert.rejects(
-      createIndividualDraft(walkInPayload, ownerWalkIn.id),
+      claim(),
       (err) => err.code === 'RIGHT_ALREADY_CLAIMED' || err.statusCode === 409,
     );
+    await db.query('UPDATE applications SET deleted_at=now() WHERE id=$1',[heatAppId]);
+    await db.query('DELETE FROM result_heads WHERE exam_round_id=$1',[heatId]);
+    await db.query('UPDATE exam_rounds SET active=false WHERE id=ANY($1::text[])',[[heatId,finalId]]);
   });
 }

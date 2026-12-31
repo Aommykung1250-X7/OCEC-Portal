@@ -1,6 +1,5 @@
 import { cleanCellText } from '../shared/resultColumns.js';
 import { getPool, transaction } from './db.js';
-import { enqueueIntegrationJob } from './integrationQueue.js';
 import { listVersionedPublishedResults } from './resultReadModel.js';
 import { ensureResultRightsForOpenTargets } from './resultRights.js';
 
@@ -14,7 +13,7 @@ function fail(message, statusCode = 400, extra = {}) {
  */
 export async function bindResultOwner(
   client,
-  { examRoundId, personId, userId, actorId, reason, applicationItemId = null, queueMail = true },
+  { examRoundId, personId, userId, actorId, reason, applicationItemId = null },
 ) {
   const cleanedReason = cleanCellText(reason);
   if (!cleanedReason) throw fail('กรุณาระบุเหตุผลหรือหลักฐานที่ตรวจสอบก่อนผูกบัญชีเจ้าของผลสอบ');
@@ -96,23 +95,7 @@ export async function bindResultOwner(
     ],
   );
 
-  // 5) Ensure target-round rights exist & queue progression email to the verified owner account if eligible & available
-  if (queueMail && entry.status === 'awarded' && entry.eligible_for_next) {
-    await ensureResultRightsForOpenTargets(client);
-    const rights = await client.query(
-      `SELECT id FROM result_rights
-       WHERE source_round_id = $1 AND person_id = $2 AND state = 'available'`,
-      [examRoundId, personId],
-    );
-    for (const right of rights.rows) {
-      await enqueueIntegrationJob(
-        client,
-        'gmail.send',
-        { resultRightId: right.id, resultVersionId: entry.current_version_id, ownerUserId: userId },
-        `progression-right:${right.id}:${userId}`,
-      );
-    }
-  }
+  if (entry.status === 'awarded' && entry.eligible_for_next) await ensureResultRightsForOpenTargets(client);
 
   return {
     id: inserted.rows[0].id,

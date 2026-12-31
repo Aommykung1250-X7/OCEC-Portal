@@ -1,5 +1,5 @@
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
-import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
+import { isPublishedAwardEligible, nextExamRoundType } from '../shared/examProgression.js';
 import { RESULT_STATUS_LABELS } from '../shared/resultColumns.js';
 import { expandAcademicYearValues, getEffectivePublicResultYearValues } from './publicVisibility.js';
 
@@ -75,8 +75,7 @@ function buildVersionedNextRound(entry, { today, rightsByPerson, activeTargetRou
   const officiallyEligible = Boolean(
     targetRoundType
     && entry.status === 'awarded'
-    && entry.eligibleForNext
-    && isEligibleForNextRound(entry.award, sourceCompetitionId, sourceRoundType),
+    && isPublishedAwardEligible(entry.award, sourceCompetitionId, sourceRoundType, entry.eligibleForNext),
   );
 
   if (!officiallyEligible) {

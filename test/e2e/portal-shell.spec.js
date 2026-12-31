@@ -114,7 +114,7 @@ test('schedule with no exam date shows an honest unscheduled state', async ({ pa
 
 test('homepage actions open the application and status routes', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบ', exact: true }).click();
+  await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบรอบ HEAT', exact: true }).click();
   await expect(page).toHaveURL(/\/apply$/);
   await expect(page.getByRole('radio', { name: /สมัครแบบบุคคล/ })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -217,7 +217,7 @@ test('homepage populated and empty layouts fit mobile and desktop viewports', as
     await expect(page.locator('.home-round-card').first()).toBeVisible();
     await expect(page.locator('#how-to-apply')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    expect(await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบ', exact: true }).evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบรอบ HEAT', exact: true }).evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   }
 
   await page.route('**/api/catalog', async (route) => {

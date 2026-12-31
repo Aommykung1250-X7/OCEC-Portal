@@ -32,7 +32,8 @@ import { PublicPortalLayout, SIGNED_OUT_NOTICE } from "./components/public/Publi
 import { PolicyPage } from "./features/home/PolicyPage.jsx";
 import { LandingPage } from "./features/home/LandingPage.jsx";
 import { createHomeDemoApplications, createDemoResultWorkflows, demoRegistrationSchedule } from "./features/home/homeDesignFixtures.js";
-import { ProgressionEntry } from "./features/applications/ProgressionEntry.jsx";
+import { FinalRegistrationEntry } from "./features/applications/FinalRegistrationEntry.jsx";
+import { getRegistrationOptions } from "./features/home/registrationOptions.js";
 import { ApplicationDetailPage, ApplicationsPage, EditApplicationPage, SchoolApplicationGroupPage } from "./features/applications/ApplicationPages.jsx";
 import { AdminLoginPage, AdminShell, HomePage } from "./features/admin/AdminShell.jsx";
 import { AdminHomePage } from "./features/admin/AdminHomePage.jsx";
@@ -60,11 +61,9 @@ import {
   getApplicationPhone,
   getApplicantEditValues,
   getBangkokTodayISO,
-  getEligibleFinalRounds,
   getApplicationRoundType,
   resultTargetLabel,
   isApplicationEditable,
-  isFinalConfirmationWindowOpen,
   isFinalEligibleAward,
   isWithinRegistrationWindow,
   normalizeExamFormat,
@@ -908,7 +907,7 @@ function RegistrationLoginGate({ kind, onSignIn = null }) {
       <span className="registration-login-icon"><Icon name="shield" size={22} /></span>
       <p className="eyebrow">{kind === "Final" ? "OCEC Final" : "OCEC Portal"}</p>
       <h1 id="registration-login-title">เข้าสู่ระบบเพื่อเริ่มสมัคร</h1>
-      <p>เมื่อเข้าสู่ระบบแล้ว แบบฟอร์มสมัครสอบจะแสดงในหน้านี้ ท่านสามารถกรอกข้อมูลผู้สมัครและติดตามสถานะใบสมัครผ่านบัญชีได้</p>
+      <p>{kind === "Final" ? "เข้าสู่ระบบด้วย Google แล้วเลือกรายการสอบเพื่อยืนยันสิทธิ์" : "เมื่อเข้าสู่ระบบแล้ว แบบฟอร์มสมัครสอบจะแสดงในหน้านี้ ท่านสามารถกรอกข้อมูลผู้สมัครและติดตามสถานะใบสมัครผ่านบัญชีได้"}</p>
       {typeof onSignIn === "function" ? <Button icon="user" onClick={onSignIn}>เข้าสู่ระบบด้วย Google</Button> : null}
     </section>
   );
@@ -924,8 +923,13 @@ function PublicLoadError({ message, onRetry }) {
   );
 }
 
-function FinalAccessGate({ navigate }) {
-  return <section className="surface registration-login-gate" aria-labelledby="final-access-title"><span className="registration-login-icon"><Icon name="award" size={22} /></span><p className="eyebrow">OCEC Final</p><h1 id="final-access-title">ยืนยันสิทธิ์สมัครรอบ Final</h1><p>เริ่มจากค้นหาผลสอบด้วยเลขประจำตัวสอบในหน้าผลสอบ จากนั้นกดสมัครรอบถัดไปจากการ์ดผลสอบเพื่อดึงข้อมูลเดิมมาเติมในแบบฟอร์ม</p><Button icon="arrow" onClick={() => navigate("results")}>ไปยังหน้าผลสอบและยืนยันสิทธิ์</Button></section>;
+function registrationToken(page) {
+  const params = new URLSearchParams(window.location.search);
+  if (page === "apply-final") {
+    const token = params.get("late") || "";
+    return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : "";
+  }
+  return page === "apply-heat" ? params.get("invite") || "" : "";
 }
 
 function App() {
@@ -970,6 +974,8 @@ function App() {
       availableYears: demoYears,
     };
   });
+  const [publicFinalYears, setPublicFinalYears] = useState(null);
+  const finalYears = BACKEND_ENABLED ? publicFinalYears : publicVisibility?.finalYears;
   const [publicStatusYears, setPublicStatusYears] = useState(null);
   const [catalogRevision, setCatalogRevision] = useState(1);
   const [savedCatalogSnapshot, setSavedCatalogSnapshot] = useState(null);
@@ -986,13 +992,12 @@ function App() {
   const [toastSequence, setToastSequence] = useState(0);
   const [authProfile, setAuthProfile] = useState(null);
   const [authChecked, setAuthChecked] = useState(!BACKEND_ENABLED);
+  const [catalogError, setCatalogError] = useState(false);
   const [catalogLoaded, setCatalogLoaded] = useState(!BACKEND_ENABLED);
   const [applicationLoad, setApplicationLoad] = useState(null);
   const [applicationRetry, setApplicationRetry] = useState(0);
-  const [finalCheck, setFinalCheck] = useState(null);
-  const [finalRetry, setFinalRetry] = useState(0);
-  const [finalAccess, setFinalAccess] = useState(null);
-  const [tempInviteToken, setTempInviteToken] = useState(() => new URLSearchParams(window.location.search).get("invite") || "");
+
+  const [tempInviteToken, setTempInviteToken] = useState(() => registrationToken(page));
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
   const [examImportScope, setExamImportScope] = useState({ year: "", competitionId: "" });
   const [resultWorkflows, setResultWorkflows] = useState(() => BACKEND_ENABLED ? {} : createDemoResultWorkflows(createHomeDemoApplications(demoGoogleProfile, demoExamCatalog)));
@@ -1144,6 +1149,7 @@ function App() {
         setAuthChecked(true);
       } catch (error) {
         if (!controller.signal.aborted) {
+          setCatalogError(true);
           setCatalogLoaded(true);
           setAuthChecked(true);
           setToast('ไม่สามารถเชื่อมต่อข้อมูลจริงได้ กรุณาตรวจสอบ Portal API');
@@ -1169,6 +1175,32 @@ function App() {
     const timer = window.setTimeout(() => setCalendarDay(getBangkokTodayISO()), millisecondsUntilBangkokMidnight());
     return () => window.clearTimeout(timer);
   }, [calendarDay]);
+  // Another tab may change the Google session while a parent has a result open.
+  useEffect(() => {
+    if (!BACKEND_ENABLED || !authChecked || page !== 'apply-final') return;
+    let current;
+    async function checkAccount() {
+      if (document.hidden) return;
+      current?.abort();
+      current = new AbortController();
+      const { signal } = current;
+      try {
+        const response = await fetch('/api/auth/me', { signal, cache: 'no-store' });
+        const user = response.ok ? (await response.json()).user : null;
+        if (!signal.aborted && user?.id !== authUserId) window.location.reload();
+      } catch {
+        if (!signal.aborted) setCatalogError(true);
+      }
+    }
+    window.addEventListener('focus', checkAccount);
+    document.addEventListener('visibilitychange', checkAccount);
+    return () => {
+      current?.abort();
+      window.removeEventListener('focus', checkAccount);
+      document.removeEventListener('visibilitychange', checkAccount);
+    };
+  }, [page, authChecked, authUserId]);
+
   // Refresh public data only. Do not reset account state or remount a live draft on focus.
   const latestCatalogRequest = useRef(0);
   const refreshPublicCatalog = useCallback(async (signal) => {
@@ -1191,7 +1223,7 @@ function App() {
       current?.abort();
       current = new AbortController();
       refreshPublicCatalog(current.signal).catch(error => {
-        if (error.name !== 'AbortError') setToast('โหลดรายการสอบล่าสุดไม่สำเร็จ กรุณาลองใหม่');
+        if (error.name !== 'AbortError') setCatalogError(true);
       });
     }
     if (lastCatalogPage.current !== page) refresh();
@@ -1227,7 +1259,7 @@ function App() {
   const effectiveExamCatalog = getFinalRegistrationCatalog(examCatalog, applications, publishedHeatResults, calendarDay);
   const registrationOpen = effectiveExamCatalog.some((exam) => exam.isOpen);
   const publicVisibilityValue = publicVisibility
-    ? { resultsYears: publicVisibility.resultsYears || [], statusYears: publicVisibility.statusYears || [] }
+    ? { resultsYears: publicVisibility.resultsYears || [], statusYears: publicVisibility.statusYears || [], finalYears: publicVisibility.finalYears ?? null }
     : null;
   const catalogSnapshot = { exams: examCatalog, competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, paymentAccounts, publicVisibility: publicVisibilityValue };
   const generalOptionsSnapshot = { competitions: competitionCatalog, grades: gradeCatalog, centers: centerCatalog, publicVisibility: publicVisibilityValue };
@@ -1290,12 +1322,15 @@ function App() {
       const route = routeFromLocation();
       const canonicalPath = routeUrlFor(route.page, route.applicationId);
       const currentPath = window.location.pathname;
-      if (route.legacy || (route.page !== "not-found" && currentPath !== canonicalPath)) {
+      if (route.page === "apply-final") {
+        const late = registrationToken(route.page);
+        window.history.replaceState(null, "", canonicalPath + (late ? "?late=" + late : ""));
+      } else if (route.legacy || (route.page !== "not-found" && currentPath !== canonicalPath)) {
         window.history.replaceState(null, "", `${canonicalPath}${window.location.search}`);
       }
       setAdminPortalPath(isAdminPortalPath() || route.page.startsWith('admin-'));
       setPage(route.page);
-      setTempInviteToken(new URLSearchParams(window.location.search).get("invite") || "");
+      setTempInviteToken(registrationToken(route.page));
       setActiveApplicationId(route.applicationId || "");
       if (route.page !== "edit-application") {
         setPublicEditApplication(null);
@@ -1523,6 +1558,7 @@ function App() {
   }
 
   function applyLoadedCatalog(catalog) {
+    setCatalogError(false);
     setExamCatalog(catalog.exams);
     setProgressionResultsPublished(Boolean(catalog.progressionResultsPublished));
     setCompetitionCatalog(catalog.competitions || DEFAULT_COMPETITION_CATALOG);
@@ -1533,6 +1569,7 @@ function App() {
     setFinalShirtImages(catalog.finalShirtImages || {});
     if (Array.isArray(catalog.pastPapers)) setPastPaperCatalog(catalog.pastPapers);
     if (Array.isArray(catalog.pastPaperSaleSettings)) setPastPaperSaleSettings(catalog.pastPaperSaleSettings);
+    setPublicFinalYears(catalog.publicVisibility?.finalYears ?? catalog.publicFinalYears ?? null);
     if (catalog.publicVisibility) {
       setPublicVisibility(catalog.publicVisibility);
       setPublicStatusYears(Array.isArray(catalog.publicVisibility.statusYears) ? catalog.publicVisibility.statusYears : []);
@@ -1548,7 +1585,7 @@ function App() {
       centers: catalog.centers,
       paymentAccounts: catalog.paymentAccounts,
       publicVisibility: catalog.publicVisibility
-        ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [] }
+        ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [], finalYears: catalog.publicVisibility.finalYears ?? null }
         : (current?.publicVisibility ?? null),
     }));
     lastFailedCatalogSignatureRef.current = "";
@@ -1669,11 +1706,15 @@ function App() {
     lastFailedCatalogSignatureRef.current = "";
     setCatalogSaveState({ status: "saving", error: "" });
     try {
+      // Saving FINAL visibility alone must not pin the automatic result and status years.
+      const visibilityChanges = Object.fromEntries(Object.entries(publicVisibilityValue || {}).filter(
+        ([key, years]) => JSON.stringify(years) !== JSON.stringify(savedCatalogSnapshot?.publicVisibility?.[key]),
+      ));
       const payload = {
         competitions: competitionCatalog,
         centers: centerCatalog,
         expectedRevision: catalogRevision,
-        ...(publicVisibilityValue && (publicVisibilityDirty || !silent) ? { publicVisibility: publicVisibilityValue } : {}),
+        ...(publicVisibilityDirty ? { publicVisibility: visibilityChanges } : {}),
       };
       const response = await fetch('/api/admin/catalog/options', {
         method: 'PUT', credentials: 'same-origin', headers: catalogIfMatchHeader(),
@@ -1699,6 +1740,7 @@ function App() {
         setPastPaperSaleSettings(catalog.pastPaperSaleSettings || []);
         if (catalog.publicVisibility) {
           setPublicVisibility(catalog.publicVisibility);
+          setPublicFinalYears(catalog.publicVisibility.finalYears ?? null);
           setPublicStatusYears(Array.isArray(catalog.publicVisibility.statusYears) ? catalog.publicVisibility.statusYears : []);
         }
         setAutoSaveRequested(false);
@@ -1710,7 +1752,7 @@ function App() {
         centers: catalog.centers,
         paymentAccounts: current?.paymentAccounts || catalog.paymentAccounts,
         publicVisibility: catalog.publicVisibility
-          ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [] }
+          ? { resultsYears: catalog.publicVisibility.resultsYears || [], statusYears: catalog.publicVisibility.statusYears || [], finalYears: catalog.publicVisibility.finalYears ?? null }
           : (current?.publicVisibility ?? null),
       }));
       setCatalogSaveState({ status: "saved", error: "" });
@@ -2030,7 +2072,7 @@ function App() {
               : {}),
             templatePublicationOptOut: Boolean(applicant.templatePublicationOptOut),
             marketingConsent: Boolean(applicant.marketingConsent ?? values.schoolBatch?.marketingConsent),
-            ...(applicant.sourceResultRightId ? { sourceResultRightId: applicant.sourceResultRightId } : {}),
+            ...(applicant.sourceResultRightId ? { sourceResultRightId: applicant.sourceResultRightId, sourceResultVersionId: applicant.sourceResultVersionId, sourceIdentity: applicant.sourceIdentity } : {}),
             ...(!applicant.sourceResultRightId && applicant.sourceHeatId ? { sourceHeatApplicationId: applicant.sourceHeatId } : {}),
             ...(!applicant.sourceResultRightId && applicant.sourceApplicationItemId ? { sourceApplicationItemId: applicant.sourceApplicationItemId } : {}),
             ...(applicant.tempLinkToken || values.tempLinkToken ? { tempLinkToken: applicant.tempLinkToken || values.tempLinkToken } : {}),
@@ -2393,145 +2435,6 @@ function App() {
     } catch (error) { notify(error?.message || 'ประกาศผลสอบไม่สำเร็จ'); }
   }
 
-  function confirmFinalFromApplicationCard(application, finalRounds = []) {
-    if (BACKEND_ENABLED) {
-      const eligibleCompetitions = new Set(finalRounds.map((round) => round.competitionId));
-      const candidates = ownedResultRows.filter((result) => result.applicationId === application?.id
-        && result.targetId && result.candidateNo && String(result.year) === String(application.year)
-        && result.roundType === getApplicationRoundType(application) && result.eligibleForFinal !== false
-        && eligibleCompetitions.has(result.competitionId));
-      const result = candidates.length === 1 ? candidates[0] : null;
-      const search = result ? new URLSearchParams({ candidateNo: result.candidateNo, examRoundId: result.targetId }).toString() : "";
-      navigate("results", "", "", undefined, { search });
-      return;
-    }
-    if (!authProfile?.email || authProfile.isAdmin || application?.source !== "self"
-      || application.contactEmail?.toLowerCase() !== authProfile.email.toLowerCase()) return;
-    const availableRounds = getEligibleFinalRounds(application, effectiveExamCatalog, publishedHeatResults, calendarDay);
-    if (!availableRounds.length) {
-      notify("ขณะนี้ไม่มีรอบ Final ที่เปิดให้ยืนยันสิทธิ์สำหรับใบสมัครนี้");
-      return;
-    }
-    setFinalAccess({ heatId: application.id, mode: "account", allowedRoundIds: availableRounds.map((round) => round.id) });
-    setPersona("candidate");
-    navigate("apply-final", application.id);
-  }
-
-  function prepareVerifiedFinalAccess(choice, rounds = examCatalog) {
-    const { applicant, item } = choice;
-    const exam = rounds.find((round) => round.id === item.roundId);
-    const grade = gradeCatalogEntries.find((entry) => entry.id === item.gradeId);
-    const sourceGradeLabel = item.sourceGradeLabel || grade?.label || "";
-    const center = item.centerId === FINAL_ONSITE_CENTER.id
-      ? FINAL_ONSITE_CENTER
-      : centerCatalog.find((entry) => entry.id === item.centerId) || FINAL_ONSITE_CENTER;
-    if (!exam) return null;
-    const sourceExamNumber = item.sourceExamNumber || "";
-    const prefill = {
-      id: choice.sourceHeatApplicationId || "",
-      sourceApplicationItemId: choice.sourceApplicationItemId || "",
-      sourceResultRightId: choice.sourceResultRightId || "",
-      fromResultRight: Boolean(choice.fromResultRight || choice.sourceResultRightId),
-      boundApplicationId: choice.boundApplicationId || null,
-      year: item.year,
-      heatId: item.roundType === "FINAL_X" ? "" : sourceExamNumber,
-      finalId: item.roundType === "FINAL_X" ? sourceExamNumber : "",
-      sourceExamNumber,
-      sourceGrade: sourceGradeLabel,
-      sourceRoundType: item.roundType === "FINAL_X" ? "FINAL" : "HEAT",
-      candidate: [applicant.firstNameEn, applicant.middleNameEn, applicant.lastNameEn].filter(Boolean).join(" "),
-      school: applicant.schoolName, contactEmail: applicant.contactEmail, center: center.name,
-      competitions: [{
-        id: exam.competitionId,
-        roundId: exam.id,
-        grade: sourceGradeLabel,
-        sourceGrade: sourceGradeLabel,
-        format: item.format === "online" ? "Online" : "Paper-Based",
-        center: center.name,
-        centerId: center.id,
-        examEmail: item.examEmail,
-      }],
-      studentInformation: {
-        firstName: applicant.firstNameEn, middleName: applicant.middleNameEn || "", lastName: applicant.lastNameEn,
-        thaiFirstName: applicant.firstNameTh || "", thaiLastName: applicant.lastNameTh || "",
-        gender: applicant.gender || "", certificateSchoolName: applicant.certificateSchoolName || "",
-        dateOfBirth: applicant.dateOfBirth, phone: applicant.contactPhone, email: applicant.contactEmail,
-        address1: applicant.address?.address1 || "", address2: applicant.address?.address2 || "",
-        city: applicant.address?.city || "", province: applicant.address?.province || "", postalCode: applicant.address?.postalCode || "",
-      },
-    };
-    return {
-      heatId: choice.sourceHeatApplicationId || choice.sourceResultRightId || "",
-      sourceResultRightId: choice.sourceResultRightId || "",
-      mode: "account",
-      allowedRoundIds: [item.roundId],
-      prefill,
-      ownerId: authProfile?.id,
-    };
-  }
-
-  async function continueVerifiedFinal(choice) {
-    let rounds = examCatalog;
-    if (BACKEND_ENABLED) {
-      try { rounds = (await refreshPublicCatalog()).exams; }
-      catch { notify('โหลดรอบสอบล่าสุดไม่สำเร็จ กรุณาลองอีกครั้ง'); return; }
-    }
-    const access = prepareVerifiedFinalAccess(choice, rounds);
-    if (!access) { notify("ข้อมูลรอบสอบไม่ครบถ้วน โปรดตรวจสอบข้อมูลแล้วดำเนินการอีกครั้ง"); return; }
-    setFinalAccess(access);
-    setPersona("candidate");
-    const searchParams = choice.sourceResultRightId
-      ? { right: choice.sourceResultRightId, round: choice.item.roundId }
-      : { item: choice.sourceApplicationItemId, round: choice.item.roundId };
-    navigate("apply-final", access.heatId, "", undefined, {
-      search: new URLSearchParams(searchParams).toString(),
-    });
-  }
-
-  const finalRouteParams = page === "apply-final" ? new URLSearchParams(window.location.search) : null;
-  const finalRouteItem = finalRouteParams?.get("item");
-  const finalRouteRight = finalRouteParams?.get("right");
-  const finalRouteRound = finalRouteParams?.get("round");
-  const hasFinalRoute = Boolean((finalRouteItem || finalRouteRight) && finalRouteRound);
-  const finalRouteVerified = Boolean(
-    hasFinalRoute
-    && authProfile?.id
-    && finalAccess?.ownerId === authProfile.id
-    && finalAccess?.allowedRoundIds?.includes(finalRouteRound)
-    && (
-      (finalRouteRight && finalAccess?.prefill?.sourceResultRightId === finalRouteRight)
-      || (finalRouteItem && finalAccess?.prefill?.sourceApplicationItemId === finalRouteItem)
-    ),
-  );
-  // Match the result to the current URL and account before the first effect runs.
-  const finalCheckKey = BACKEND_ENABLED && hasFinalRoute && authUserId && examCatalog.length && !tempInviteToken && !finalRouteVerified
-    ? JSON.stringify([authUserId, finalRouteItem || "", finalRouteRight || "", finalRouteRound, finalRetry])
-    : null;
-  useEffect(() => {
-    if (!finalCheckKey) {
-      setFinalCheck(null);
-      return undefined;
-    }
-    const controller = new AbortController();
-    fetch("/api/applications/final-eligibility", { credentials: "same-origin", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Final eligibility unavailable");
-        const { choices } = await response.json();
-        if (controller.signal.aborted) return;
-        const choice = choices.find((entry) => entry.item.roundId === finalRouteRound && (
-          (finalRouteRight && entry.sourceResultRightId === finalRouteRight)
-          || (finalRouteItem && entry.sourceApplicationItemId === finalRouteItem)
-        ));
-        const access = choice && prepareVerifiedFinalAccess(choice);
-        if (access) setFinalAccess(access);
-        else setFinalCheck({ key: finalCheckKey, status: "ineligible" });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFinalCheck({ key: finalCheckKey, status: "error" });
-      });
-    return () => controller.abort();
-  }, [finalCheckKey, finalRouteItem, finalRouteRight, finalRouteRound, examCatalog, gradeCatalogEntries, centerCatalog]);
-
   const content = (() => {
     const needsAccountData = page === "applications" || page === "school-application-group"
       || (page === "application-detail" && !adminEditApplication)
@@ -2562,8 +2465,8 @@ function App() {
             return <RegistrationLoginGate kind="Heat" onSignIn={signInWithGoogleDemo} />;
           }
           if (tempInviteState.status === "ready" && tempInviteState.data) {
-            const isFinalInvite = ["FINAL", "FINAL_X"].includes(tempInviteState.data.roundType);
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind={isFinalInvite ? "Final" : "Heat"} prefill={isFinalInvite ? tempInviteState.data.prefill : undefined} allowedRoundIds={isFinalInvite ? [tempInviteState.data.roundId] : undefined} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
+            if (tempInviteState.data.roundType !== "HEAT") return <PublicLoadError message="ลิงก์ไม่ตรงกับรอบ HEAT" onRetry={() => navigate("home")} />;
+            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Heat" tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
           }
         }
         const source = new URLSearchParams(window.location.search).get("registration");
@@ -2571,37 +2474,36 @@ function App() {
         return <ApplicationFormPage key={BACKEND_ENABLED ? `${page}-${authProfile?.id || "guest"}` : page} kind="Heat" registrationSource={registrationSource} canRegister={Boolean(authProfile)} onRegistrationSignIn={signInForRegistration} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
       }
       case "apply-final":
-        if (BACKEND_ENABLED && (!authChecked || !catalogLoaded)) {
-          return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
+        if (!authChecked || !catalogLoaded) return <RegistrationFormSkeleton label="กำลังตรวจสอบบัญชี…" />;
+        if (catalogError) return <PublicLoadError message="โหลดรายการสอบไม่สำเร็จ" onRetry={() => window.location.reload()} />;
+        if (!authProfile) return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
+        if (tempInviteToken && tempInviteState.status !== "ready") {
+          if (tempInviteState.status === "error") return <PublicLoadError message={tempInviteState.error} onRetry={() => window.location.reload()} />;
+          return <RegistrationFormSkeleton label="กำลังตรวจสอบลิงก์…" />;
         }
-        if (BACKEND_ENABLED && finalRouteParams.get("next")) {
-          if (!authProfile) return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
-          return <ProgressionEntry key={window.location.search + authUserId}
-            item={finalRouteParams.get("next")} target={finalRouteParams.get("target")} />;
-        }
-        if (BACKEND_ENABLED && tempInviteToken) {
-          if (tempInviteState.status === "loading" || tempInviteState.status === "idle") {
-            return <RegistrationFormSkeleton label="กำลังตรวจสอบลิงก์สมัครสอบ…" />;
-          }
-          if (tempInviteState.status === "error") {
-            return <section className="surface empty-state"><strong>ไม่สามารถเปิดแบบฟอร์มสมัครได้</strong><p>{tempInviteState.error}</p><Button onClick={() => navigate("home")}>กลับหน้าแรก</Button></section>;
-          }
-          if (tempInviteState.status === "sign-in") {
-            return <RegistrationLoginGate kind="Final" onSignIn={signInWithGoogleDemo} />;
-          }
-          if (tempInviteState.status === "ready" && tempInviteState.data) {
-            return <ApplicationFormPage key={`invite-${tempInviteToken}`} kind="Final" prefill={tempInviteState.data.prefill} applicationMode="account" allowedRoundIds={[tempInviteState.data.roundId]} tempLinkContext={{ token: tempInviteToken, ...tempInviteState.data }} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />;
-          }
-        }
-        if (finalCheckKey && finalCheck?.key !== finalCheckKey) {
-          return <RegistrationFormSkeleton label="กำลังตรวจสอบสิทธิ์สมัครรอบ Final…" />;
-        }
-        if (finalCheckKey && finalCheck?.status === "error") {
-          return <PublicLoadError message="ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้" onRetry={() => setFinalRetry(value => value + 1)} />;
-        }
-        return authProfile && (BACKEND_ENABLED ? finalRouteVerified : finalAccess?.heatId === activeApplicationId)
-          ? <ApplicationFormPage key={`${page}-${authProfile.id}-${finalAccess.heatId}-${finalRouteRound || ""}`} kind="Final" prefill={finalAccess.prefill || activeApplication} applicationMode={finalAccess.mode} allowedRoundIds={finalAccess.allowedRoundIds} onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts} centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages} backendEnabled={BACKEND_ENABLED} draftOwnerId={authProfile?.id} notify={notify} />
-          : <FinalAccessGate navigate={navigate} />;
+        return <FinalRegistrationEntry key={authUserId + (tempInviteToken || "")} tempLinkToken={tempInviteToken}
+          rounds={tempInviteToken ? examCatalog.filter(item => item.id === tempInviteState.data.roundId &&
+            ["FINAL","FINAL_X"].includes(item.roundType)) : getRegistrationOptions(examCatalog, finalYears).final}
+          navigate={navigate} onConfirmed={(result, round) => (
+            <ApplicationFormPage key={JSON.stringify([authUserId, round.id, result.sourceResultRightId])}
+              kind="Final" applicationMode="account" allowedRoundIds={[round.id]}
+              tempLinkContext={tempInviteToken ? {token:tempInviteToken,...tempInviteState.data} : null}
+              prefill={{
+                sourceResultRightId: result.sourceResultRightId, sourceResultVersionId: result.sourceResultVersionId,
+                sourceIdentity: { examNo: result.sourceExamNumber, candidateName: [result.firstNameEn, result.middleNameEn, result.lastNameEn].filter(Boolean).join(" ") },
+                sourceExamNumber: result.sourceExamNumber, year: round.year,
+                competitions: [{ id: round.competitionId, roundId: round.id }],
+                studentInformation: {
+                  firstName: [result.firstNameEn, result.middleNameEn].filter(Boolean).join(" "),
+                  lastName: result.lastNameEn,
+                },
+              }}
+              onSubmit={submitApplication} competitionFees={competitionFees} examCatalog={examCatalog}
+              competitionCatalog={competitionCatalog} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog}
+              pastPaperSaleSettings={pastPaperSaleSettings} catalogRevision={catalogRevision} paymentAccounts={paymentAccounts}
+              centerPosterVersion={centerPosterVersion} finalShirtImages={finalShirtImages}
+              backendEnabled={BACKEND_ENABLED} draftOwnerId={authUserId} notify={notify} />
+          )} />;
       case "applications":
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
           return <ApplicationsListSkeleton />;
@@ -2628,7 +2530,7 @@ function App() {
             </div>
           );
         }
-        return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} onConfirmFinal={confirmFinalFromApplicationCard} />;
+        return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} />;
       case "school-application-group":
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
           return <SchoolGroupSkeleton />;
@@ -2644,7 +2546,7 @@ function App() {
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading" && !adminEditApplication))) {
           return <ApplicationDetailSkeleton />;
         }
-        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onConfirmFinal={confirmFinalFromApplicationCard} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
+        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
         return (
@@ -2715,7 +2617,6 @@ function App() {
             authProfile={authProfile}
             authChecked={authChecked}
             catalogLoaded={catalogLoaded}
-            onContinueFinal={continueVerifiedFinal}
             onSignIn={signInWithGoogleDemo}
             demoProfile={demoGoogleProfile}
           />
@@ -2796,6 +2697,8 @@ function App() {
     const pageBody = page === "home"
       ? (
         <LandingPage
+          finalYears={finalYears}
+          catalogError={catalogError}
           today={calendarDay}
           navigate={navigate}
           onStartApplication={startApplication}

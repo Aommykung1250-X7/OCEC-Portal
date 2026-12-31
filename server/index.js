@@ -43,6 +43,7 @@ import { confirmAdminPaymentSlipInspection, createApplicationAdminNote, createIn
 import { addFilteredApplicationsToMockSheet, completeGoogleWorkspaceAuthorization, createGoogleWorkspaceAuthorizationUrl, disconnectGoogleWorkspace, googleWorkspaceStatus, initializeGoogleDriveFolders, organizeExistingGoogleDrivePaymentSlips } from './googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from './integrationQueue.js';
 import { applyFinalIds, generateExamNumbers, getFinalIdImport, getHeatExamNumberPreview, removeHeatDuplicate, importFinalIds, importResultRows, listAdminResultWorkflows, listPublishedResultFilters, listPublishedResults, publishResultBatch, resolveFinalIdImportRow, resolveResultImportRow } from './results.js';
+import { lookupFinalRegistration, previewFinalInvite } from './finalRegistrationLookup.js';
 import { resolveProgressionLink, bindFinalGrantTokenToUser, createFinalVerificationGrant, finalGrantCookie, finalGrantTokenFromRequest, listFinalEligibilityForUser, searchSchoolFinalEligibility } from './finalEligibility.js';
 import { isKnownSpaLocation } from '../src/routes.js';
 import { getCenterPosterOverride, resetCenterPoster, saveCenterPoster } from './centerPoster.js';
@@ -50,7 +51,7 @@ import { FINAL_SHIRT_SIZES } from '../shared/finalShirts.js';
 import { ACADEMIC_YEAR_PATTERN } from '../shared/roundLifecycle.js';
 import { REGISTRATION_PHONE_PATTERN } from '../shared/registrationPhone.js';
 import { getExamRoundShirtImage, getFinalShirtImage, removeExamRoundShirtImage, removeFinalShirtImage, saveExamRoundShirtImage, saveFinalShirtImage, saveFinalShirtSizes } from './finalShirts.js';
-import { createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
+import { lockAndVerifyTempLinkInTx, createTempRegistrationLink, listTempRegistrationLinks, revokeTempRegistrationLink, validateTempRegistrationLink } from './tempRegistrationLinks.js';
 import { checkDatabaseReadiness } from './migrate.js';
 import { loadRegistrationDraft, pinSchoolDraftPhoto, readSchoolDraftPhoto, registrationDraftBody, registrationDraftKey, saveRegistrationDraft } from './registrationDrafts.js';
 import { parseCertificatePhoto } from './applications.js';
@@ -350,6 +351,22 @@ export function buildApp({
     params: { type: 'object', required: ['item'], properties: { item: { type: 'string', format: 'uuid' } } },
     querystring: { type: 'object', properties: { target: { type: 'string', maxLength: 120 } } },
   } }, request => resolveProgressionLink(request.params.item, request.query.target, request.user.id));
+  app.post('/api/applications/final-eligibility/lookup', {
+    onRequest: sensitiveNoStore, preHandler: [requireUser, publicLookupRateLimit('registration-lookup', 30, 8)],
+    schema: { body: { type:'object', additionalProperties:false, required:['targetRoundId','examNo','candidateName'], properties:{
+      candidateName:{type:'string',minLength:1,maxLength:255},
+      tempLinkToken:{type:'string',minLength:20,maxLength:128},
+      targetRoundId:{type:'string',minLength:1,maxLength:200}, examNo:{type:'string',minLength:1,maxLength:120},
+    } } },
+  }, async request => {
+    const {targetRoundId, examNo, candidateName, tempLinkToken} = request.body;
+    return transaction(async client => {
+      const link = tempLinkToken && await lockAndVerifyTempLinkInTx(client,tempLinkToken,{
+        roundIds:[targetRoundId],userEmail:request.user.email,
+      });
+      return lookupFinalRegistration(client,{targetRoundId,examNo,candidateName,userId:request.user.id,link});
+    });
+  });
   app.get('/api/applications/final-eligibility', { onRequest: sensitiveNoStore, preHandler: requireUser }, async (request) => ({
     choices: await listFinalEligibilityForUser(request.user.id, finalGrantTokenFromRequest(request)),
   }));
@@ -535,6 +552,12 @@ export function buildApp({
   app.get('/api/admin/exams/:id/temp-links', { preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
   } }, async (request) => ({ links: await listTempRegistrationLinks(request.params.id) }));
+  app.post('/api/admin/exams/:id/temp-links/preview', {
+    onRequest:sensitiveNoStore, preHandler:requireAdmin,
+    schema:{body:{type:'object',additionalProperties:false,required:['examNo'],properties:{
+      examNo:{type:'string',minLength:1,maxLength:120},
+    }}},
+  }, async request => previewFinalInvite(getPool(),request.params.id,request.body.examNo));
   app.post('/api/admin/exams/:id/temp-links', { onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: {
     params: { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 120 } } },
     body: {
@@ -546,6 +569,8 @@ export function buildApp({
         recipientName: { type: 'string', minLength: 1, maxLength: 160 },
         expiresAt: { type: 'string', minLength: 10, maxLength: 64 },
         sourceApplicationItemId: { type: ['string', 'null'], format: 'uuid' },
+        examNo: { type: 'string', maxLength: 120 },
+        sourceResultVersionId: { type:'string',format:'uuid' },
         sourceResultRightId: { type: ['string', 'null'], format: 'uuid' },
       },
     },
@@ -799,6 +824,10 @@ export function buildApp({
       marketingConsent: { type: 'boolean' }, sourceHeatApplicationId: { type: 'string', format: 'uuid' },
       sourceApplicationItemId: { type: 'string', format: 'uuid' },
       sourceResultRightId: { type: 'string', format: 'uuid' },
+      sourceResultVersionId: { type: 'string', format: 'uuid' },
+      sourceIdentity: { type:'object', additionalProperties:false, required:['examNo','candidateName'], properties:{
+        examNo:{type:'string',minLength:1,maxLength:120}, candidateName:{type:'string',minLength:1,maxLength:255},
+      } },
       certificatePhoto: certificatePhotoSchema,
       tempLinkToken: { type: 'string', minLength: 20, maxLength: 128 },
     },
@@ -851,6 +880,9 @@ export function buildApp({
     schema: { params: draftParams, body: registrationDraftBody(certificatePhotoSchema, staged ? draftPhotoSchema : certificatePhotoSchema) },
   }, async (request, reply) => {
     const { snapshot } = request.body;
+    if (request.params.key.startsWith("final:") && snapshot.applicationSource === "school") {
+      return reply.code(400).send({ error: "รอบ FINAL สมัครได้เฉพาะรายบุคคล" });
+    }
     if (snapshot.certificatePhoto) await parseCertificatePhoto(snapshot.certificatePhoto);
     for (const applicant of snapshot.schoolBatch.applicants || []) {
       if (applicant.certificatePhoto?.dataBase64) await parseCertificatePhoto(applicant.certificatePhoto);

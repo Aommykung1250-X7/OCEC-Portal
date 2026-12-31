@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { jpgBytes } from './uploadFixtures.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -701,16 +702,23 @@ if (!testUrl) {
       headers: { cookie: adminCookie },
       payload: { recipientName: 'Nicha Srisawat', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
     });
-    assert.equal(finalInvite.statusCode, 201, finalInvite.body);
-    const validateFinal = cookie => app.inject({
-      method: 'POST', url: '/api/temp-links/validate', headers: { cookie },
-      payload: { token: finalInvite.json().token },
-    });
-    assert.equal((await validateFinal(userBCookie)).statusCode, 403);
-    const eligible = await validateFinal(userACookie);
-    assert.equal(eligible.statusCode, 200, eligible.body);
-    assert.equal(eligible.json().prefill.sourceHeatApplicationId, appWithPhotoId);
-    await db.query('UPDATE exam_rounds SET final_manually_closed=false WHERE id=$1', [bbbFinal.id]);
+    assert.equal(finalInvite.statusCode, 400);
+    const proof=await publishedRight(db,bbbFinal.id,userAId,'Nicha Srisawat');
+    const examNo=(await db.query('SELECT exam_no FROM result_entries WHERE version_id=$1',[proof.sourceResultVersionId])).rows[0].exam_no;
+    const latePreview=await app.inject({method:'POST',url:`/api/admin/exams/${bbbFinal.id}/temp-links/preview`,
+      headers:{cookie:adminCookie},payload:{examNo}});
+    assert.equal(latePreview.statusCode,200,latePreview.body);
+    assert.equal(latePreview.json().name,'Nicha Srisawat');
+    assert.equal(latePreview.json().grade,'PRIMARY 1');
+    const late=await app.inject({method:'POST',url:`/api/admin/exams/${bbbFinal.id}/temp-links`,
+      headers:{cookie:adminCookie},payload:{recipientName:'Nicha Srisawat',examNo,...proof,expiresAt:new Date(Date.now()+3600000).toISOString()}});
+    assert.equal(late.statusCode,201,late.body);
+    const tempLinkToken=late.json().token;
+    const lookup=(cookie,no)=>app.inject({method:'POST',url:'/api/applications/final-eligibility/lookup',
+      headers:{cookie},payload:{targetRoundId:bbbFinal.id,examNo:no,candidateName:"Nicha Srisawat",tempLinkToken}});
+    assert.deepEqual((await lookup(userBCookie,examNo)).json(),{status:'contact_admin'});
+    assert.deepEqual((await lookup(userACookie,'wrong')).json(),{status:'contact_admin'});
+    assert.equal((await lookup(userACookie,examNo)).json().status,'verified');
 
     // Submit Final application choosing new grade PRIMARY 2, with required photo & shirt size
     const finalSubmit = await app.inject({
@@ -722,13 +730,15 @@ if (!testUrl) {
         items: [{ roundId: bbbFinal.id, gradeId: p2Id, format: 'paper', packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
         pastPaperIds: [],
         source: 'final',
-        sourceHeatApplicationId: appWithPhotoId,
+        ...proof, tempLinkToken,
         slip: slipPayload,
         certificatePhoto: photoPng,
       },
     });
     assert.equal(finalSubmit.statusCode, 201, finalSubmit.body);
     const finalAppId = finalSubmit.json().application.id;
+    assert.equal((await lookup(userACookie,examNo)).statusCode,409);
+    await db.query('UPDATE exam_rounds SET final_manually_closed=false WHERE id=$1', [bbbFinal.id]);
     // Verify Final payment uses Final payment account!
     const payRowFinal = (await db.query('SELECT payment_account_id FROM payments WHERE application_id=$1', [finalAppId])).rows[0];
     assert.equal(payRowFinal.payment_account_id, 'ocec-final-account');

@@ -5,7 +5,7 @@ import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgres
 import { normalizeGradeKey } from '../shared/competitionGrades.js';
 import { computeRoundLifecycle } from '../shared/roundLifecycle.js';
 import { getPool, transaction } from './db.js';
-import { enqueueCertificatePhotoRenameJobs, enqueueIntegrationJob } from './integrationQueue.js';
+import { enqueueCertificatePhotoRenameJobs } from './integrationQueue.js';
 import { expandAcademicYearValues, getEffectivePublicResultYearValues } from './publicVisibility.js';
 import { listVersionedPublishedResults, listVersionedResultFilters } from './resultReadModel.js';
 import { hasResultHead } from './resultVersions.js';
@@ -296,11 +296,6 @@ export async function publishResultBatch(examRoundId, adminId) {
         RETURNING final.id, final.is_open`, [round.competition_id, roundYears, nextRoundType]);
       openedFinalRounds = finals.rows.filter((final) => final.is_open).length;
       for (const heatItemId of eligibleRows) {
-        // One notification per published source item, even if scheduling the next round comes later.
-        await enqueueIntegrationJob(client, 'gmail.send', {
-          sourceItemId: heatItemId, resultBatchId: batch.id,
-          targetRoundId: finals.rowCount === 1 ? finals.rows[0].id : null,
-        }, `progression:${batch.id}:${heatItemId}`);
         for (const final of finals.rows) await client.query(`INSERT INTO final_invitations(heat_application_item_id,final_exam_round_id)
           VALUES($1,$2) ON CONFLICT(heat_application_item_id,final_exam_round_id) DO NOTHING`, [heatItemId, final.id]);
       }

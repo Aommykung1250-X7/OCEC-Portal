@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -180,7 +181,7 @@ if (!testUrl) {
         applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'SelfClaim', dateOfBirth: '2016-06-06', schoolName: 'School Alpha', contactEmail: schoolCoordB.email, contactPhone: '0895556666' },
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'M', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: schoolApp1Id,
+        ...await publishedRight(db,finalRoundId,studentSelf.id),
         source: 'final',
         slip: photoPayload,
         certificatePhoto: photoPayload,
@@ -223,7 +224,7 @@ if (!testUrl) {
         applicant: { firstNameEn: nameFixture(`Alpha${runId}`), middleNameEn: '', lastNameEn: 'TeacherProxy', dateOfBirth: '2016-07-07', schoolName: 'School Alpha', contactEmail: `stu2-${runId}@example.test`, contactPhone: '0895556666' },
         items: [{ roundId: finalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: schoolApp2Id,
+        ...await publishedRight(db,finalRoundId,schoolCoordA.id),
         source: 'final',
         slip: photoPayload,
         certificatePhoto: photoPayload,

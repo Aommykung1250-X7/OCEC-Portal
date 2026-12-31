@@ -72,7 +72,7 @@ export function HomePage({ navigate, persona, applications }) {
             </button>
             <button className="quick-action" onClick={() => navigate("results")}>
               <span className="quick-icon quick-teal"><Icon name="award" /></span>
-              <span><strong>ผลสอบและยืนยันสิทธิ์ Final</strong><small>ค้นหาผลสอบด้วยเลขประจำตัวสอบและสมัครรอบถัดไป</small></span>
+              <span><strong>ตรวจสอบผลสอบ</strong><small>ค้นหาผลสอบด้วยเลขประจำตัวสอบ</small></span>
               <Icon name="chevron" className="quick-chevron" />
             </button>
           </div>

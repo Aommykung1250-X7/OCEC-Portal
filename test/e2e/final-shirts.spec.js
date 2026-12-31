@@ -1,3 +1,4 @@
+import { publishedFinal,confirmFinal } from './final-entry.js';
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -152,7 +153,7 @@ test('failed shirt writes show an error and can be retried without claiming succ
 test('admin shirt images are optional, independently saved, replaceable and removable', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const fixture = await createSchoolFinalFixture();
+  const fixture = await publishedFinal();
   await signIn(page,'admin','/portal-admin/exams');
   await page.getByRole('button', { name: 'BBB · 2026' }).click();
   await page.locator(`[id="admin-exam-${fixture.roundId}"]`).getByRole('button', { name: 'ตั้งค่ารอบ', exact: true }).click();
@@ -180,10 +181,10 @@ test('admin shirt images are optional, independently saved, replaceable and remo
     await settings.screenshot({ path: 'outputs/final-shirts/admin-mobile.png' });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await signIn(page,'candidate','/applications');
-    await makeHeatSelfOwned(fixture.heatApplicationId);
+    await signIn(page,'candidate','/apply/final');
+    await confirmFinal(page,fixture);
     const submit = await page.request.post('/api/applications/submit',{ headers: { 'Idempotency-Key': randomUUID() }, data: {
-      source: 'final',sourceHeatApplicationId: fixture.heatApplicationId,sourceApplicationItemId: fixture.heatApplicationItemId,
+      source: 'final',sourceResultRightId:fixture.right,sourceIdentity:{examNo:fixture.examNo,candidateName:fixture.name},sourceResultVersionId:fixture.version,
       applicant: { firstNameEn: fixture.firstName,lastNameEn: fixture.lastName,dateOfBirth: '2017-01-01',schoolName: 'Browser School',contactEmail: fixture.contactEmail,contactPhone: '0812345678' },
       items: [{ roundId: fixture.roundId,gradeId: fixture.gradeId,format: 'paper',centerId: fixture.centerId,packageCode: 'onsite_ceremony',shirtSize: 'M',guests: [] }],
       slip: await registrationFile(page.request, 'slip', png),

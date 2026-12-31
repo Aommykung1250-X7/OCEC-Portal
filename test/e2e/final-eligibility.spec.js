@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
-import { fillApplicationContactDetails, selectSchool, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
-import { clearMockHeatRegistrationDrafts, closeFixtures, createSchoolFinalFixture, finalClaimState, makeHeatSelfOwned } from './fixtures.js';
+import { fillApplicationStudent, registrationFile, selectSchool, nextApplicationStep, selectApplicationSource, selectBirthDate } from './application-steps.js';
+import { clearMockHeatRegistrationDrafts, closeFixtures, createSchoolFinalFixture } from './fixtures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-const uploadedImage = { fileName: 'certificate.png', mimeType: 'image/png', dataBase64: png.toString('base64') };
+
 
 test.beforeEach(clearMockHeatRegistrationDrafts);
 test.afterAll(closeFixtures);
@@ -35,79 +36,6 @@ test('authenticated applicant opens the Heat form with both applicant source cho
   await nextApplicationStep(page);
   await nextApplicationStep(page);
   await expect(page.getByRole('alert')).toContainText('กรุณาเลือกรายการสอบอย่างน้อย 1 รายการ');
-});
-
-test('school applicant chooses an exam verifies phone then logs in with chosen Google account', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture({ includeDecoyFinalRound: true, finalGrades: ['PRIMARY 1', 'PRIMARY 2'] });
-
-  // Legacy /final/confirm URL routes seamlessly into unified /results
-  await page.goto('/final/confirm');
-  await expect(page).toHaveURL(/\/results$/);
-
-  await page.getByLabel('รายการสอบ', { exact: true }).selectOption('bbb-heat-2569');
-  await page.getByLabel('เลขประจำตัวสอบ').fill(fixture.examNumber);
-  await page.getByRole('button', { name: 'ค้นหา', exact: true }).click();
-  const card = page.locator('.pc-result-individual-card');
-  await expect(card).toHaveCount(1);
-  await expect(card).toContainText(fixture.examNumber);
-  await expect(card).toContainText(fixture.name);
-
-  await card.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  const panel = card.locator('.pc-card-verify-panel');
-  await expect(panel).toBeVisible();
-  await panel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
-  await panel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
-  await panel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
-  await expect(panel.getByText('ยืนยันหมายเลขโทรศัพท์แล้ว')).toBeVisible();
-
-  // Google Login returns to /results and automatically opens the prefilled Final form for that exact card
-  await panel.getByRole('button', { name: 'เข้าสู่ระบบ Google แล้วสมัคร' }).click();
-  await expect(page).toHaveURL(/\/apply\/final/);
-  await expect(page.getByRole('heading', { name: 'สมัครสอบ Final' })).toBeVisible();
-  await expect(page.locator('.final-source-banner')).toContainText('เลขประจำตัวสอบรอบ Heat');
-  await expect(page.locator('.final-source-banner')).toContainText(fixture.examNumber);
-  await expect(page.locator('.center-poster-preview')).toHaveCount(0);
-  await expect(page.locator('.competition-center-field')).toHaveCount(0);
-  await expect(page.locator(`input[value="${fixture.firstName}"]`)).toHaveCount(1);
-  await expect(page.locator('input[value="Browser School"]')).toHaveCount(1);
-
-  await fillApplicationContactDetails(page);
-  await nextApplicationStep(page);
-  const selectedFinal = page.locator('.competition-card-selected');
-  await expect(selectedFinal).toHaveCount(1);
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ระดับชั้นเดิม');
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
-  await expect(selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้')).toHaveValue('PRIMARY 1');
-
-  await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
-  const examFee = (await selectedFinal.locator('.competition-fee').innerText()).match(/฿[\d,]+/)?.[0];
-  expect(examFee).toBe('฿7,900');
-  await nextApplicationStep(page);
-  await expect(page.locator('.payment-total-grid > div:nth-child(2) strong')).toHaveText(examFee);
-
-  const submission = {
-    source: 'final', sourceHeatApplicationId: fixture.heatApplicationId, sourceApplicationItemId: fixture.heatApplicationItemId,
-    applicant: { firstNameEn: fixture.firstName, lastNameEn: fixture.lastName, dateOfBirth: '2017-01-01', schoolName: 'Browser School', contactEmail: fixture.contactEmail, contactPhone: '0812345678' },
-    items: [{ roundId: fixture.roundId, gradeId: fixture.gradeId, format: 'paper', centerId: fixture.centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
-    slip: { fileName: 'payment.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
-    certificatePhoto: uploadedImage,
-  };
-  const submitted = await page.request.post('/api/applications/submit', { data: submission });
-  expect(submitted.status(), await submitted.text()).toBe(201);
-
-  const claim = await finalClaimState(fixture.heatApplicationId);
-  expect(claim).toHaveLength(1);
-  expect(claim[0].claimed_at).not.toBeNull();
-  expect(claim[0].owner_user_id).not.toBe(fixture.coordinatorId);
-
-  const replay = await page.request.post('/api/applications/submit', { data: submission });
-  expect([403, 409]).toContain(replay.status());
-
-  // Searching the same exam number again now shows claimed status with NO apply button
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  const claimedCard = page.locator('.pc-result-individual-card');
-  await expect(claimedCard).toContainText('ใช้สิทธิ์สมัครรอบ Final แล้ว');
-  await expect(claimedCard.getByRole('button', { name: 'สมัครสอบ Final' })).toHaveCount(0);
 });
 
 test('ineligible, not-open-yet, and closed result cards hide apply button and show clear reasons', async ({ page }) => {
@@ -142,174 +70,216 @@ test('guest Final submission is unavailable', async ({ page }) => {
   await page.goto('/results');
   await expect(page.getByRole('button', { name: 'สมัครต่อโดยไม่เข้าสู่ระบบ' })).toHaveCount(0);
   await page.goto('/apply/final');
-  await expect(page.getByRole('heading', { name: 'ยืนยันสิทธิ์สมัครรอบ Final' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบเพื่อเริ่มสมัคร' })).toBeVisible();
 });
 
-test('self applicant continues only with the Heat owner Google account and unauthorized account cannot open prefilled data', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-
-  // Owner logs in and searches on /results -> clicking "สมัครสอบ Final" opens prefilled form directly
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  const ownerCard = page.locator('.pc-result-individual-card');
-  const reloaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/catalog');
-  await ownerCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await reloaded;
-  await expect(page).toHaveURL(/\/apply\/final/);
-  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
-  await expect(page.locator('.final-source-banner')).toContainText(fixture.examNumber);
-
-  // Log out and sign in as a different user (coordinator) -> CANNOT open prefilled form or submit
-  await page.request.post('/api/auth/logout');
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=coordinator');
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  const strangerCard = page.locator('.pc-result-individual-card');
-  await strangerCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await expect(page).toHaveURL(/\/results/);
-  await expect(strangerCard.locator('.pc-card-verify-panel')).toBeVisible();
-  await expect(strangerCard.locator('.pc-card-verify-notice')).toContainText('ยังไม่พบสิทธิ์');
-  const otherChoices = await page.request.get('/api/applications/final-eligibility');
-  expect(JSON.stringify(await otherChoices.json())).not.toContain(fixture.heatApplicationId);
-
-  // Direct API submit from unauthorized account fails with 403
-  const forgedSubmit = await page.request.post('/api/applications/submit', {
-    data: {
-      source: 'final', sourceHeatApplicationId: fixture.heatApplicationId, sourceApplicationItemId: fixture.heatApplicationItemId,
-      applicant: { firstNameEn: fixture.firstName, lastNameEn: fixture.lastName, dateOfBirth: '2017-01-01', schoolName: 'Browser School', contactEmail: fixture.contactEmail, contactPhone: '0812345678' },
-      items: [{ roundId: fixture.roundId, gradeId: fixture.gradeId, format: 'paper', centerId: fixture.centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
-      slip: { fileName: 'payment.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
-      certificatePhoto: uploadedImage,
-    },
-  });
-  expect(forgedSubmit.status()).toBe(403);
+import { publishedFinal, lookup, confirmFinal } from './final-entry.js';
+test('central entry checks the published number and clears it on back',async({page})=>{
+  const f=await publishedFinal();
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await lookup(page,f,f.examNo,'Wrong Name');
+  await expect(page.locator('.final-entry')).toContainText('ตรวจสอบเลข');
+  await expect(page.locator('.final-entry')).not.toContainText(f.name);
+  await lookup(page,f,f.examNumber);
+  await expect(page.locator('.final-entry')).toContainText('ตรวจสอบเลข');
+  await expect(page.locator('.final-entry')).not.toContainText(f.name);
+  await lookup(page,f);
+  await expect(page.locator('.final-entry')).toContainText(f.name);
+  await page.getByRole('button',{name:'ย้อนกลับ',exact:true}).click();
+  await expect(page.locator('.final-entry')).not.toContainText(f.name);
+  await expect(page.getByLabel('เลขประจำตัวสอบ HEAT')).toHaveValue('');
+  await expect(page.getByLabel('ชื่อและนามสกุลภาษาอังกฤษ')).toHaveValue('');
 });
 
-test('Final form allows choosing a new destination grade when original grade is unsupported and keeps Heat grade unchanged', async ({ page }) => {
-  // Original Heat grade is PRIMARY 1, while destination Final round ONLY supports PRIMARY 2 & PRIMARY 3
-  const fixture = await createSchoolFinalFixture({ finalGrades: ['PRIMARY 2', 'PRIMARY 3'] });
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await expect(page).toHaveURL(/\/apply\/final/);
-
-  await fillApplicationContactDetails(page);
-  await nextApplicationStep(page);
-  const selectedFinal = page.locator('.competition-card-selected');
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('PRIMARY 1');
-  await expect(selectedFinal.locator('.final-original-grade-box')).toContainText('ไม่อยู่ในตัวเลือก');
-
-  const gradeSelect = selectedFinal.getByLabel('ระดับชั้นที่ใช้สมัครรอบนี้');
-  // Because PRIMARY 1 is not supported by destination round, default must be empty so applicant chooses explicitly
-  await expect(gradeSelect).toHaveValue('');
-  await expect(gradeSelect).not.toContainText('PRIMARY 1');
-  await expect(gradeSelect).toContainText('PRIMARY 2');
-  await expect(gradeSelect).toContainText('PRIMARY 3');
-  await gradeSelect.selectOption('PRIMARY 2');
-
-  await selectedFinal.getByRole('radio', { name: /Full Student/ }).check();
-  await nextApplicationStep(page);
-  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB', { exact: true }).selectOption('M');
-  await page.getByLabel('รูปสำหรับเกียรติบัตร', { exact: true }).setInputFiles({ name: 'certificate.png', mimeType: 'image/png', buffer: png });
-  await page.getByLabel('แนบหลักฐานการชำระเงิน', { exact: true }).setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: png });
-  await page.locator('.confirm-check input').first().check();
-  await page.getByRole('button', { name: 'ส่งใบสมัคร', exact: true }).click();
-
-  await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร', exact: true })).toBeVisible();
-  await expect(page.locator('.detail-competition-list')).toContainText('PRIMARY 2');
-
-  // Verify in PostgreSQL: new Final item has PRIMARY 2, while original Heat item remains PRIMARY 1
-  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await db.connect();
-  try {
-    const newAppId = new URL(page.url()).pathname.split('/').at(-1);
-    const finalRow = (await db.query('SELECT g.label FROM application_items ai JOIN grade_catalog g ON g.id=ai.grade_id WHERE ai.application_id=$1', [newAppId])).rows[0];
-    const heatRow = (await db.query('SELECT g.label FROM application_items ai JOIN grade_catalog g ON g.id=ai.grade_id WHERE ai.application_id=$1', [fixture.heatApplicationId])).rows[0];
-    expect(finalRow.label).toBe('PRIMARY 2');
-    expect(heatRow.label).toBe('PRIMARY 1');
-  } finally {
-    await db.end();
+test('editable names only and individual draft isolated per child',async({page})=>{
+  const a=await publishedFinal({middleName:'May Ann'});
+  const b=await publishedFinal();
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  for(const f of [a,b]) {
+    await confirmFinal(page,f);
+    await expect(page.getByLabel('English First Name')).toHaveValue(f===a?a.firstName+' May Ann':b.firstName);
+    await expect(page.getByLabel('English Last Name')).toHaveValue('Student');
+    await expect(page.locator('input[name=source]')).toHaveCount(0);
+    await expect(page.getByLabel('Email / อีเมล')).toHaveValue('');
+    await expect(page.getByLabel('Phone Number / หมายเลขโทรศัพท์')).toHaveValue('');
+    await page.getByLabel('English First Name').fill('Updated');
+    await page.getByLabel('Phone Number / หมายเลขโทรศัพท์').fill('0811112222');
+    await page.goto('/apply/final');
   }
 });
 
-test('concurrent school claims create one Final application', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  const verified = await page.request.post('/api/public/final-eligibility/verify', { data: { candidateName: fixture.name, finalRoundId: fixture.roundId, phoneLast4: '5678', sourceApplicationItemId: fixture.heatApplicationItemId } });
-  expect(verified.status(), await verified.text()).toBe(200);
-  await page.goto('/api/auth/google/start?flow=final&returnTo=/final/confirm&testPersona=candidate');
-  await expect(page).toHaveURL(/\/results$/);
-  await expect(page.locator('.pc-results-verified-banner')).toContainText(fixture.name);
-  const submission = {
-    source: 'final', sourceHeatApplicationId: fixture.heatApplicationId, sourceApplicationItemId: fixture.heatApplicationItemId,
-    applicant: { firstNameEn: fixture.firstName, lastNameEn: fixture.lastName, dateOfBirth: '2017-01-01', schoolName: 'Browser School', contactEmail: fixture.contactEmail, contactPhone: '0812345678' },
-    items: [{ roundId: fixture.roundId, gradeId: fixture.gradeId, format: 'paper', centerId: fixture.centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
-    slip: { fileName: 'payment.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
-    certificatePhoto: uploadedImage,
-  };
-  const responses = await Promise.all([page.request.post('/api/applications/submit', { data: submission }), page.request.post('/api/applications/submit', { data: submission })]);
-  const statuses = responses.map((response) => response.status()).sort();
-  expect(statuses[0]).toBe(201);
-  expect([403, 409]).toContain(statuses[1]);
-  expect(await finalClaimState(fixture.heatApplicationId)).toHaveLength(1);
+test('email, OAuth cancellation, forwarded links and old query parameters never skip selection',async({page})=>{
+  const f=await publishedFinal();
+  await page.goto('/apply/final?next=private&target=hidden&item=secret&invite=old#test');
+  await expect(page).toHaveURL(/\/apply\/final$/);
+  expect((await page.request.get('/api/auth/google/callback?error=access_denied')).status()).toBe(400);
+  await page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google',exact:true}).last().click();
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await lookup(page,f);
+  await expect(page.locator('.final-entry')).toContainText(f.name);
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=coordinator');
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await lookup(page,f);
+  await expect(page.locator('.final-entry')).toContainText('ตรวจสอบเลข');
+  await expect(page.locator('.final-entry')).not.toContainText(f.name);
 });
 
-test('OAuth cancellation allows verification retry', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  const card = page.locator('.pc-result-individual-card');
-  await card.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  const panel = card.locator('.pc-card-verify-panel');
-  await panel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
-  await panel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
-  await panel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
-  await expect(panel.getByText('ยืนยันหมายเลขโทรศัพท์แล้ว')).toBeVisible();
-
-  const cancelled = await page.request.get('/api/auth/google/callback?error=access_denied');
-  expect(cancelled.status()).toBe(400);
-
-  await page.reload();
-  const retryCard = page.locator('.pc-result-individual-card');
-  await retryCard.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  const retryPanel = retryCard.locator('.pc-card-verify-panel');
-  await retryPanel.getByRole('tab', { name: 'สมัครแบบกลุ่ม' }).click();
-  await retryPanel.getByLabel('เลข 4 ตัวท้ายของหมายเลขโทรศัพท์').fill('5678');
-  await retryPanel.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
-  await retryPanel.getByRole('button', { name: 'เข้าสู่ระบบ Google แล้วสมัคร' }).click();
-  await expect(page).toHaveURL(/\/apply\/final/);
-  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
+test('concurrent requests require a verified version and commit one payment',async({page})=>{
+  const f=await publishedFinal({finalGrades:['PRIMARY 2']});
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  await confirmFinal(page,f);
+  await fillApplicationStudent(page,'Updated','Student');
+  await nextApplicationStep(page);
+  await expect(page.locator('.competition-grade select')).toHaveValue('');
+  await page.locator('.competition-grade select').selectOption('PRIMARY 2');
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL});
+  await db.connect();
+  try {
+    const gradeId=(await db.query("SELECT id FROM grade_catalog WHERE label='PRIMARY 2'")).rows[0].id;
+    const data={
+      source:'final',sourceResultRightId:f.right,sourceIdentity:{examNo:f.examNo,candidateName:f.name},sourceResultVersionId:f.version,
+      applicant:{firstNameEn:'Updated',lastNameEn:'Student',dateOfBirth:'2017-01-01',schoolName:'Browser School',contactEmail:'student@example.test',contactPhone:'0812345678'},
+      items:[{roundId:f.roundId,gradeId,format:'paper',packageCode:'onsite_ceremony',shirtSize:'M',guests:[]}],
+    };
+    const files=async()=>({
+      slip:await registrationFile(page.request,'slip',png),
+      certificatePhoto:await registrationFile(page.request,'photo',png),
+    });
+    const send=uploads=>page.request.post('/api/applications/submit',{
+      data:{...data,...uploads},headers:{'Idempotency-Key':randomUUID()},
+    });
+    await db.query('UPDATE exam_rounds SET final_manually_closed=true WHERE id=$1',[f.roundId]);
+    const closed=await send(await files());
+    expect(closed.status()).toBe(400);
+    expect(await closed.text()).toContain('Exam round is closed');
+    await db.query('UPDATE exam_rounds SET final_manually_closed=false WHERE id=$1',[f.roundId]);
+    const uploads=await Promise.all([files(),files()]);
+    const results=await Promise.all(uploads.map(send));
+    expect(results.map(r=>r.status()).sort()).toEqual([201,409]);
+    expect((await db.query('SELECT 1 FROM payments p JOIN application_items i ON p.application_id=i.application_id WHERE i.source_result_right_id=$1',[f.right])).rowCount).toBe(1);
+    expect((await db.query('SELECT name FROM result_entries WHERE version_id=$1',[f.version])).rows[0].name).toBe(f.name);
+    expect((await db.query('SELECT grade_id FROM application_items WHERE id=$1',[f.heatApplicationItemId])).rows[0].grade_id).toBe(f.gradeId);
+  } finally { await db.end(); }
 });
 
-test('email invitation preserves its item after Google login and verifies the selected school member', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
-  const path = '/apply/final?' + new URLSearchParams({ next: fixture.heatApplicationItemId, target: fixture.roundId });
-  await page.goto(path);
-  const login = page.getByRole('button', {name:'เข้าสู่ระบบด้วย Google'}).last();
-  await expect(login).toBeVisible();
-  await page.route('**/api/auth/google/start?*', async route => {
-    const url = new URL(route.request().url());
-    expect(url.searchParams.get('returnTo')).toBe(path);
-    url.searchParams.set('testPersona', 'candidate');
-    await route.continue({url:url.href});
+test('admin confirms a published result before issuing a scoped late link',async({page,browser})=>{
+  const f=await publishedFinal({finalManuallyClosed:true});
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
+  await page.getByRole('button',{name:'BBB · 2026'}).click();
+  await page.locator('#admin-exam-'+f.roundId).getByRole('button',{name:'สร้างลิงก์สมัครชั่วคราว'}).click();
+  const dialog=page.getByRole('dialog',{name:'สร้างลิงก์สมัครชั่วคราว'});
+  const create=dialog.getByRole('button',{name:'ยืนยันและสร้างลิงก์เฉพาะผู้สมัคร'});
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel(/เลขประจำตัวสอบ HEAT/).fill(f.examNo);
+  await dialog.getByRole('button',{name:'ตรวจสอบผลสอบ'}).click();
+  for(const value of [f.name,f.award,'PRIMARY 1','BBB','HEAT','2026']) await expect(dialog).toContainText(value);
+  await create.click();
+  const url=await dialog.getByLabel('ลิงก์สมัครชั่วคราวที่สร้าง').inputValue();
+  const parent=await browser.newPage({viewport:{width:375,height:820}});
+  await parent.goto(url);
+  await parent.getByRole('button',{name:'เข้าสู่ระบบด้วย Google',exact:true}).last().click();
+  await expect(parent.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await expect(parent.locator('.final-entry option')).toHaveCount(2);
+  await confirmFinal(parent,f);
+  await expect(parent.getByLabel('English First Name')).toHaveValue(f.firstName);
+  await parent.close();
+});
+
+test('mobile round switch ignores late responses and account switch clears verification',async({page})=>{
+  await page.setViewportSize({width:320,height:800});
+  const a=await publishedFinal(), b=await publishedFinal({special:true});
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  let release;
+  const pause=new Promise(resolve=>{release=resolve;});
+  await page.route('**/final-eligibility/lookup',async route=>{
+    const response=await route.fetch();
+    await pause;
+    await route.fulfill({response});
+  },{times:1});
+  await lookup(page,a);
+  await page.getByLabel('เลือกรายการสอบ',{exact:true}).selectOption(b.roundId);
+  release();
+  await expect(page.getByLabel('เลขประจำตัวสอบ FINAL')).toHaveValue('');
+  await lookup(page,b);
+  await expect(page.locator('.final-entry')).toContainText(b.name);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.request.get('/api/auth/google/start?returnTo=/&testPersona=coordinator');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await expect(page.locator('.final-entry')).not.toContainText(b.name);
+});
+
+test('no open final rounds leaves HEAT available and direct links show a closed state',async({page})=>{
+  await page.route('**/api/catalog',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    data.exams=data.exams.filter(item=>item.roundType==='HEAT');
+    await route.fulfill({response,json:data});
   });
-  await login.click();
-  await page.getByLabel('ชื่อ-นามสกุลภาษาอังกฤษ').fill(fixture.name);
-  await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
-  await page.getByRole('button',{name:'ยืนยันและเปิดใบสมัคร'}).click();
-  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
-  await expect(page.locator('.final-source-banner')).toContainText(fixture.examNumber);
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  await expect(page.locator('.final-entry')).toContainText('ไม่มีรายการสอบ');
+  await page.locator('.final-entry').getByRole('button',{name:'กลับหน้าแรก'}).click();
+  await expect(page.getByRole('button',{name:'เข้าสู่การสมัครสอบรอบ FINAL',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'เข้าสู่การสมัครสอบรอบ HEAT',exact:true})).toBeEnabled();
 });
 
-test('individual invitation requires its owner, including after a forwarded link', async ({page}) => {
-  const fixture = await createSchoolFinalFixture();
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-  const path = '/apply/final?' + new URLSearchParams({ next:fixture.heatApplicationItemId, target:fixture.roundId });
-  await page.goto(path);
-  await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
-  await page.request.post('/api/auth/logout');
-  await page.goto('/api/auth/google/start?returnTo=' + encodeURIComponent(path) + '&testPersona=coordinator');
-  await expect(page.getByRole('status').filter({hasText:'ยังไม่สามารถสมัคร'})).toBeVisible();
-  await expect(page.getByLabel('English First Name')).toHaveCount(0);
+test('Participation shows the verified result with only a back button for FINAL and FINAL X',async({page})=>{
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL});
+  await db.connect();
+  try {
+    for (const special of [false,true]) {
+      const f=await publishedFinal({special,bound:false});
+      await db.query("UPDATE result_entries SET award='PARTICIPATION',eligible_for_next=false WHERE version_id=$1",[f.version]);
+      await page.setViewportSize({width:special?320:1280,height:850});
+      await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+      await lookup(page,f);
+      const card=page.locator('.final-entry');
+      await expect(card.locator('.pc-result-award-value')).toHaveText('PARTICIPATION');
+      await expect(card).toContainText(f.name);
+      await expect(card).toContainText(f.examNo);
+      await expect(card).not.toContainText('ไม่เข้าเกณฑ์');
+      await expect(card.getByRole('button')).toHaveCount(1);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
+      await card.getByRole('button',{name:'ย้อนกลับ'}).click();
+      await expect(card).not.toContainText(f.name);
+      await expect(card.getByLabel('ชื่อและนามสกุลภาษาอังกฤษ')).toHaveValue('');
+    }
+  } finally { await db.end(); }
+});
+
+test('FINAL award gradients match medal ranks and keep label and award legible', async ({page}) => {
+  const f=await publishedFinal();
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  const gradients=new Set();
+  for (const [rank,medal,tone] of [['1ST','GOLD','gold'],['2ND','SILVER','silver'],['3RD','BRONZE','bronze']]) {
+    for (const name of [rank,medal]) {
+      await page.setViewportSize({width:name===rank?320:1280,height:820});
+      await page.route('**/final-eligibility/lookup',async route=>{
+        const response=await route.fetch();
+        await route.fulfill({response,json:{...await response.json(),award:name+' AWARD'}});
+      },{times:1});
+      await lookup(page,f);
+      const box=page.locator('.final-entry .pc-result-award-box.is-'+tone);
+      await expect(box.locator('.pc-result-award-value')).toHaveText(name+' AWARD');
+      const {gradient,contrast}=await box.evaluate(el=>{
+        const gradient=getComputedStyle(el).backgroundImage;
+        function luminance(rgb) {
+          const [r,g,b]=rgb.match(/\d+/g).map(n=>n/255).map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4);
+          return 0.2126*r+0.7152*g+0.0722*b;
+        }
+        const stops=gradient.match(/rgb\([^)]+\)/g).map(luminance);
+        const contrast=[...el.querySelectorAll('.pc-result-award-round,.pc-result-award-value')].flatMap(node=>{
+          const fg=luminance(getComputedStyle(node).color);
+          return stops.map(bg=>(Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05));
+        });
+        return {gradient,contrast:Math.min(...contrast)};
+      });
+      expect(contrast).toBeGreaterThanOrEqual(4.5);
+      if (name===rank) expect(gradients.has(gradient)).toBe(false);
+      else expect(gradient).toBe([...gradients].at(-1));
+      gradients.add(gradient);
+      await page.locator('.final-entry').getByRole('button',{name:'ย้อนกลับ'}).click();
+    }
+  }
 });

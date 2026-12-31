@@ -1,3 +1,4 @@
+import { lookup } from './final-entry.js';
 import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -166,30 +167,28 @@ test('Exam-day grade change keeps HEAT app untouched, walk-in claims FINAL once 
     await strangerPage.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/results')}&testPersona=coordinator`);
     await strangerPage.goto(`/results?candidateNo=00599&examRoundId=${encodeURIComponent(heatId)}`);
     await expect(strangerPage.locator('.pc-result-individual-card')).toContainText('Nong Changed');
-    await strangerPage.locator('.pc-result-individual-card').getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-    await expect(strangerPage.locator('.pc-card-verify-panel')).toContainText(/ยังไม่ได้ผูก|ยังไม่พบสิทธิ์/);
-
-    // 3) Verified owner (candidate) opens 00599 -> clicks 'สมัครสอบ Final' -> sees exam-day PRIMARY 5!
-    await candPage.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/results')}&testPersona=candidate`);
+    await expect(strangerPage.locator('.pc-result-individual-card').getByRole('button',{name:/สมัครสอบ/})).toHaveCount(0);
+    await strangerPage.goto('/apply/final?right=old&round=old');
+    await expect(strangerPage).toHaveURL(/\/apply\/final$/);
+    await lookup(strangerPage,{roundId:finalId,examNo:'00599',name:'Nong Changed'});
+    await expect(strangerPage.locator('.final-entry')).toContainText('ตรวจสอบเลข');
+    await expect(strangerPage.locator('.final-entry')).not.toContainText('Nong Changed');
+    await candPage.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
     await candPage.goto(`/results?candidateNo=00599&examRoundId=${encodeURIComponent(heatId)}`);
     await expect(candPage.locator('.pc-result-individual-card')).toContainText('PRIMARY 5');
     await expect(candPage.locator('.pc-result-individual-card')).toContainText('GOLD');
-    await candPage.locator('.pc-result-individual-card').getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-    await expect(candPage).toHaveURL(/\/apply\/final\?right=/);
-    await expect(candPage.locator('.final-source-banner')).toContainText('00599');
-    await expect(candPage.getByLabel('English First Name')).toHaveValue('Nong');
-
-    // Verify walk-in 00600 also opens /apply/final?right=... without any prior HEAT application!
-    await candPage.goto(`/results?candidateNo=00600&examRoundId=${encodeURIComponent(heatId)}`);
-    await candPage.locator('.pc-result-individual-card').getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-    await expect(candPage).toHaveURL(/\/apply\/final\?right=/);
-    await expect(candPage.locator('.final-source-banner')).toContainText('00600');
-    await expect(candPage.getByLabel('English First Name')).toHaveValue('Walkin');
-
-    // 4) BBB FINAL shows 'สมัครสอบ Final X', while BBB FINAL_X is terminal (no apply button!)
+    await expect(candPage.locator('.pc-result-individual-card').getByRole('button',{name:/สมัครสอบ/})).toHaveCount(0);
+    for(const [examNo,first] of [['00599','Nong'],['00600','Walkin']]){
+      await candPage.goto('/apply/final');
+      await lookup(candPage,{roundId:finalId,examNo,name:first==='Nong'?'Nong Changed':'Walkin Star'});
+      await candPage.getByRole('button',{name:'ยืนยันและสมัครสอบ'}).click();
+      await expect(candPage).toHaveURL(/\/apply\/final$/);
+      await expect(candPage.locator('.final-source-banner')).toContainText(examNo);
+      await expect(candPage.getByLabel('English First Name')).toHaveValue(first);
+    }
     await candPage.goto(`/results?candidateNo=00701&examRoundId=${encodeURIComponent(bbbFinalId)}`);
-    await expect(candPage.locator('.pc-result-individual-card').getByRole('button', { name: 'สมัครสอบ Final X', exact: true })).toBeVisible();
-
+    await expect(candPage.locator('.pc-result-individual-card')).toContainText('Bbb Finalist');
+    await expect(candPage.locator('.pc-result-individual-card').getByRole('button',{name:/สมัครสอบ/})).toHaveCount(0);
     await candPage.goto(`/results?candidateNo=00801&examRoundId=${encodeURIComponent(bbbFinalXId)}`);
     await expect(candPage.locator('.pc-result-individual-card')).toContainText('Bbb FinalX');
     await expect(candPage.locator('.pc-result-individual-card').getByRole('button', { name: /สมัครสอบ/ })).toHaveCount(0);

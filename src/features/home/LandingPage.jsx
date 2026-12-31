@@ -1,3 +1,4 @@
+import { getRegistrationOptions } from './registrationOptions.js';
 import { ExamRounds, HomeHelpCard, HomeHero, Journey } from "./HomeSections.jsx";
 
 export function LandingPage({
@@ -5,7 +6,9 @@ export function LandingPage({
   onStartApplication,
   resultPublished,
   examCatalog = [],
+  finalYears = null,
   competitionCatalog = [],
+  catalogError,
   catalogLoaded = true,
   today,
 }) {
@@ -21,6 +24,8 @@ export function LandingPage({
   return (
     <>
       <HomeHero
+        options={getRegistrationOptions(catalogLoaded && !catalogError ? examCatalog : [], finalYears)}
+        catalogError={catalogError}
         featuredExam={featuredExam}
         featuredCompetition={featuredCompetition}
         catalogLoaded={catalogLoaded}

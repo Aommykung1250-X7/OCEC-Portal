@@ -63,7 +63,18 @@ export function CatalogOptions({
     ...(examCatalog || []).map((exam) => formatGregorianCompetitionYear(exam.year)),
     ...resultYears,
     ...statusYears,
+    ...(publicVisibility?.finalYears || []),
   ].map((year) => formatGregorianCompetitionYear(year)).filter(Boolean))].sort(compareCompetitionYearsDescending);
+
+  const yearGroups = [
+    { field: "resultsYears", years: resultYears, label: "แสดงผลสอบปี", title: "หน้าตรวจผลสอบ (/results)",
+      hint: "ควบคุมรายการสอบใน dropdown และผลการค้นหาบนหน้าผลสอบสาธารณะ" },
+    { field: "statusYears", years: statusYears, label: "แสดงสถานะและแก้ไขใบสมัครปี", title: "หน้าตรวจสอบสถานะ (/status) และแก้ไขใบสมัคร (/edit)",
+      hint: "ควบคุมใบสมัครที่ค้นหาได้บนหน้าตรวจสอบสถานะและการค้นหาเพื่อแก้ไขใบสมัคร" },
+    { field: "finalYears", years: publicVisibility?.finalYears ?? availableYearOptions, label: "แสดงรายการสมัคร FINAL ปี",
+      title: "หน้าสมัคร FINAL และ FINAL X (/apply/final)",
+      hint: "แสดงเฉพาะรอบที่เปิดรับในปีที่เลือก หากไม่เลือกปีใด ปุ่มสมัคร FINAL บนหน้าแรกจะปิด ลิงก์พิเศษยังใช้ได้ตามเงื่อนไขเดิม" },
+  ];
 
   function toggleVisibilityYear(field, year) {
     if (typeof onUpdatePublicVisibility !== "function") return;
@@ -75,14 +86,15 @@ export function CatalogOptions({
         statusConfigured: false,
         availableYears: availableYearOptions,
       };
-      const existing = Array.isArray(base[field]) ? base[field] : [];
+      const existing = base[field] ?? (field === "finalYears" ? availableYearOptions : []);
       const next = existing.includes(year)
         ? existing.filter((item) => item !== year)
         : [...existing, year].sort(compareCompetitionYearsDescending);
       return {
         ...base,
         [field]: next,
-        ...(field === "resultsYears" ? { resultsConfigured: true } : { statusConfigured: true }),
+        ...(field === "resultsYears" && { resultsConfigured: true }),
+        ...(field === "statusYears" && { statusConfigured: true }),
       };
     });
   }
@@ -311,73 +323,50 @@ export function CatalogOptions({
             <div>
               <h3 id="public-year-visibility-heading" className="m-0 text-sm font-bold text-[#0f1b44]">ปีการศึกษาที่แสดงบนหน้าสาธารณะ</h3>
               <p className="m-0 mt-0.5 text-xs leading-relaxed text-[#64748b]">
-                กำหนดปีการศึกษาที่เปิดให้ค้นหาได้ในหน้าผลสอบและหน้าตรวจสอบสถานะ โดยไม่ลบข้อมูลปีเก่าออกจากฐานข้อมูล
+                เลือกปีการศึกษาแยกตามหน้าได้โดยไม่ลบข้อมูลปีเก่า
               </p>
             </div>
 
             {availableYearOptions.length ? (
               <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
-                <fieldset className="m-0 grid min-w-0 content-start gap-2.5 rounded-[11px] border border-[#e2e8f4] bg-white p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <legend className="p-0 text-xs font-bold text-[#0f1b44]">หน้าตรวจผลสอบ (/results)</legend>
-                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${resultYears.length ? "bg-[#eef3fc] text-[#1d39a8]" : "bg-amber-50 text-amber-800"}`}>
-                      {summarizeSelectedYears(resultYears)}
-                    </span>
-                  </div>
-                  <p className="m-0 text-[11px] text-[#64748b]">ควบคุมรายการสอบใน dropdown และผลการค้นหาบนหน้าผลสอบสาธารณะ</p>
-                  <div className="flex flex-wrap gap-2">
-                    {availableYearOptions.map((year) => {
-                      const checked = resultYears.includes(year);
-                      return (
-                        <label
-                          key={`results-${year}`}
-                          className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${checked ? "border-[#1d39a8] bg-[#eef3fc] text-[#1d39a8]" : "border-[#d7e0ee] bg-[#f8fafe] text-[#3d4f70] hover:border-[#b9c8e3]"}`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4 accent-[#1d39a8]"
-                            checked={checked}
-                            disabled={backendEnabled && !publicVisibility}
-                            aria-label={`แสดงผลสอบปี ${year}`}
-                            onChange={() => toggleVisibilityYear("resultsYears", year)}
-                          />
-                          <span>{year}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-
-                <fieldset className="m-0 grid min-w-0 content-start gap-2.5 rounded-[11px] border border-[#e2e8f4] bg-white p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <legend className="p-0 text-xs font-bold text-[#0f1b44]">หน้าตรวจสอบสถานะ (/status) และแก้ไขใบสมัคร (/edit)</legend>
-                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusYears.length ? "bg-[#eef3fc] text-[#1d39a8]" : "bg-amber-50 text-amber-800"}`}>
-                      {summarizeSelectedYears(statusYears)}
-                    </span>
-                  </div>
-                  <p className="m-0 text-[11px] text-[#64748b]">ควบคุมใบสมัครที่ค้นหาได้บนหน้าตรวจสอบสถานะและการค้นหาเพื่อแก้ไขใบสมัคร</p>
-                  <div className="flex flex-wrap gap-2">
-                    {availableYearOptions.map((year) => {
-                      const checked = statusYears.includes(year);
-                      return (
-                        <label
-                          key={`status-${year}`}
-                          className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${checked ? "border-[#1d39a8] bg-[#eef3fc] text-[#1d39a8]" : "border-[#d7e0ee] bg-[#f8fafe] text-[#3d4f70] hover:border-[#b9c8e3]"}`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4 accent-[#1d39a8]"
-                            checked={checked}
-                            disabled={backendEnabled && !publicVisibility}
-                            aria-label={`แสดงสถานะและแก้ไขใบสมัครปี ${year}`}
-                            onChange={() => toggleVisibilityYear("statusYears", year)}
-                          />
-                          <span>{year}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
+                {yearGroups.map(({ field, years, title, hint, label }) => (
+                  <fieldset key={field} className="m-0 grid min-w-0 content-start gap-2.5 rounded-[11px] border border-[#e2e8f4] bg-white p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <legend className="p-0 text-xs font-bold text-[#0f1b44]">{title}</legend>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${years.length ? "bg-[#eef3fc] text-[#1d39a8]" : "bg-amber-50 text-amber-800"}`}>
+                        {field === "finalYears" && publicVisibility?.finalYears == null ? "ทุกปีอัตโนมัติ" : summarizeSelectedYears(years)}
+                      </span>
+                    </div>
+                    <p className="m-0 text-[11px] text-[#64748b]">{hint}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {availableYearOptions.map((year) => {
+                        const checked = years.includes(year);
+                        return (
+                          <label
+                            key={year}
+                            className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${checked ? "border-[#1d39a8] bg-[#eef3fc] text-[#1d39a8]" : "border-[#d7e0ee] bg-[#f8fafe] text-[#3d4f70] hover:border-[#b9c8e3]"}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 accent-[#1d39a8]"
+                              checked={checked}
+                              disabled={backendEnabled && !publicVisibility}
+                              aria-label={`${label} ${year}`}
+                              onChange={() => toggleVisibilityYear(field, year)}
+                            />
+                            <span>{year}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {field === "finalYears" && publicVisibility?.finalYears != null && (
+                      <button type="button" className="justify-self-start text-xs font-semibold text-[#1d39a8] underline"
+                        onClick={() => onUpdatePublicVisibility(current => ({ ...current, finalYears: null }))}>
+                        กลับไปแสดงทุกปีอัตโนมัติ
+                      </button>
+                    )}
+                  </fieldset>
+                ))}
               </div>
             ) : (
               <p className="m-0 rounded-lg border border-dashed border-[#d7dce6] bg-white p-3 text-xs text-[#64748b]">ยังไม่มีปีการศึกษาในระบบ</p>
@@ -388,7 +377,7 @@ export function CatalogOptions({
               <span>
                 หน้า “ใบสมัครของฉัน” ของผู้เข้าสู่ระบบและรายงานฝั่งแอดมินยังคงดูข้อมูลได้ครบทุกปีตามเดิม
                 {publicVisibility && (!publicVisibility.resultsConfigured || !publicVisibility.statusConfigured)
-                  ? " · หากยังไม่เคยบันทึก ระบบจะเริ่มจากปีล่าสุดที่มีข้อมูลให้อัตโนมัติ"
+                  ? " · หน้าผลสอบและสถานะเริ่มจากปีล่าสุดที่มีข้อมูล"
                   : ""}
                 {" · ระบบบันทึกอัตโนมัติ"}
               </span>

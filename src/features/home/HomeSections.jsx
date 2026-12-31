@@ -24,7 +24,7 @@ const logos = import.meta.glob("./exam-logos/*.png", { eager: true, import: "def
 const shortcuts = [
   ["applications", "ใบสมัครของฉัน", "ดูใบสมัครและความคืบหน้า"],
   ["check-status", "ตรวจสอบสถานะ", "ค้นหาได้โดยไม่ต้องเข้าสู่ระบบ"],
-  ["results", "ผลสอบ", "ดูผลและสิทธิ์สมัครรอบถัดไป"],
+  ["results", "ผลสอบ", "ตรวจสอบผลและรางวัล"],
 ];
 
 function Arrow({ forward = false }) {
@@ -82,7 +82,7 @@ function FeaturedRound({ exam, competition, onStartApplication, navigate }) {
   );
 }
 
-export function HomeHero({ featuredExam, featuredCompetition, catalogLoaded = true, navigate, onStartApplication, onLookup }) {
+export function HomeHero({ options, catalogError, featuredExam, featuredCompetition, catalogLoaded = true, navigate, onStartApplication, onLookup }) {
   const year = formatGregorianCompetitionYear(featuredExam?.year) || getBangkokTodayISO().slice(0, 4);
   return (
     <>
@@ -102,8 +102,11 @@ export function HomeHero({ featuredExam, featuredCompetition, catalogLoaded = tr
             </p>
             <h1 id="homepage-title">ก้าวแรกของคุณ<br /><span>สู่เวทีนานาชาติ</span></h1>
             <p className="hero__lead">สมัครสอบ ติดตามสถานะ และดูผลสอบ<span>ของ OCEC TH</span><br />สำหรับนักเรียน ผู้ปกครอง และโรงเรียน</p>
-            <div className="btn-row">
-              <button type="button" className="btn btn--primary" onClick={onStartApplication}>เข้าสู่การสมัครสอบ <Arrow forward /></button>
+            <div className="btn-row registration-actions">
+              <button type="button" className="btn btn--primary" disabled={!options.heat.length} onClick={onStartApplication}>เข้าสู่การสมัครสอบรอบ HEAT <Arrow forward /></button>
+              <button type="button" className="btn btn--primary" disabled={!options.final.length} onClick={() => navigate("apply-final")}>เข้าสู่การสมัครสอบรอบ FINAL <Arrow forward /></button>
+              <span role="status">{catalogError ? <>โหลดรายการสอบไม่สำเร็จ <button type="button" onClick={() => window.location.reload()}>ลองใหม่</button></>
+                : !catalogLoaded ? "กำลังตรวจสอบรอบสอบ…" : [!options.heat.length && "HEAT", !options.final.length && "FINAL"].filter(Boolean).join(" และ ").replace(/(.+)/, "$1 ยังไม่เปิดรับสมัคร")}</span>
               <button type="button" className="btn btn--secondary" onClick={onLookup} aria-label="ตรวจสอบสถานะใบสมัคร">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
                 ตรวจสอบสถานะ
@@ -160,14 +163,14 @@ function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
           <strong className="home-round-registration-dates">{registrationDates}</strong>
         </p>
       ) : null}
-      {isOpen ? (
+      {isOpen && !isFinal ? (
         <div className="home-round-foot">
           <button
             className="home-button home-button-primary home-round-cta"
             type="button"
-            onClick={isFinal ? () => navigate("results") : onStartApplication}
+            onClick={onStartApplication}
           >
-            <span>{isFinal ? "ยืนยันสิทธิ์และสมัคร" : "สมัครสอบทันที"}</span>
+            <span>สมัครสอบทันที</span>
             <span aria-hidden="true">→</span>
           </button>
         </div>
@@ -351,16 +354,6 @@ export function ExamRounds({
           </div>
         )}
 
-        {resultPublished ? (
-          <button className="home-final-link" type="button" onClick={() => navigate("results")}>
-            <span className="home-final-link-icon"><Icon name="award" size={20} /></span>
-            <span className="home-final-link-copy">
-              <strong>ตรวจสอบสิทธิ์สมัครรอบ Final / Final X</strong>
-              <small>สำหรับผู้ผ่านรอบ Heat หรือผู้ได้รับเหรียญตามเกณฑ์ของรายการ</small>
-            </span>
-            <span className="home-final-link-arrow" aria-hidden="true">→</span>
-          </button>
-        ) : null}
       </div>
     </section>
   );
@@ -369,7 +362,7 @@ export function ExamRounds({
 const steps = [
   ["เลือกรายการสอบ", "เข้าสู่ระบบ แล้วเลือกสมัครรายบุคคลหรือแบบกลุ่ม"],
   ["กรอกข้อมูลและชำระเงิน", "แนบหลักฐานการโอน ตรวจสอบข้อมูล แล้วส่งใบสมัคร"],
-  ["ติดตามสถานะและดูผลสอบ", "เมื่อผ่านเกณฑ์แล้ว ยืนยันสิทธิ์สมัครรอบ Final ได้ที่หน้าผลสอบ"],
+  ["ติดตามสถานะและดูผลสอบ", "ตรวจผลสอบด้วยเลขประจำตัวสอบ และสมัคร FINAL จากหน้าแรก"],
 ];
 
 export function Journey() {

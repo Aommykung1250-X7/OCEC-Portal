@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -117,10 +118,12 @@ if (!databaseUrl) {
       items: [{ roundId, gradeId, format: 'paper', centerId }], pastPaperIds: [],
     });
     await assert.rejects(createIndividualDraft(candidate(secondRoundId), verifiedUserId, token), { statusCode: 403 });
-    const draft = await createIndividualDraft(candidate(firstRoundId), verifiedUserId, token);
+    await assert.rejects(createIndividualDraft(candidate(firstRoundId), verifiedUserId, token),{statusCode:403});
+    const draft = await createIndividualDraft({...candidate(firstRoundId),sourceHeatApplicationId:undefined,
+      ...await publishedRight(getPool(),firstRoundId,verifiedUserId)},verifiedUserId);
     const owners = await getPool().query('SELECT owner_user_id,source_heat_application_id FROM applications WHERE id=$1', [draft.id]);
     assert.equal(owners.rows[0].owner_user_id, verifiedUserId);
-    assert.equal(owners.rows[0].source_heat_application_id, heatApplicationId);
+    assert.equal(owners.rows[0].source_heat_application_id, null);
     assert.notEqual(owners.rows[0].owner_user_id, coordinatorId);
   });
 
@@ -250,11 +253,12 @@ if (!databaseUrl) {
       await installMockGoogleWorkspace();
 
       // 1) Parent submits Final for BOTH siblings in the same parent Google account (editing personal details & picking Final packages independently)
+      const aliceRight=await publishedRight(db,sharedFinalRoundId,parentId);
       const finalAlice = await submitIndividualApplication({
         applicant: { ...sibling1, firstNameTh: 'อลิซแก้ไข' },
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: heatSib1.id,
+        ...aliceRight,
         source: 'final',
         slip,
         certificatePhoto: photo,
@@ -263,7 +267,7 @@ if (!databaseUrl) {
         applicant: { ...sibling2, firstNameTh: 'บ็อบแก้ไข' },
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: heatSib2.id,
+        ...await publishedRight(db,sharedFinalRoundId,parentId),
         source: 'final',
         slip,
         certificatePhoto: photo,
@@ -276,7 +280,7 @@ if (!databaseUrl) {
         applicant: sibling1,
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: heatSib1.id,
+        ...aliceRight,
         source: 'final',
         slip,
         certificatePhoto: photo,
@@ -289,11 +293,17 @@ if (!databaseUrl) {
       const selfChoices = await listFinalEligibilityForUser(studentSelfId, selfToken);
       assert.equal(selfChoices.length, 1);
       assert.equal(selfChoices[0].applicant.firstNameEn, stuSelf.firstNameEn);
+      const proxyToken = await createFinalVerificationGrant({ candidateName: `${stuProxy.firstNameEn} Schooler`, finalRoundId: sharedFinalRoundId, phoneLast4: '4444' });
+      const proxyGrantId = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(proxyToken)])).rows[0].id;
+      await bindFinalGrantToUser(proxyGrantId, teacherId);
+      const proxyChoices = await listFinalEligibilityForUser(teacherId, proxyToken);
+      assert.equal(proxyChoices.length, 1);
+      assert.equal(proxyChoices[0].applicant.firstNameEn, stuProxy.firstNameEn);
       const selfFinal = await submitIndividualApplication({
         applicant: stuSelf,
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'S', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: schoolBatch.applicationIds[0],
+        ...await publishedRight(db,sharedFinalRoundId,studentSelfId,stuSelf.firstNameEn+" Schooler",schoolBatch.applicationIds[0]),
         source: 'final',
         slip,
         certificatePhoto: photo,
@@ -319,17 +329,12 @@ if (!databaseUrl) {
       assert.equal(heat.rows[0].school_name, stuSelf.schoolName);
 
       // 3) Teacher verifies & claims on behalf of Student 2 -> Final belongs to teacher's Google account, Heat stays with teacher
-      const proxyToken = await createFinalVerificationGrant({ candidateName: `${stuProxy.firstNameEn} Schooler`, finalRoundId: sharedFinalRoundId, phoneLast4: '4444' });
-      const proxyGrantId = (await db.query('SELECT id FROM final_verification_grants WHERE token_hash=$1', [finalGrantHash(proxyToken)])).rows[0].id;
-      await bindFinalGrantToUser(proxyGrantId, teacherId);
-      const proxyChoices = await listFinalEligibilityForUser(teacherId, proxyToken);
-      assert.equal(proxyChoices.length, 1);
-      assert.equal(proxyChoices[0].applicant.firstNameEn, stuProxy.firstNameEn);
+      const proxyRight=await publishedRight(db,sharedFinalRoundId,teacherId);
       const proxyFinal = await submitIndividualApplication({
         applicant: stuProxy,
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'L', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: schoolBatch.applicationIds[1],
+        ...proxyRight,
         source: 'final',
         slip,
         certificatePhoto: photo,
@@ -342,7 +347,7 @@ if (!databaseUrl) {
         applicant: stuProxy,
         items: [{ roundId: sharedFinalRoundId, gradeId, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'L', guests: [] }],
         pastPaperIds: [],
-        sourceHeatApplicationId: schoolBatch.applicationIds[1],
+        ...proxyRight,
         source: 'final',
         slip,
         certificatePhoto: photo,

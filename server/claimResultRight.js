@@ -1,3 +1,6 @@
+import { currentResultByNumber, matchesFinalIdentity } from './finalIdentity.js';
+import { isPublishedAwardEligible, nextExamRoundType } from '../shared/examProgression.js';
+import { normalizeAcademicYear } from './publicVisibility.js';
 import { canonicalGradeLabel, normalizeResultGrade } from '../shared/resultMatching.js';
 import { ensureResultRightsForOpenTargets } from './resultRights.js';
 
@@ -5,7 +8,7 @@ function fail(message, statusCode = 403, extra = {}) {
   return Object.assign(new Error(message), { statusCode, ...extra });
 }
 
-function splitEnglishName(fullName) {
+export function splitEnglishName(fullName) {
   const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return { firstNameEn: '', middleNameEn: '', lastNameEn: '' };
   if (parts.length === 1) return { firstNameEn: parts[0], middleNameEn: '', lastNameEn: '' };
@@ -19,19 +22,26 @@ function splitEnglishName(fullName) {
  */
 export async function claimResultRight(
   client,
-  { sourceResultRightId, targetRoundId, userId, itemId = null, applicationId = null, tempLinkRightId = null, grantHash = null, acceptedAt = null },
+  { sourceResultRightId, sourceResultVersionId, sourceIdentity, targetRoundId, userId, itemId = null, applicationId = null, grantHash = null, acceptedAt = null },
 ) {
   if (!sourceResultRightId || !targetRoundId || !userId) {
     throw fail('ข้อมูลสิทธิ์สมัครรอบถัดไปไม่ครบถ้วน', 403, { code: 'INVALID_RESULT_RIGHT' });
   }
 
+  // Match the publication lock order and keep the head stable through finalization.
+  await client.query(`SELECT h.exam_round_id FROM result_heads h
+    JOIN result_rights rr ON h.exam_round_id=rr.source_round_id WHERE rr.id=$1 FOR SHARE OF h`, [sourceResultRightId]);
   const rightRes = await client.query(
     `SELECT rr.*, h.current_version_id,
-            e.status AS entry_status, e.eligible_for_next AS entry_eligible,
+            sr.competition_id AS source_comp, sr.year AS source_year, sr.round_type AS source_type,
+            tr.competition_id AS target_comp, tr.year AS target_year, tr.round_type AS target_type,
+            e.award AS entry_award, e.status AS entry_status, e.eligible_for_next AS entry_eligible,
             e.exam_no AS entry_exam_no, e.grade AS entry_grade
      FROM result_rights rr
+     JOIN exam_rounds sr ON sr.id=rr.source_round_id AND sr.active
+     JOIN exam_rounds tr ON tr.id=rr.target_round_id AND tr.active
      LEFT JOIN result_heads h ON h.exam_round_id = rr.source_round_id
-     LEFT JOIN result_entries e ON e.version_id = h.current_version_id AND e.person_id = rr.person_id
+     LEFT JOIN result_entries e ON e.version_id = h.current_version_id AND e.person_id = rr.person_id AND e.exam_round_id=sr.id
      WHERE rr.id = $1
      FOR UPDATE OF rr`,
     [sourceResultRightId],
@@ -41,7 +51,9 @@ export async function claimResultRight(
   }
   const right = rightRes.rows[0];
 
-  if (right.target_round_id !== targetRoundId) {
+  if (right.target_round_id !== targetRoundId || right.source_comp !== right.target_comp ||
+      !normalizeAcademicYear(right.source_year) || normalizeAcademicYear(right.source_year) !== normalizeAcademicYear(right.target_year) ||
+      nextExamRoundType(right.source_comp,right.source_type) !== right.target_type) {
     throw fail('สิทธิ์นี้ไม่ได้ใช้สำหรับรอบสอบที่เลือก', 403, { code: 'WRONG_TARGET_ROUND' });
   }
   if (right.state === 'claimed') {
@@ -50,34 +62,42 @@ export async function claimResultRight(
   if (right.state !== 'available') {
     throw fail('สิทธิ์สมัครรอบถัดไปนี้ถูกเพิกถอนแล้ว', 403, { code: 'RIGHT_REVOKED' });
   }
-  if (!right.current_version_id || right.current_version_id !== right.source_version_id) {
+  if ((sourceResultVersionId && sourceResultVersionId !== right.current_version_id) || !right.current_version_id || right.current_version_id !== right.source_version_id) {
     throw fail('ผลสอบรอบต้นทางมีการอัปเดตใหม่ กรุณาตรวจสอบสิทธิ์จากผลสอบฉบับล่าสุด', 409, { code: 'STALE_RESULT_RIGHT' });
   }
-  if (right.entry_status !== 'awarded' || !right.entry_eligible) {
+  if (right.entry_status !== 'awarded' || !isPublishedAwardEligible(right.entry_award, right.source_comp, right.source_type, right.entry_eligible)) {
     throw fail('ผลสอบฉบับปัจจุบันไม่เข้าเกณฑ์สมัครรอบถัดไป', 403, { code: 'RIGHT_INELIGIBLE' });
   }
 
-  // Must match explicit verified owner binding OR an authorized temp link specifically for this right!
-  const authorizedByTempLink = Boolean(tempLinkRightId && tempLinkRightId === sourceResultRightId);
-  if (!authorizedByTempLink) {
-    const ownerRes = await client.query(
-      `SELECT 1 FROM result_owners
-       WHERE exam_round_id = $1 AND person_id = $2 AND user_id = $3 AND active = true`,
-      [right.source_round_id, right.person_id, userId],
-    );
-    if (!ownerRes.rowCount && grantHash) {
-      const grant = await client.query(`SELECT fg.id FROM final_verification_grants fg
-        JOIN available_school_results s ON s.right_id=fg.result_right_id AND s.item_id=fg.heat_application_item_id
-        WHERE fg.result_right_id=$1 AND fg.verified_user_id=$2 AND fg.token_hash=$3
-          AND fg.claimed_at IS NULL AND fg.expires_at>COALESCE($4::timestamptz,now()) FOR UPDATE OF fg`,
-        [sourceResultRightId,userId,grantHash,acceptedAt]);
-      if (grant.rowCount) right.grantId=grant.rows[0].id;
+  const ownerRes = await client.query(
+    `SELECT application_id FROM result_owners
+     WHERE exam_round_id = $1 AND person_id = $2 AND user_id = $3 AND active = true FOR SHARE`,
+    [right.source_round_id, right.person_id, userId],
+  );
+  right.boundApplicationId = ownerRes.rows[0]?.application_id;
+  if (sourceIdentity) {
+    // Recheck the original pair independently of edits to the new application.
+    const entry = await currentResultByNumber(client, right.source_comp, right.source_year, right.source_type,
+      sourceIdentity.examNo?.trim());
+    if (!entry || entry.person_id !== right.person_id || entry.current_version_id !== right.current_version_id ||
+        !matchesFinalIdentity(entry, userId, sourceIdentity.candidateName)) {
+      throw fail('กรุณาตรวจสอบเลขสอบ ชื่อ และบัญชีอีกครั้ง', 403, { code: 'RESULT_OWNER_MISMATCH' });
     }
-    if (!ownerRes.rowCount && !right.grantId) {
-      throw fail('บัญชีนี้ไม่มีสิทธิ์ใช้ผลสอบรายการนี้ กรุณาติดต่อเจ้าหน้าที่เพื่อยืนยันเจ้าของผลสอบ', 403, {
-        code: 'RESULT_OWNER_MISMATCH',
-      });
+  } else if (!ownerRes.rowCount && grantHash) {
+    const grant = await client.query(`SELECT fg.id,fg.heat_application_id FROM final_verification_grants fg
+      JOIN available_school_results s ON s.right_id=fg.result_right_id AND s.item_id=fg.heat_application_item_id
+      WHERE fg.result_right_id=$1 AND fg.verified_user_id=$2 AND fg.token_hash=$3
+        AND fg.claimed_at IS NULL AND fg.expires_at>COALESCE($4::timestamptz,now()) FOR UPDATE OF fg`,
+      [sourceResultRightId,userId,grantHash,acceptedAt]);
+    if (grant.rowCount) {
+      right.grantId = grant.rows[0].id;
+      right.boundApplicationId = grant.rows[0].heat_application_id;
     }
+  }
+  if (!sourceIdentity && !ownerRes.rowCount && !right.grantId) {
+    throw fail('บัญชีนี้ไม่มีสิทธิ์ใช้ผลสอบรายการนี้ กรุณาติดต่อเจ้าหน้าที่เพื่อยืนยันเจ้าของผลสอบ', 403, {
+      code: 'RESULT_OWNER_MISMATCH',
+    });
   }
 
   // If itemId is already created, stamp claimed immediately; otherwise return right so caller calls finalizeClaimResultRight!
@@ -122,7 +142,7 @@ export async function listAvailableResultRightChoicesForUser(client, userId, gra
     client.query(
       `SELECT rr.id AS right_id, rr.person_id, rr.source_round_id, rr.target_round_id,
               rr.competition_id, rr.academic_year, rr.target_round_type,
-              rr.exam_no, rr.candidate_name, rr.school_name, rr.grade_label, rr.format, rr.center, rr.award,
+              e.exam_no, e.name AS candidate_name, e.school AS school_name, e.grade AS grade_label, e.format, e.center, e.award,
               sr.round_type AS source_round_type,
               tr.title AS competition, tr.year, tr.round_type,
               c.short_name,
@@ -133,6 +153,7 @@ export async function listAvailableResultRightChoicesForUser(client, userId, gra
               u.email AS owner_email
        FROM result_rights rr
        JOIN result_heads h ON h.exam_round_id = rr.source_round_id AND h.current_version_id = rr.source_version_id
+       JOIN result_entries e ON e.version_id=h.current_version_id AND e.exam_round_id=rr.source_round_id AND e.person_id=rr.person_id
        LEFT JOIN result_owners ro ON ro.exam_round_id = rr.source_round_id AND ro.person_id = rr.person_id AND ro.active = true AND ro.user_id = $1
        LEFT JOIN final_verification_grants fg ON fg.result_right_id=rr.id AND fg.token_hash=$2
          AND fg.verified_user_id=$1 AND fg.claimed_at IS NULL AND fg.expires_at>now()
@@ -150,7 +171,7 @@ export async function listAvailableResultRightChoicesForUser(client, userId, gra
            OR (tr.schedule_confirmed = true AND tr.open_date IS NOT NULL AND tr.close_date IS NOT NULL
                AND (now() AT TIME ZONE 'Asia/Bangkok')::date BETWEEN tr.open_date AND tr.close_date)
          )
-       ORDER BY tr.year DESC, tr.title, rr.exam_no`,
+       ORDER BY tr.year DESC, tr.title, e.exam_no`,
       [userId,grantHash],
     ),
     client.query('SELECT id, label FROM grade_catalog WHERE active = true'),

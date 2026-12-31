@@ -1,34 +1,27 @@
 import { expect,test } from '@playwright/test';
 import pg from 'pg';
-import { fillApplicationContactDetails, nextApplicationStep } from './application-steps.js';
-import { closeFixtures,createSchoolFinalFixture,makeHeatSelfOwned } from './fixtures.js';
+import { fillApplicationStudent, nextApplicationStep, expectOversizedSlipError } from './application-steps.js';
+import { closeFixtures,createSchoolFinalFixture } from './fixtures.js';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
 test.afterAll(closeFixtures);
+import { publishedFinal,confirmFinal } from './final-entry.js';
 async function openForm(page,competition='bbb'){
-  const fixture=await createSchoolFinalFixture();
-  const sourceRoundId=competition==='timo'?`${fixture.roundId}-heat`:'bbb-heat-2569';
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-  if(competition==='timo'){
-    const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
-    try{
-      await db.query("INSERT INTO exam_rounds(id,competition_id,title,year,round_type,open_date,close_date) VALUES($1,'timo','TIMO','2569','HEAT',current_date-20,current_date-10)",[sourceRoundId]);
-      await db.query('UPDATE application_items SET exam_round_id=$1 WHERE application_id=$2',[sourceRoundId,fixture.heatApplicationId]);
-      await db.query("UPDATE exam_rounds SET competition_id='timo',title='TIMO' WHERE id=$1",[fixture.roundId]);
-      await db.query("UPDATE results SET award='GOLD AWARD' WHERE application_item_id=$1",[fixture.heatApplicationItemId]);
-    }finally{await db.end();}
-  }
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=${sourceRoundId}`);
-  const card=page.locator('.pc-result-individual-card').filter({hasText:fixture.name});
-  await card.getByRole('button',{name:'สมัครสอบ Final',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'สมัครสอบ Final',exact:true})).toBeVisible();
+  const fixture=await publishedFinal({competition});
+  await page.goto('/');
+  await page.getByRole('button',{name:'เข้าสู่การสมัครสอบรอบ FINAL',exact:true}).click();
+  await page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google',exact:true}).last().click();
+  await expect(page).toHaveURL(/\/apply\/final$/);
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveCSS('padding-left','15px');
+  await confirmFinal(page,fixture);
   return fixture;
 }
 test('Final packages calculate Guests, require photo/size, and submit a complete pending registration',async({page})=>{
   const fixture=await openForm(page);
-  await fillApplicationContactDetails(page);
+  await fillApplicationStudent(page,fixture.firstName,fixture.lastName);
   await nextApplicationStep(page);
+  await page.locator(".competition-grade select").selectOption("PRIMARY 1");
   const fields=page.locator('.final-package-fields');
   await expect(fields).toBeVisible();
   await expect(page.locator('.competition-format-picker')).toHaveCount(0);
@@ -50,6 +43,11 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await expect(page.locator('.center-poster-preview')).toHaveCount(0);
   await nextApplicationStep(page);
   await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
+  const lines=page.locator('.payment-total-grid > div:not(.payment-total-grand)');
+  await expect(lines).toHaveCount(3);
+  for (const line of await lines.all()) await expect(line).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(page.locator('.payment-total-grand')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expectOversizedSlipError(page);
   await page.getByLabel('แนบหลักฐานการชำระเงิน',{exact:true}).setInputFiles({name:'slip.png',mimeType:'image/png',buffer:png});
   await page.locator('.confirm-check input').first().check();
   await page.getByRole('button',{name:'ส่งใบสมัคร',exact:true}).click();
@@ -92,8 +90,8 @@ test('Final packages calculate Guests, require photo/size, and submit a complete
   await expect(exam).toContainText('฿7,900');
 });
 test('TIMO offers only its two onsite packages and the new form stays within mobile bounds',async({page},testInfo)=>{
-  await openForm(page,'timo');
-  await fillApplicationContactDetails(page);
+  const fixture=await openForm(page,'timo');
+  await fillApplicationStudent(page,fixture.firstName,fixture.lastName);
   await nextApplicationStep(page);
   const fields=page.locator('.final-package-fields');
   await expect(fields.getByRole('radio')).toHaveCount(2);
@@ -132,7 +130,7 @@ test('admin edits round-specific package and Guest prices instead of format pric
 });
 
 test('unified Final 4-field pricing: validates blank/Guest-only, shows only configured packages (0=ฟรี), hides blank/Guest, and blocks unconfigured API submits', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
+  const fixture = await publishedFinal();
   await page.goto('/api/auth/google/start?returnTo=/portal-admin/exams&testPersona=admin');
   await page.getByRole('button', { name: 'BBB · 2026' }).click();
   const card = page.locator(`[id="admin-exam-${fixture.roundId}"]`);
@@ -175,12 +173,9 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await expect(card).toContainText('Competition Only ฟรี');
 
   // Candidate opens Final form -> sees ONLY Competition Only showing "ฟรี", NO Full Student, NO Online, NO Guest
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await expect(page).toHaveURL(/\/apply\/final/);
-  await fillApplicationContactDetails(page);
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  await confirmFinal(page,fixture);
+  await fillApplicationStudent(page,fixture.firstName,fixture.lastName);
   await nextApplicationStep(page);
   const appFields = page.locator('.final-package-fields');
   await expect(appFields.getByRole('radio')).toHaveCount(1);
@@ -190,7 +185,7 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await appFields.getByRole('radio', { name: /Competition Only/ }).check();
   await expect(appFields.locator('.final-guest-section')).toHaveCount(0);
   await expect(page.locator('.competition-fee strong')).toHaveText('ฟรี');
-  const draftKey = encodeURIComponent(`final:${fixture.roundId}:${fixture.heatApplicationItemId}`);
+  const draftKey = encodeURIComponent(`final:${fixture.roundId}:right:${fixture.right}`);
   await expect.poll(async () => {
     const { draft } = await (await page.request.get(`/api/registration-drafts/${draftKey}`)).json();
     return draft?.snapshot?.finalSelections?.bbb?.packageCode;
@@ -200,8 +195,8 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   const rejectedOnline = await page.request.post('/api/applications/submit', {
     data: {
       source: 'final',
-      sourceHeatApplicationId: fixture.heatApplicationId,
-      sourceApplicationItemId: fixture.heatApplicationItemId,
+      sourceResultRightId: fixture.right,
+      sourceIdentity:{examNo:fixture.examNo,candidateName:fixture.name},sourceResultVersionId: fixture.version,
       applicant: { firstNameEn: fixture.firstName, lastNameEn: fixture.lastName, dateOfBirth: '2017-01-01', schoolName: 'Browser School', contactEmail: fixture.contactEmail, contactPhone: '0812345678' },
       items: [{ roundId: fixture.roundId, gradeId: fixture.gradeId, format: 'online', centerId: 'center-500', examEmail: 'student@example.test', packageCode: 'online', shirtSize: 'M', guests: [] }],
       slip: { fileName: 'slip.png', mimeType: 'image/png', dataBase64: png.toString('base64') },
@@ -222,10 +217,8 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await editor.getByRole('button', { name: 'ยืนยันกำหนดการ', exact: true }).click();
   await fullSaved;
 
-  await page.goto('/api/auth/google/start?returnTo=/results&testPersona=candidate');
-  await page.goto(`/results?candidateNo=${fixture.examNumber}&examRoundId=bbb-heat-2569`);
-  await page.getByRole('button', { name: 'สมัครสอบ Final', exact: true }).click();
-  await expect(page).toHaveURL(/\/apply\/final/);
+  await page.goto('/api/auth/google/start?returnTo=/apply/final&testPersona=candidate');
+  await confirmFinal(page,fixture);
   await expect(appFields).toBeVisible();
   await expect(appFields.getByRole('radio')).toHaveCount(1);
   await expect(appFields.getByRole('radio', { name: /Full Student.*฿7,900/ })).toBeVisible();
@@ -233,4 +226,40 @@ test('unified Final 4-field pricing: validates blank/Guest-only, shows only conf
   await expect(appFields.locator('.final-guest-section')).toBeVisible();
   await appFields.getByRole('button', { name: 'เพิ่ม Guest', exact: true }).click();
   await expect(page.locator('.application-step-total strong')).toHaveText('฿12,400');
+});
+
+test('manual email URL reaches a single paid submission for a different parent',async({page})=>{
+  const f=await publishedFinal({person:'coordinator',bound:false});
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=coordinator');
+  await page.goto('/apply/final');
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
+  await confirmFinal(page,f);
+  await fillApplicationStudent(page,f.firstName,f.lastName);
+  await nextApplicationStep(page);
+  await page.locator('.competition-grade select').selectOption('PRIMARY 1');
+  await page.getByRole('radio',{name:/Full Student/}).check();
+  await nextApplicationStep(page);
+  await page.getByLabel('ไซซ์เสื้อผู้สมัคร BBB',{exact:true}).selectOption('M');
+  for (const [label,name] of [['รูปสำหรับเกียรติบัตร','certificate.png'],['แนบหลักฐานการชำระเงิน','slip.png']]) {
+    await page.getByLabel(label,{exact:true}).setInputFiles({name,mimeType:'image/png',buffer:png});
+  }
+  await page.locator('.confirm-check input').first().check();
+  const queued=process.env.PORTAL_STAGED_UPLOADS_ENABLED==='true';
+  const pending=queued && page.waitForResponse(r=>r.url().endsWith('/submit/queue'));
+  await page.getByRole('button',{name:'ส่งใบสมัคร',exact:true}).click();
+  if (queued) {
+    const response=await pending;
+    const {receipt}=await response.json();
+    await expect(page.locator('p').filter({hasText:'เลขอ้างอิงคำขอ'}).locator('strong')).toHaveText(receipt.id);
+    const request=response.request();
+    const replay=await page.request.post(response.url(),{data:request.postDataJSON(),headers:{'idempotency-key':request.headers()['idempotency-key']}});
+    expect((await replay.json()).receipt.id).toBe(receipt.id);
+    await page.getByRole('button',{name:'ดูรายละเอียดใบสมัคร',exact:true}).click();
+  }
+  await expect(page.getByRole('heading',{name:'รายละเอียดใบสมัคร',exact:true})).toBeVisible();
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL});
+  await db.connect();
+  try {
+    expect((await db.query('SELECT 1 FROM payments p JOIN application_items i ON p.application_id=i.application_id WHERE i.source_result_right_id=$1',[f.right])).rowCount).toBe(1);
+  } finally { await db.end(); }
 });

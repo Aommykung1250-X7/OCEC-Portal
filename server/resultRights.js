@@ -1,6 +1,5 @@
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
-import { enqueueIntegrationJob } from './integrationQueue.js';
 import { expandAcademicYearValues } from './publicVisibility.js';
 
 function fail(message, statusCode = 409, extra = {}) {
@@ -29,7 +28,7 @@ export async function findTargetRoundsForSource(client, { competitionId, year, r
 /**
  * Ensures progression rights exist for target rounds created or opened AFTER source results were published.
  */
-export async function ensureResultRightsForOpenTargets(client) {
+export async function ensureResultRightsForOpenTargets(client, targetId = null, personId = null) {
   await client.query(`
     INSERT INTO result_rights (
       person_id, source_round_id, source_version_id, target_round_id,
@@ -53,9 +52,13 @@ export async function ensureResultRightsForOpenTargets(client) {
         (source.round_type = 'HEAT' AND target.round_type = 'FINAL')
         OR (source.competition_id = 'bbb' AND source.round_type = 'FINAL' AND target.round_type = 'FINAL_X')
       )
-    WHERE e.status = 'awarded' AND e.eligible_for_next = true
+    WHERE e.status = 'awarded' AND (
+      e.eligible_for_next OR (source.competition_id='bbb' AND source.round_type='HEAT'
+        AND upper(trim(e.award)) ~ '^(1ST|2ND|3RD) +PRIZE +AWARD$')
+    )
+    AND ($1::text IS NULL OR target.id=$1) AND ($2::uuid IS NULL OR e.person_id=$2)
     ON CONFLICT (person_id, target_round_id) DO NOTHING
-  `);
+  `, [targetId, personId]);
 }
 
 function entryIsEligible(entry, competitionId, roundType) {
@@ -240,13 +243,6 @@ export async function syncRights(client, previous, next, ack = [], { actorId = n
     targetRounds = await findTargetRoundsForSource(client, { competitionId, year: next.year, roundType });
   }
 
-  // Load verified owners for this source round (to queue progression mail ONLY for verified owners!)
-  const ownersRes = await client.query(
-    'SELECT person_id, user_id FROM result_owners WHERE exam_round_id = $1 AND active = true',
-    [next.roundId],
-  );
-  const ownerByPerson = new Map(ownersRes.rows.map((r) => [r.person_id, r.user_id]));
-
   const nextByPerson = new Map(nextEntries.map((e) => [e.personId, e]));
   const unackedClaimed = [];
   let added = 0;
@@ -335,15 +331,13 @@ export async function syncRights(client, previous, next, ack = [], { actorId = n
     for (const entry of nextEntries) {
       if (!entryIsEligible(entry, competitionId, roundType)) continue;
       const existing = existingByKey.get(`${entry.personId}::${target.id}`);
-      let rightId;
       if (!existing) {
-        const ins = await client.query(
+        await client.query(
           `INSERT INTO result_rights (
              person_id, source_round_id, source_version_id, target_round_id,
              competition_id, academic_year, target_round_type,
              exam_no, candidate_name, school_name, grade_label, format, center, award, state
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'available')
-           RETURNING id`,
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'available')`,
           [
             entry.personId,
             next.roundId,
@@ -361,7 +355,6 @@ export async function syncRights(client, previous, next, ack = [], { actorId = n
             entry.award,
           ],
         );
-        rightId = ins.rows[0].id;
         added += 1;
       } else {
         const nextState = existing.state === 'claimed' ? 'claimed' : 'available';
@@ -393,20 +386,9 @@ export async function syncRights(client, previous, next, ack = [], { actorId = n
             nextState,
           ],
         );
-        rightId = existing.id;
         updated += 1;
       }
 
-      // Queue progression mail ONLY if an explicit verified owner binding exists and right is still available
-      const ownerUserId = ownerByPerson.get(entry.personId);
-      if (ownerUserId && (!existing || existing.state !== 'claimed')) {
-        await enqueueIntegrationJob(
-          client,
-          'gmail.send',
-          { resultRightId: rightId, resultVersionId: next.id, ownerUserId },
-          `progression-right:${rightId}:${ownerUserId}`,
-        );
-      }
     }
   }
 

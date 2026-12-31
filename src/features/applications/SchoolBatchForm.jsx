@@ -497,7 +497,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
         className="application-form-heading"
         titleFirst
         eyebrow={`สมัครแบบกลุ่ม · ปีการศึกษา ${formatGregorianCompetitionYear(activeExamYear)}`}
-        title={kind === "Final" ? "สมัครสอบ Final แบบกลุ่ม" : "สมัครสอบแบบกลุ่ม"}
+        title="สมัครสอบแบบกลุ่ม"
         description="สามารถเพิ่มผู้เข้าสอบหลายคน โดยกรอกข้อมูลและเลือกรายการสอบแยกสำหรับแต่ละคน"
       />
       {draftNotice}

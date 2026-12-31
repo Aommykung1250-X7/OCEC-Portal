@@ -15,7 +15,7 @@ import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/i
 import { RegistrationFormSkeleton } from "../../components/ui/Skeleton.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
-import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, isFinalConfirmationWindowOpen, normalizeExamFormat } from "./applicationUtils.js";
+import { getActiveExamYear, getApplicationCompetitionFormat, getApplicationCompetitionExamEmail, normalizeExamFormat } from "./applicationUtils.js";
 import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, groupPastPaperCatalog, validateSlipFile } from "./formUtils.js";
 import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
@@ -39,7 +39,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const examRoundType = isFinal && selectedRound ? getExamRoundType(selectedRound) : isFinal ? "FINAL" : "HEAT";
   const finalLabel = examRoundType === "FINAL_X" ? "Final X" : "Final";
   const sourceLabel = examRoundType === "FINAL_X" ? "Final" : "Heat";
-  const sourceExamNumber = prefill?.sourceExamNumber || (examRoundType === "FINAL_X" ? prefill?.finalId : prefill?.heatId) || prefill?.heatId || prefill?.finalId || "—";
+  const sourceExamNumber = prefill?.sourceExamNumber || "—";
   // Pin a started draft to its year even if a different year opens on focus.
   const [heatYear] = useState(() => getActiveExamYear(examCatalog, 'HEAT'));
   const examYear = hasTempLink && tempLinkContext.year
@@ -64,7 +64,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       if (!exam || exam.competitionId !== competition.id || exam.year !== examYear || getExamRoundType(exam) !== examRoundType) return false;
       if (hasTempLink && exam.id === tempLinkContext.roundId) return true;
       return Boolean(!exam.finalManuallyClosed
-        && isFinalConfirmationWindowOpen(exam) && (!allowedFinalRounds || allowedFinalRounds.has(exam.id)));
+        && exam.isOpen && (!allowedFinalRounds || allowedFinalRounds.has(exam.id)));
     })
     : catalogCompetitions;
   const competitions = isFinal && prefill?.competitions?.length
@@ -150,7 +150,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const [finalSelections,setFinalSelections]=useState({});
   const [certificatePhoto,setCertificatePhoto]=useState(null);
   const migratedSchoolPhotos = useRef(new WeakMap());
-  const draftKey = hasTempLink
+  const draftKey = hasTempLink && !isFinal
     ? `invite:${tempLinkContext.draftScopeId || tempLinkContext.roundId}`
     : isFinal
       ? selectedRound && prefill?.sourceResultRightId
@@ -217,7 +217,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setQuotedPrices(saved.paperPrices || {});
     const groupMember = saved.applicationSource === "school" && saved.step > 0 && saved.step < APPLICATION_STEPS.payment;
     setStep(groupMember ? APPLICATION_STEPS.student : Math.max(firstStep, saved.step));
-    setApplicationSource(saved.applicationSource);
+    setApplicationSource(isFinal ? "" : saved.applicationSource);
     setForm((current) => ({ ...current, ...saved.form, phone: registrationPhoneDigits(saved.form.phone ?? current.phone), confirmDetails: false }));
     setFinalSelections(saved.finalSelections);
     setCertificatePhoto(saved.certificatePhoto);
@@ -431,7 +431,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     setIsSubmitting(true);
     try {
       const expectedPastPaperPrices = Object.fromEntries(selectedPastPapers.map((paper) => [paper.id, Number(paper.price || 0)]));
-      const outcome = await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, expectedPastPaperPrices, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.sourceResultRightId ? "" : (prefill?.id || ""), sourceApplicationItemId: prefill?.sourceResultRightId ? "" : (prefill?.sourceApplicationItemId || ""), sourceResultRightId: prefill?.sourceResultRightId || "" });
+      const outcome = await submitRegistration({ ...form, examEmail: examListings.find((listing) => listing.format === "Online")?.examEmail || "", format: legacyFormat, kind, roundType: examRoundType, examYear, candidate, school, contactEmail: form.email, grade: selectedCompetitions.map((competition) => `${competition.short}: ${form.grades[competition.id]}`).join(" · "), center: centersSummary, centerId: legacyCenter?.id || "", centerCode: legacyCenter?.code || "", centerSnapshot: legacyCenter || null, examListings, pastPaperSelections: selectedPastPapers, expectedPastPaperPrices, pastPapersTotal, registrationFee, totalPayment, fileName, slipFile, certificatePhoto, tempLinkToken: tempLinkContext?.token || "", paymentAccountsSnapshot: formPaymentAccounts.map((account) => ({ ...account })), sourceHeatId: prefill?.sourceResultRightId ? "" : (prefill?.id || ""), sourceApplicationItemId: prefill?.sourceResultRightId ? "" : (prefill?.sourceApplicationItemId || ""), sourceResultRightId: prefill?.sourceResultRightId || "", sourceResultVersionId: prefill?.sourceResultVersionId, sourceIdentity: prefill?.sourceIdentity });
       if (outcome?.ok === false) {
         if (["PAST_PAPER_NOT_FOR_SALE", "PAST_PAPER_PRICE_CHANGED"].includes(outcome.code)) {
           update("confirmDetails", false);
@@ -464,7 +464,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
       <Button onClick={draft.retryLoad}>ลองอีกครั้ง</Button>
     </section>;
   }
-  if (!showSourceStep && !needsSignIn && applicationSource === "school") {
+  if (!isFinal && !showSourceStep && !needsSignIn && applicationSource === "school") {
     return <SchoolBatchForm kind={kind} prefill={prefill} batch={schoolBatch} setBatch={setSchoolBatch} onSubmit={submitRegistration} draftNotice={draftNotice} draftKey={draftKey} notify={notify} competitionFees={competitionFees} examCatalog={examCatalog} competitionCatalog={competitionCatalog} examYear={examYear} centerCatalog={centerCatalog} pastPaperCatalog={pastPaperCatalog} pastPaperSaleSettings={pastPaperSaleSettings} sellablePastPapers={sellablePastPapers} paymentAccounts={paymentAccounts} competitions={competitions} centerPosterVersion={centerPosterVersion} backendEnabled={backendEnabled} step={step} setStep={setStep} />;
   }
   return (
@@ -487,7 +487,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
             </div>
           </div>
           <p className="final-source-banner-note">
-            ข้อมูลจากใบสมัครรอบ {sourceLabel} · ระบบดึงข้อมูลส่วนตัวมาเติมให้อัตโนมัติ สามารถตรวจสอบและแก้ไขได้ก่อนส่งใบสมัครรอบ {finalLabel}
+            ชื่อและนามสกุลมาจากผลสอบรอบ {sourceLabel} แก้ไขได้เฉพาะใบสมัครนี้ กรุณากรอกข้อมูลส่วนอื่นให้ครบ
           </p>
         </div>
       ) : null}
@@ -560,25 +560,13 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
                 const onlinePrice = priceForCompetition(competition, "Online");
                 const competitionCenters = selected && format === "Paper-Based" ? centersForCompetition(competition.id) : [];
                 return <article className={`competition-card min-w-0 rounded-xl border border-ocec-border bg-white p-3 transition-colors motion-reduce:transition-none sm:p-4${selected ? " competition-card-selected border-ocec-accent bg-ocec-brand-soft shadow-[inset_0_0_0_1px_var(--color-ocec-accent)]" : ""}`} key={competition.id}>
-                  <label className="competition-select"><input type="checkbox" {...attributes("competition")} checked={selected} onChange={() => toggleCompetition(competition.id)} /><span className="competition-check-mark" aria-hidden="true" /><CompetitionCardTitle competition={competition} exam={competitionExam} />{isFinal ? <span className="competition-fee grid gap-1 text-right text-sm font-semibold text-ocec-brand"><small>{getFinalPackageOptions(competition.id,examRoundType).find(option=>option.code===finalValue(competition.id).packageCode)?.label || "เลือกแพ็กเกจ"}</small><strong>{finalValue(competition.id).packageCode ? formatFinalPrice(priceForCompetition(competition)) : "—"}</strong></span> : <CompetitionPriceSummary selected={selected} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} />}</label>
+                  <label className="competition-select"><input type="checkbox" {...attributes("competition")} disabled={isFinal} checked={selected} onChange={() => toggleCompetition(competition.id)} /><span className="competition-check-mark" aria-hidden="true" /><CompetitionCardTitle competition={competition} exam={competitionExam} />{isFinal ? <span className="competition-fee grid gap-1 text-right text-sm font-semibold text-ocec-brand"><small>{getFinalPackageOptions(competition.id,examRoundType).find(option=>option.code===finalValue(competition.id).packageCode)?.label || "เลือกแพ็กเกจ"}</small><strong>{finalValue(competition.id).packageCode ? formatFinalPrice(priceForCompetition(competition)) : "—"}</strong></span> : <CompetitionPriceSummary selected={selected} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} />}</label>
                   {selected ? <div className="competition-card-options mt-3 grid min-w-0 grid-cols-1 gap-3 border-t border-ocec-border pt-3 min-[701px]:ml-[27px] min-[701px]:grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)]">
                     {isFinal ? <FinalPackageFields errors={errors} competitionId={competition.id} roundType={examRoundType} competitionLabel={competition.short} packagePrices={competitionExam?.packagePrices} guestPrice={competitionExam?.guestPrice} value={finalValue(competition.id)} onChange={value=>updateFinalSelection(competition.id,value)} /> : <CompetitionFormatPicker variant="application" competitionId={competition.id} format={format} paperPrice={paperPrice} onlinePrice={onlinePrice} onChange={(nextFormat) => updateCompetitionFormat(competition.id, nextFormat)} />}
                     {format === "Paper-Based" ? isFinal ? <p className="col-span-full m-0 rounded-lg border border-ocec-border bg-ocec-background px-3 py-2 text-sm text-ocec-ink"><strong className="text-ocec-brand">สถานที่จัดสอบ:</strong> {competitionExam?.venueName || "Onsite"}</p> : <ApplicationField error={errors["center"+competition.id]} label={`ศูนย์สอบ ${competition.short}`} required largeSelect className="competition-center-field col-span-full"><select value={centerForCompetition(competition.id)} onChange={(event) => updateCompetitionCenter(competition.id, event.target.value)} required><option value="">เลือกศูนย์สอบ</option>{centerForCompetition(competition.id) && !isOnlineCenter(centerForCompetition(competition.id)) && !competitionCenters.some((center) => center.name === centerForCompetition(competition.id)) ? <option value={centerForCompetition(competition.id)}>{centerForCompetition(competition.id)} · กรุณาเลือกศูนย์ที่เปิด</option> : null}{competitionCenters.map((center) => <option key={center.id} value={center.name}>{center.name}</option>)}</select>{!competitionCenters.length ? <small className="field-hint-error">ยังไม่มีศูนย์สอบที่เปิดรับสำหรับรายการนี้</small> : null}</ApplicationField> : <div className="competition-online-fields col-span-full grid min-w-0 grid-cols-1 gap-3"><ApplicationField error={errors["email"+competition.id]} label={`อีเมลเข้าสอบ ${competition.short}`} required className="competition-exam-email min-w-0" hint="สามารถใช้ที่อยู่อีเมลเดียวกับรายการสอบอื่นได้ หากใช้บัญชีเดียวกัน"><input type="email" autoComplete="email" value={examEmailForCompetition(competition.id)} onChange={(event) => updateCompetitionExamEmail(competition.id, event.target.value)} placeholder="student@gmail.com" required /></ApplicationField></div>}
                     {isFinal ? (() => {
-                      const prefillComp = (prefill?.competitions || []).find((entry) => entry.id === competition.id);
-                      const originalGrade = prefillComp?.sourceGrade || prefillComp?.grade || prefill?.sourceGrade || "";
-                      const originalSupported = Boolean(originalGrade && competition.grades.includes(originalGrade));
                       return (
                         <div className="final-grade-section col-span-full grid gap-3 border-t border-ocec-border pt-3">
-                          <div className="final-original-grade-box">
-                            <span className="final-original-grade-label">ระดับชั้นเดิม (รอบ {sourceLabel})</span>
-                            <strong className="final-original-grade-value">{originalGrade || "—"}</strong>
-                            <small className="final-original-grade-hint">
-                              {originalGrade && !originalSupported
-                                ? `ระดับชั้นเดิมไม่อยู่ในตัวเลือกของรอบ ${finalLabel} กรุณาเลือกระดับชั้นที่ใช้สมัครรอบนี้ด้านล่าง`
-                                : "ข้อมูลอ้างอิงจากรอบต้นทาง การเลือกระดับชั้นรอบนี้จะไม่เปลี่ยนแปลงใบสมัครและผลสอบเดิม"}
-                            </small>
-                          </div>
                           <ApplicationField error={errors["grade"+competition.id]} label="ระดับชั้นที่ใช้สมัครรอบนี้" required largeSelect className="competition-grade col-span-full grid gap-2">
                             <select
                               value={competition.grades.includes(form.grades[competition.id]) ? form.grades[competition.id] : ""}

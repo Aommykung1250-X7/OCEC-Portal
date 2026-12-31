@@ -1,3 +1,4 @@
+import { publishedRight } from './publishFixture.js';
 import { nameFixture } from './nameFixture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -303,12 +304,13 @@ if (!databaseUrl) {
       // Unauthorized stranger sees NO choices and cannot submit on selfOwner's behalf
       const strangerElig = await app.inject({ method: 'GET', url: '/api/applications/final-eligibility', headers: { cookie: strangerCookie } });
       assert.deepEqual(strangerElig.json().choices, []);
+      const selfRight=await publishedRight(db,finalRoundId,selfOwnerId);
       const strangerSubmit = await app.inject({
         method: 'POST', url: '/api/applications/submit', headers: { cookie: strangerCookie },
         payload: {
           applicant: selfApplicant,
           items: [{ roundId: finalRoundId, gradeId: p2, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'M', guests: [] }],
-          pastPaperIds: [], sourceHeatApplicationId: selfHeat.id, sourceApplicationItemId: selfHeatItemId,
+          pastPaperIds: [], ...selfRight,
           source: 'final', slip, certificatePhoto: photo,
         },
       });
@@ -320,7 +322,7 @@ if (!databaseUrl) {
         payload: {
           applicant: selfApplicant,
           items: [{ roundId: finalRoundId, gradeId: s1, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'M', guests: [] }],
-          pastPaperIds: [], sourceHeatApplicationId: selfHeat.id, sourceApplicationItemId: selfHeatItemId,
+          pastPaperIds: [], ...selfRight,
           source: 'final', slip, certificatePhoto: photo,
         },
       });
@@ -332,7 +334,7 @@ if (!databaseUrl) {
         payload: {
           applicant: selfApplicant,
           items: [{ roundId: finalRoundId, gradeId: p2, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'M', guests: [] }],
-          pastPaperIds: [], sourceHeatApplicationId: selfHeat.id, sourceApplicationItemId: selfHeatItemId,
+          pastPaperIds: [], ...selfRight,
           source: 'final', slip, certificatePhoto: photo,
         },
       });
@@ -347,6 +349,10 @@ if (!databaseUrl) {
       assert.equal(sourceHeatItem.grade_id, p1);
       assert.equal(sourceResult.snapshot_grade, 'PRIMARY 1');
 
+      const claimedRight=(await db.query('SELECT state,claimed_application_id FROM result_rights WHERE id=$1',[selfRight.sourceResultRightId])).rows[0];
+      assert.deepEqual(claimedRight,{state:'claimed',claimed_application_id:selfFinalId});
+      // An independent historical invitation remains readable by the legacy results API.
+      await db.query('UPDATE final_invitations SET claimed_application_id=$1 WHERE heat_application_item_id=$2 AND final_exam_round_id=$3',[selfFinalId,selfHeatItemId,finalRoundId]);
       // Verify /api/results now reports nextRound.status === 'claimed' and duplicate submit is rejected!
       const claimedLookup = await app.inject({ method: 'GET', url: `/api/results?candidateNo=${encodeURIComponent(selfExamNo)}&examRoundId=${heatRoundId}` });
       assert.equal(claimedLookup.json().results[0].nextRound.status, 'claimed');
@@ -357,7 +363,7 @@ if (!databaseUrl) {
         payload: {
           applicant: selfApplicant,
           items: [{ roundId: finalRoundId, gradeId: p1, format: 'paper', centerId, packageCode: 'onsite', shirtSize: 'M', guests: [] }],
-          pastPaperIds: [], sourceHeatApplicationId: selfHeat.id, sourceApplicationItemId: selfHeatItemId,
+          pastPaperIds: [], ...selfRight,
           source: 'final', slip, certificatePhoto: photo,
         },
       });
@@ -423,7 +429,7 @@ if (!databaseUrl) {
         payload: {
           applicant: schoolApplicant,
           items: [{ roundId: finalRoundId, gradeId: p2, format: 'paper', centerId, packageCode: 'onsite_ceremony', shirtSize: 'S', guests: [] }],
-          pastPaperIds: [], sourceHeatApplicationId: schoolHeatId, sourceApplicationItemId: schoolHeatItemId,
+          pastPaperIds: [], ...await publishedRight(db,finalRoundId,schoolStudentId),
           source: 'final', slip, certificatePhoto: photo,
         },
       });

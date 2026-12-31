@@ -696,30 +696,25 @@ test('OCEC-12 account pages distinguish a failed request from an empty list and 
   }
 });
 
-test('OCEC-01 Final deep link never mounts the access gate during a slow check or a retryable error', async ({ page }) => {
-  const fixture = await createSchoolFinalFixture();
+test('OCEC-01 Final deep link requires selection and supports retry after a slow lookup', async ({ page }) => {
+  const {publishedFinal,lookup}=await import('./final-entry.js');
+  const fixture=await publishedFinal();
   await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
-  await makeHeatSelfOwned(fixture.heatApplicationId);
-  await page.addInitScript(() => {
-    window.gateSeen = false;
-    new MutationObserver(() => {
-      if (document.querySelector('#final-access-title')) window.gateSeen = true;
-    }).observe(document, { childList: true, subtree: true });
-  });
+  await page.goto('/apply/final?item=' + fixture.heatApplicationItemId + '&round=' + fixture.roundId);
+  await expect(page).toHaveURL(/\/apply\/final$/);
+  await expect(page.getByLabel('เลือกรายการสอบ',{exact:true})).toHaveValue('');
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  let unavailable = true;
-  await page.route('**/api/applications/final-eligibility', async route => {
-    if (!unavailable) return route.continue();
+  await page.route('**/api/applications/final-eligibility/lookup', async route => {
     await held;
-    await route.fulfill({ status: 503, json: {} });
-  });
-  await page.goto('/apply/final?item=' + fixture.heatApplicationItemId + '&round=' + fixture.roundId);
-  await expect(page.getByText('กำลังตรวจสอบสิทธิ์สมัครรอบ Final…')).toBeAttached();
+    await route.fulfill({status:503,json:{}});
+  },{times:1});
+  await lookup(page,fixture);
+  await expect(page.locator('.final-entry')).toContainText('กำลังตรวจสอบ');
   release();
-  await expect(page.getByText('ไม่สามารถตรวจสอบสิทธิ์สมัครรอบ Final ได้')).toBeVisible();
-  unavailable = false;
-  await page.getByRole('button', { name: 'ลองอีกครั้ง', exact: true }).click();
+  await expect(page.locator('.final-entry')).toContainText('กรุณาลองใหม่');
+  await lookup(page,fixture);
+  await expect(page.locator('.final-entry')).toContainText(fixture.name);
+  await page.getByRole('button',{name:'ยืนยันและสมัครสอบ'}).click();
   await expect(page.getByLabel('English First Name')).toHaveValue(fixture.firstName);
-  expect(await page.evaluate(() => window.gateSeen)).toBe(false);
 });
