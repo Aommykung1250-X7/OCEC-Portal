@@ -354,10 +354,30 @@ async function authorizedFetch(url, options) {
   throw error;
 }
 
-async function googleRequest(url, options = {}) {
+// Sheets errors can echo applicant values, ranges and file IDs. Persist only
+// known operation names and categories, never the upstream message itself.
+async function sheetClearFailure(url, response) {
+  const operation = /:(search|batchGetByDataFilter|batchUpdateByDataFilter|batchUpdate)$/.exec(url)?.[1]
+    || (url.includes('/values/') ? 'readHeaders' : 'readWorksheet');
+  const body = await response.json().catch(() => null);
+  const message = String(body?.error?.message || '');
+  const step = operation === 'batchUpdate'
+    ? /requests\[\d{1,3}\]\.(?:deleteDimension|createDeveloperMetadata|deleteDeveloperMetadata)\b/.exec(message)?.[0]
+    : null;
+  const category = /already exists|duplicate/i.test(message) ? 'duplicate ID'
+    : /exceeds grid|out of bounds/i.test(message) ? 'outside grid'
+    : /protected cell|protected range/i.test(message) ? 'protected range'
+    : /unable to parse range/i.test(message) ? 'invalid range'
+    : /invalid .*filter|invalid .*lookup/i.test(message) ? 'invalid filter'
+    : 'invalid request';
+  return ' · Sheets ' + [operation, step].filter(Boolean).join(' ') + ' · ' + category;
+}
+
+async function googleRequest(url, { sheetClear = false, ...options } = {}) {
   const response = await authorizedFetch(url, options);
   if (!response.ok) {
-    const error = new Error(`Google API request failed (${response.status})`);
+    const detail = sheetClear && response.status === 400 ? await sheetClearFailure(url, response) : '';
+    const error = new Error(`Google API request failed (${response.status})${detail}`);
     error.statusCode = response.status === 404 ? 404 : 502;
     error.googleStatus = response.status;
     if (options.beforeSend && (response.status >= 500 || response.status === 408)) error.manualReviewRequired = true;
@@ -1069,8 +1089,9 @@ export async function clearGoogleWorkspaceSheetRow(jobOrExamRoundId, legacyRowNu
       [applicationItemId, tab.drive_file_id, String(tab.sheet_id)],
     );
 
+    const request = workerGoogleRequest(lease);
     const outcome = await clearApplicationSheetRowByItemId(
-      workerGoogleRequest(lease),
+      (url, options) => request(url, { ...options, sheetClear: true }),
       tab.drive_file_id,
       tab.title,
       applicationItemId,

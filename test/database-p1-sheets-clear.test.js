@@ -668,6 +668,26 @@ if (!testUrl) {
         await transaction(client => purgeDuplicateApplication(client, duplicate.appId));
         const key = 'sheets-delete:' + duplicate.item1;
         await db.query("UPDATE integration_jobs SET status='completed' WHERE status='pending' AND dedupe_key<>$1", [key]);
+        if (tracked) {
+          const originalRows = structuredClone(mock.state.rows);
+          for (const [endpoint, reason] of [
+            ['/values:batchGetByDataFilter', 'batchGetByDataFilter'],
+            [':batchUpdate', 'batchUpdate requests[1].createDeveloperMetadata'],
+          ]) {
+            globalThis.fetch = async (url, options) => String(url).endsWith(endpoint)
+              ? Response.json({ error: { status: 'INVALID_ARGUMENT',
+                message: 'Invalid requests[1].createDeveloperMetadata: metadata ID already exists for private@example.org' } }, { status: 400 })
+              : mock.fetchMock(url, options);
+            assert.equal(await processIntegrationJob(), true);
+            const failed = (await db.query('SELECT status,last_error FROM integration_jobs WHERE dedupe_key=$1', [key])).rows[0];
+            assert.equal(failed.status, 'failed');
+            assert.ok(failed.last_error.includes(reason), failed.last_error);
+            assert.doesNotMatch(failed.last_error, /private|example.org/);
+            assert.deepEqual(mock.state.rows, originalRows);
+            await db.query("UPDATE integration_jobs SET status='pending',next_attempt_at=now() WHERE dedupe_key=$1", [key]);
+          }
+          globalThis.fetch = mock.fetchMock;
+        }
         assert.equal(await processIntegrationJob(), true);
         const { rows: [job] } = await db.query('SELECT status,last_error FROM integration_jobs WHERE dedupe_key=$1', [key]);
         assert.equal(job.status, 'completed', job.last_error || '');
