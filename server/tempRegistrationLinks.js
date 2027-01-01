@@ -79,7 +79,7 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
   if (!recipientEmail && sourceApplicationItemId) {
     throw httpError(400, 'ต้องระบุอีเมลเมื่อเจาะจงสิทธิ์ต้นทาง');
   }
-  if (!recipientName || recipientName.length > 160) {
+  if (recipientName.length > 160) {
     throw httpError(400, 'กรุณาระบุชื่อผู้สมัคร (ไม่เกิน 160 ตัวอักษร)');
   }
   const expiresAt = new Date(expiresAtRaw);
@@ -92,7 +92,7 @@ export async function createTempRegistrationLink(roundId, payload, actorId) {
     if (!round) throw httpError(404, 'ไม่พบรอบสอบที่ต้องการสร้างลิงก์');
 
     if (round.round_type !== 'HEAT') {
-      if (!sourceResultRightId || !payload.examNo || !payload.sourceResultVersionId || sourceApplicationItemId)
+      if (!recipientName || !sourceResultRightId || !payload.examNo || !payload.sourceResultVersionId || sourceApplicationItemId)
         throw httpError(400,'กรุณาตรวจผลสอบและยืนยันสิทธิ์ก่อนสร้างลิงก์');
       const preview = await previewFinalInvite(client, roundId, payload.examNo);
       if (!preview.eligible || preview.sourceResultRightId !== sourceResultRightId ||

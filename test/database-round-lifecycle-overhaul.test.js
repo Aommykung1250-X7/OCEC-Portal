@@ -544,11 +544,12 @@ if (!testUrl) {
     const openInvite = await app.inject({
       method: 'POST', url: `/api/admin/exams/${bbbHeat.id}/temp-links`,
       headers: { cookie: adminCookie },
-      payload: { recipientName: 'Late Student', expiresAt: new Date(Date.now() + 3600_000).toISOString() },
+      payload: { expiresAt: new Date(Date.now() + 3600_000).toISOString() },
     });
     assert.equal(openInvite.statusCode, 201, openInvite.body);
     const { token: tempToken, link: tempLinkObj } = openInvite.json();
     assert.equal(tempLinkObj.recipientEmail, '');
+    assert.equal(tempLinkObj.recipientName, '');
     const anonymous = await app.inject({
       method: 'POST', url: '/api/temp-links/validate', payload: { token: tempToken },
     });

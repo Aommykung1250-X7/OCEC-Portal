@@ -128,7 +128,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await heatCard.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว', exact: true }).click();
   const tempDialog = page.getByRole('dialog', { name: 'สร้างลิงก์สมัครชั่วคราว' });
   await expect(tempDialog).toContainText('ลิงก์ไม่ผูกกับอีเมล');
-  await tempDialog.getByLabel('ชื่อผู้สมัคร').fill('Late Candidate');
+  await expect(tempDialog.getByLabel('ชื่อผู้สมัคร')).toHaveCount(0);
   await expect(tempDialog.locator('input[type=email]')).toHaveCount(0);
   await tempDialog.getByRole('button', { name: 'สร้างลิงก์สมัครชั่วคราว' }).click();
   const inviteInput = tempDialog.getByLabel('ลิงก์สมัครชั่วคราวที่สร้าง');

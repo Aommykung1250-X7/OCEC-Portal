@@ -75,7 +75,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
   const final = type !== "HEAT";
   const [examNo, setExamNo] = useState("");
   const [preview, setPreview] = useState(null);
-  const [recipientName, setRecipientName] = useState("");
   const [{ expiryDate, expiryTime }, setExpiry] = useState(() => {
     const [date, time] = defaultExpiry().split("T");
     return { expiryDate: date, expiryTime: time };
@@ -115,7 +114,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "ตรวจสอบเลขสอบไม่สำเร็จ");
       setPreview(data);
-      setRecipientName(data.name);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -128,7 +126,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
     setError("");
     setCreatedUrl("");
     if (final && !preview?.eligible) return checkNumber();
-    if (!recipientName.trim()) { setError("กรุณากรอกชื่อผู้สมัคร"); return; }
     if (!isCivilDate(expiryDate) || !expiryTime) { setError("กรุณากำหนดวันและเวลาหมดอายุของลิงก์"); return; }
     const isoWithBangkokOffset = `${expiryDate}T${expiryTime}:00+07:00`;
     setCreating(true);
@@ -138,8 +135,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          recipientName: recipientName.trim(),
-          ...(final && { examNo: examNo.trim(), sourceResultRightId: preview.sourceResultRightId,
+          ...(final && { recipientName: preview.name.trim(), examNo: examNo.trim(), sourceResultRightId: preview.sourceResultRightId,
             sourceResultVersionId: preview.sourceResultVersionId }),
           expiresAt: isoWithBangkokOffset,
         }),
@@ -148,7 +144,6 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
       if (!response.ok) throw new Error(result.error || "สร้างลิงก์ไม่สำเร็จ");
       const fullUrl = new URL(result.path, window.location.origin).toString();
       setCreatedUrl(fullUrl);
-      setRecipientName("");
       setPreview(null);
       setExamNo("");
       notify?.("สร้างลิงก์สมัครชั่วคราวแล้ว");
@@ -209,7 +204,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
         </div>
 
         <form className="grid gap-3 rounded-xl border border-[#e2e8f4] bg-[#f8fafe] p-3.5" onSubmit={handleCreate}>
-          {final ? <>
+          {final && <>
             <Field label={`เลขประจำตัวสอบ ${type === "FINAL_X" ? "FINAL" : "HEAT"}`} required>
               <input type="text" maxLength={120} value={examNo} disabled={creating} required
                 onChange={event => { setExamNo(event.target.value); setPreview(null); setError(""); setCreatedUrl(""); }} />
@@ -221,9 +216,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
               <p>รางวัล {preview.award || "—"}</p>
               <strong>{preview.eligible ? "ผ่านเกณฑ์และยังไม่ได้ใช้สิทธิ์" : "ไม่มีสิทธิ์สมัครหรือใช้สิทธิ์แล้ว"}</strong>
             </div>}
-          </> : <Field label="ชื่อผู้สมัคร" required>
-            <input maxLength={160} value={recipientName} onChange={(event) => setRecipientName(event.target.value)} placeholder="เช่น Nicha Srisawat" required />
-          </Field>}
+          </>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="วันหมดอายุ (เวลาไทย)" required>
               <CivilDateInput calendarOnly className="h-11 w-full rounded-xl border border-[#d7e0ee] bg-white px-3 text-ocec-ink" value={expiryDate} onChange={(date) => setExpiry((current) => ({ ...current, expiryDate: date }))} required />
@@ -260,7 +253,7 @@ export function TempLinkManagerDialog({ exam, onClose, notify }) {
                   <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2e8f4] bg-white px-3 py-2.5">
                     <div className="grid min-w-0 gap-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-xs font-semibold text-[#0f1b44]">{link.recipientName}</strong>
+                        <strong className="text-xs font-semibold text-[#0f1b44]">{link.recipientName || `ลิงก์ #${link.id.slice(0, 8)}`}</strong>
                         <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>{badge.label}</span>
                       </div>
                       <small className="text-xs text-[#5a6782] break-all">{link.recipientEmail && link.recipientEmail + " · "}หมดอายุ {fmtTime(link.expiresAt)}</small>
