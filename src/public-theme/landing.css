@@ -192,15 +192,43 @@
 .public-landing-home .home-rounds-nav-btn { padding: 0; }
 .public-landing-home .home-filter-pill.is-active { color: white; background: var(--action); }
 .public-landing-home .home-round-card {
+  container-type: inline-size;
   padding: clamp(18px, 2vw, 32px);
   border-radius: var(--radius);
   box-shadow: none;
 }
 .public-landing-home .home-round-card.is-open { background: #f3f8ff; border-color: #dbeaff; }
-.public-landing-home .home-round-card.is-closed { background: #fafbfd; }
+.public-landing-home .home-round-card.is-closed { background: #fffafa; border-color: #f2d5d9; }
+.public-landing-home .home-round-card.is-upcoming { background: #fafbfd; }
+.public-landing-home .home-round-card.is-upcoming .home-round-code { color: #465575; }
 .public-landing-home .home-round-top { flex-direction: column-reverse; align-items: start; gap: 18px; }
 .public-landing-home .home-round-code { font-size: clamp(18px, 1.46vw, 23px); }
 .public-landing-home .home-round-badge { padding: 5px 12px; font-size: 13px; }
+.public-landing-home .home-round-labels {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.public-landing-home .home-round-badge.is-closed { background: #ffe1e4; color: #a21f36; }
+.public-landing-home .home-round-type {
+  padding: 5px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: #e1edff;
+  color: #154cae;
+}
+.public-landing-home .home-round-type[data-round="FINAL"] { background: #ede7ff; color: #6034a5; }
+.public-landing-home .home-round-type[data-round="FINAL_X"] { background: #ffedbd; color: #814600; }
+@container (max-width: 270px) {
+  .public-landing-home .home-round-badge { font-size: 12px; padding-inline: 8px; }
+  .public-landing-home .home-round-type { font-size: 11px; padding-inline: 7px; letter-spacing: 0; }
+}
 .public-landing-home .home-round-title { margin-top: 6px; min-height: 3em; color: var(--pc-muted); font: 500 16px/1.5 var(--pc-font); }
 .public-landing-home .home-round-date-row { padding-top: 20px; border-top: 1px dashed #c3d5e9; color: var(--action); font-size: 16px; }
 .public-landing-home :is(.home-round-registration, .home-round-registration-dates, .home-round-closed-copy p) { font-size: 14px; white-space: normal; }
@@ -409,6 +437,8 @@
 
 .flight .registration-actions { flex-wrap: wrap; align-items: center; }
 .flight .registration-actions .btn:disabled { opacity: .62; cursor: not-allowed; transform: none; }
+.flight .registration-actions [role=status] { width: 100%; line-height: 1.5; text-wrap: balance; }
+.flight .registration-actions [role=status] a { color: #124bab; font-weight: 700; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .flight .registration-actions [role=status]:empty { display: none; }
 @media (max-width: 700px) {
   .flight .registration-actions { flex-direction: column; align-items: stretch; }

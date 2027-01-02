@@ -49,6 +49,17 @@ test('homepage card titles show the configured round and years sort chronologica
   await expect(finalCard.locator('.home-round-badge')).toHaveText('ยังไม่เปิดรับสมัคร');
   const manuallyClosed = page.locator('#open-exams .home-round-card').filter({ hasText: 'BBB FINAL X 2027' });
   await expect(manuallyClosed.locator('.home-round-badge')).toHaveText('ปิดรับสมัคร');
+  for (const [card, round] of [[heatCard, 'HEAT ROUND'], [finalCard, 'FINAL ROUND'], [manuallyClosed, 'FINAL X ROUND']]) {
+    const tag = card.locator('.home-round-type');
+    await expect(tag).toHaveText(round, { timeout: 1500 });
+    const status = await card.locator('.home-round-badge').boundingBox();
+    const label = await tag.boundingBox();
+    expect(label.x).toBeGreaterThan(status.x + status.width);
+    expect(Math.abs(label.y - status.y)).toBeLessThan(5);
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  const badgeColor = card => card.locator('.home-round-badge').evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(await badgeColor(manuallyClosed)).not.toBe(await badgeColor(finalCard));
   await expect(manuallyClosed.getByRole('button')).toHaveCount(0);
   await expect(heatCard.locator('.home-round-registration-dates')).toHaveText('23 ม.ค. 2027 - 30 ม.ค. 2027');
   await expect(heatCard.locator('.home-round-date-row')).toContainText('วันสอบ 7 ก.พ. 2027');
@@ -190,6 +201,20 @@ test('homepage with no open rounds still lists competitions and offers status lo
   const rounds = page.locator('#open-exams');
   await expect(rounds.locator('.home-round-card').first()).toBeVisible();
   await expect(rounds.locator('.home-round-badge').first()).toHaveText('ยังไม่เปิดรับสมัคร');
+  const actions = page.locator('.registration-actions');
+  const notice = actions.getByRole('status');
+  await expect(notice).toHaveText('ติดตามประกาศการเปิดรับสมัครได้ทาง Facebook : OCEC TH');
+  await expect(notice.getByRole('link')).toHaveAttribute('href', 'https://www.facebook.com/OCECTH');
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await notice.boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    for (const round of ['HEAT', 'FINAL']) {
+      const button = actions.getByRole('button', { name: 'เข้าสู่การสมัครสอบรอบ ' + round });
+      await expect(button).toBeDisabled();
+      expect((await button.boundingBox()).y).toBeGreaterThan(box.y + box.height);
+    }
+  }
   const openFilter = rounds.getByRole('button', { name: 'เฉพาะรอบที่เปิดรับ' });
   await openFilter.click();
   await expect(rounds.getByRole('heading', { name: 'ขณะนี้ยังไม่มีรอบสอบที่เปิดรับสมัคร' })).toBeVisible();

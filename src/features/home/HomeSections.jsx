@@ -12,8 +12,9 @@ import smallFlight from "../../public-theme/assets/flight-small.webp";
 import guide from "../../public-theme/assets/guide.webp";
 
 const COMPETITION_ORDER = ["timo", "bbb", "hkimo", "hkiso", "hkico"];
+const OCEC_FACEBOOK = "https://www.facebook.com/OCECTH";
 const FACEBOOK_PAGES = [
-  ["OCEC-TH", "https://www.facebook.com/OCECTH"],
+  ["OCEC-TH", OCEC_FACEBOOK],
   ["TIMO", "https://www.facebook.com/timo.thailand"],
   ["BBB", "https://www.facebook.com/profile.php?id=100076545241501"],
   ["HKIMO", "https://www.facebook.com/profile.php?id=100063468886052"],
@@ -103,10 +104,16 @@ export function HomeHero({ options, catalogError, featuredExam, featuredCompetit
             <h1 id="homepage-title">ก้าวแรกของคุณ<br /><span>สู่เวทีนานาชาติ</span></h1>
             <p className="hero__lead">สมัครสอบ ติดตามสถานะ และดูผลสอบ<span>ของ OCEC TH</span><br />สำหรับนักเรียน ผู้ปกครอง และโรงเรียน</p>
             <div className="btn-row registration-actions">
+              <span role="status">
+                {catalogError ? <>โหลดรายการสอบไม่สำเร็จ <button type="button" onClick={() => window.location.reload()}>ลองใหม่</button></>
+                  : !catalogLoaded ? "กำลังตรวจสอบรอบสอบ…"
+                  : !options.heat.length && !options.final.length ? (
+                    <>ติดตามประกาศการเปิดรับสมัครได้ทาง <a href={OCEC_FACEBOOK} target="_blank" rel="noopener noreferrer">Facebook : OCEC TH</a></>
+                  ) : !options.heat.length ? "HEAT ยังไม่เปิดรับสมัคร"
+                  : !options.final.length ? "FINAL ยังไม่เปิดรับสมัคร" : null}
+              </span>
               <button type="button" className="btn btn--primary" disabled={!options.heat.length} onClick={onStartApplication}>เข้าสู่การสมัครสอบรอบ HEAT <Arrow forward /></button>
               <button type="button" className="btn btn--primary" disabled={!options.final.length} onClick={() => navigate("apply-final")}>เข้าสู่การสมัครสอบรอบ FINAL <Arrow forward /></button>
-              <span role="status">{catalogError ? <>โหลดรายการสอบไม่สำเร็จ <button type="button" onClick={() => window.location.reload()}>ลองใหม่</button></>
-                : !catalogLoaded ? "กำลังตรวจสอบรอบสอบ…" : [!options.heat.length && "HEAT", !options.final.length && "FINAL"].filter(Boolean).join(" และ ").replace(/(.+)/, "$1 ยังไม่เปิดรับสมัคร")}</span>
               <button type="button" className="btn btn--secondary" onClick={onLookup} aria-label="ตรวจสอบสถานะใบสมัคร">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
                 ตรวจสอบสถานะ
@@ -144,13 +151,18 @@ function RoundCard({ exam, competition, today, onStartApplication, navigate }) {
     : shortOpenDate || shortCloseDate;
   const registrationLabel = shortOpenDate && shortCloseDate ? "ช่วงรับสมัคร" : shortOpenDate ? "วันเปิดรับสมัคร" : "วันปิดรับสมัคร";
   const badgeText = isOpen ? "เปิดรับสมัคร" : isClosed ? "ปิดรับสมัคร" : "ยังไม่เปิดรับสมัคร";
+  const statusClass = isOpen ? "is-open" : isClosed ? "is-closed" : "is-upcoming";
+  const roundLabel = roundType === "FINAL_X" ? (competition.id === "bbb" ? "FINAL X ROUND" : null) : `${roundType} ROUND`;
   const isFinal = roundType === "FINAL" || roundType === "FINAL_X";
 
   return (
-    <article className={`home-round-card${isOpen ? " is-open" : " is-closed"}`}>
+    <article className={`home-round-card ${statusClass}`}>
       <div className="home-round-top">
         <strong className="home-round-code">{formatCompetitionRoundTitle(meta.short, exam)}</strong>
-        <span className={`home-round-badge${isOpen ? " is-open" : ""}`}>{badgeText}</span>
+        <div className="home-round-labels">
+          <span className={`home-round-badge ${statusClass}`}>{badgeText}</span>
+          {roundLabel && <span className="home-round-type" data-round={roundType}>{roundLabel}</span>}
+        </div>
       </div>
       <h3 className="home-round-title">{meta.name}</h3>
       <div className="home-round-date-row">
