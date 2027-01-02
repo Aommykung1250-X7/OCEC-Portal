@@ -150,6 +150,13 @@
     background: #f5f8fe;
     border-radius: 16px;
   }
+  & .oc-roster-grid > label:first-child {
+    grid-column: 1 / -1;
+  }
+  & .oc-roster-grid :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+  }
   & .oc-grid label {
     display: grid;
     gap: 4px;

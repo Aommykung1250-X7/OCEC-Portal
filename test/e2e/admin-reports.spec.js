@@ -162,3 +162,29 @@ test('team formats support editing, conflict protection and confirmed deletion',
   await expect(row).toHaveCount(0);
   expect(await list()).toBeUndefined();
 });
+
+test('result roster uses one row per exam, includes all channels and fits the report dialog', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/portal-admin/registrations&testPersona=admin');
+  await page.locator('main').getByRole('button', { name: 'ส่งออกรายงาน' }).click();
+  const dialog = page.getByRole('dialog', { name: 'ส่งออกรายงาน' });
+  const preset = dialog.getByLabel('รูปแบบรายงาน');
+  await dialog.getByRole('combobox', { name: 'ช่องทางสมัคร', exact: true }).selectOption('กลุ่ม');
+  await dialog.getByLabel('การแยกแถว').selectOption('application');
+  const request = page.waitForRequest(req => req.url().endsWith('/reports/preview') &&
+    req.postDataJSON()?.name === 'รายชื่อสำหรับจับคู่ผลสอบ');
+  await preset.selectOption('รายชื่อสำหรับจับคู่ผลสอบ');
+  expect((await request).postDataJSON()).toMatchObject({
+    mode: 'item', filters: { source: 'all' }, columns: ['number', 'full', 'school', 'grade'],
+  });
+  await expect(dialog.getByLabel('การแยกแถว')).toHaveCount(0);
+  await expect(dialog.getByRole('combobox', { name: 'ช่องทางสมัคร', exact: true })).toHaveCount(0);
+  const grid = dialog.locator('.oc-grid');
+  for (const [width, rows] of [[1280, 3], [660, 4], [390, 7]]) {
+    await page.setViewportSize({ width, height: 850 });
+    expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await grid.evaluate(el => new Set([...el.children].map(x => x.offsetTop)).size)).toBe(rows);
+  }
+  await preset.selectOption('สรุปใบสมัคร');
+  await expect(dialog.getByLabel('การแยกแถว')).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: 'ช่องทางสมัคร', exact: true })).toBeVisible();
+});

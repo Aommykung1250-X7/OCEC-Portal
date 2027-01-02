@@ -60,6 +60,7 @@ export function ReportDialog({ report, years, applications, close }) {
   const [waiting, setWaiting] = useState(false);
   const drag = useRef(null);
   const { columns, filters, mode } = config;
+  const isRoster = config.name === RESULT_ROSTER;
   const ready = preview?.config === config;
   const refresh = () =>
     send('')
@@ -121,7 +122,12 @@ export function ReportDialog({ report, years, applications, close }) {
       mode: p.mode,
       split: !!p.split,
       awardsOnly: !!p.awardsOnly,
-      filters: { ...filters, round: p.round || 'all', status: p.status || 'all' },
+      filters: {
+        ...filters,
+        round: p.round || 'all',
+        status: p.status || 'all',
+        ...(value === RESULT_ROSTER && { source: 'all' }),
+      },
     });
   }
   function selectColumns(next) {
@@ -236,7 +242,11 @@ export function ReportDialog({ report, years, applications, close }) {
                     onChange={() => {
                       setScope(key);
                       update({
-                        filters: { ...(key === 'list' ? report.filters : clearFilters), year: report.year || '' },
+                        filters: {
+                          ...(key === 'list' ? report.filters : clearFilters),
+                          year: report.year || '',
+                          ...(isRoster && { source: 'all' }),
+                        },
                       });
                     }}
                   />
@@ -244,20 +254,22 @@ export function ReportDialog({ report, years, applications, close }) {
                 </label>
               ))}
             </div>
-            {config.name === RESULT_ROSTER && <p>ส่งออกเฉพาะใบสมัครที่อนุมัติและมีเลขสอบแล้ว แยกชีตตามรายการและรอบ เลือกชีตที่ตรงกับไฟล์รางวัล</p>}
-            <div className="oc-grid">
+            {isRoster && <p>ส่งออกเฉพาะใบสมัครที่อนุมัติและมีเลขสอบแล้ว แยกชีตตามรายการและรอบ เลือกชีตที่ตรงกับไฟล์รางวัล</p>}
+            <div className={isRoster ? "oc-grid oc-roster-grid" : "oc-grid"}>
               <Select
                 label="รูปแบบรายงาน"
                 values={choices(['กำหนดเอง', ...Object.keys(presets), ...meta.templates.map((t) => t.name), ...(selected ? [selected.name] : [])])}
                 value={config.name}
                 change={choose}
               />
-              <Select
-                label="การแยกแถว"
-                values={{ item: 'ต่อรายการสอบ', application: 'ต่อใบสมัคร', paper: 'ต่อข้อสอบเก่า' }}
-                value={mode}
-                change={(mode) => update({ mode, split: false, name: 'กำหนดเอง' })}
-              />
+              {!isRoster && (
+                <Select
+                  label="การแยกแถว"
+                  values={{ item: 'ต่อรายการสอบ', application: 'ต่อใบสมัคร', paper: 'ต่อข้อสอบเก่า' }}
+                  value={mode}
+                  change={(mode) => update({ mode, split: false, name: 'กำหนดเอง' })}
+                />
+              )}
               <Select
                 label="ปีที่ส่งออก"
                 values={{ '': 'ทุกปี', ...choices(years) }}
@@ -282,12 +294,14 @@ export function ReportDialog({ report, years, applications, close }) {
                 value={filters.status}
                 change={(v) => filter('status', v)}
               />
-              <Select
-                label="ช่องทางสมัคร"
-                values={{ all: 'ทั้งหมด', กลุ่ม: 'กลุ่ม', รายบุคคล: 'รายบุคคล' }}
-                value={filters.source}
-                change={(v) => filter('source', v)}
-              />
+              {!isRoster && (
+                <Select
+                  label="ช่องทางสมัคร"
+                  values={{ all: 'ทั้งหมด', กลุ่ม: 'กลุ่ม', รายบุคคล: 'รายบุคคล' }}
+                  value={filters.source}
+                  change={(v) => filter('source', v)}
+                />
+              )}
               {['start', 'end'].map((k, i) => (
                 <label key={k}>
                   {i ? 'วันสิ้นสุด' : 'วันเริ่มต้น'}

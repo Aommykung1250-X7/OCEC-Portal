@@ -152,7 +152,7 @@ test('results roster preset roundtrips approved numbered entries with no persona
   const [sheet]=await read(await reportFile(rows,options));
   const mapped=mapSheet('roster',sheet.data,suggestColumnMapping('roster',sheet.data[0]));
   assert.deepEqual(mapped.errors,[]);
-  assert.ok(!sheet.data[0].includes('รหัสรายการสมัคร'));
+  assert.deepEqual(sheet.data[0], ['เลขประจำตัวสอบ', 'ชื่อผู้สมัคร', 'โรงเรียน', 'ระดับชั้น']);
   assert.equal(mapped.rows[0].itemId,undefined);
   const oldSheet = sheet.data.map((row,i) => [...row, i ? itemId : 'รหัสรายการสมัคร']);
   const mapping = suggestColumnMapping('roster',oldSheet[0]);
