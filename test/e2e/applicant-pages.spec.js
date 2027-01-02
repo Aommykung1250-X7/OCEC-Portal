@@ -106,6 +106,45 @@ test('navbar exposes split status/edit menus on desktop, tablet, and mobile and 
   await expectNoHorizontalOverflow(page);
 });
 
+test('My Applications shows individual and group records after starting HEAT without a reload', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+  const individual = await createReviewFixture();
+  const ownerId = await makeHeatSelfOwned(individual.id);
+  const group = await createReviewFixture({ ownerId, source: 'school', schoolName: 'Mixed Account School' });
+  await createReviewFixture({ source: 'school', schoolName: 'Unrelated Account School' });
+  const loaded = page.waitForResponse('**/api/applications/mine');
+  await page.goto('/');
+  const initialList = await (await loaded).json();
+  expect(initialList.applications.map(row => row.id)).toContain(group.id);
+  await page.getByRole('button', { name: 'เข้าสู่การสมัครสอบรอบ HEAT', exact: true }).click();
+  await expect(page).toHaveURL(/\/apply$/);
+  await page.locator('.pc-account-trigger').click();
+  await page.locator('#account-menu-panel').getByRole('button', { name: 'ใบสมัครของฉัน' }).click();
+  await expect(page.locator('.application-card').filter({ hasText: individual.name })).toBeVisible();
+  const card = page.locator('.school-application-card').filter({ hasText: group.schoolName });
+  await expect(card).toBeVisible();
+  await expect(page.locator('main')).not.toContainText('Unrelated Account School');
+  await card.click();
+  await expect(page.locator('.school-application-table')).toContainText(group.name);
+  const added = await createReviewFixture({ ownerId, source: 'school', schoolName: 'Group Added During Review' });
+  await page.goBack();
+  await expect(page.locator('.school-application-card').filter({ hasText: added.schoolName })).toBeVisible();
+  await expect(card).toBeVisible();
+});
+
+test('My Applications refreshes groups saved after the current page loaded', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+  const individual = await createReviewFixture();
+  const ownerId = await makeHeatSelfOwned(individual.id);
+  const loaded = page.waitForResponse('**/api/applications/mine');
+  await page.goto('/');
+  await loaded;
+  const group = await createReviewFixture({ ownerId, source: 'school', schoolName: 'Newly Saved Group' });
+  await page.locator('.pc-account-trigger').click();
+  await page.locator('#account-menu-panel').getByRole('button', { name: 'ใบสมัครของฉัน' }).click();
+  await expect(page.locator('.school-application-card').filter({ hasText: group.schoolName })).toBeVisible();
+});
+
 test('signed-in user opens My Applications from account menu on desktop and mobile and direct links still work', async ({ page }) => {
   const fixture = await createReviewFixture();
   await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');

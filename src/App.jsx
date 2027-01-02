@@ -995,7 +995,7 @@ function App() {
   const [catalogError, setCatalogError] = useState(false);
   const [catalogLoaded, setCatalogLoaded] = useState(!BACKEND_ENABLED);
   const [applicationLoad, setApplicationLoad] = useState(null);
-  const [applicationRetry, setApplicationRetry] = useState(0);
+  const [applicationRevision, setApplicationRevision] = useState(0);
 
   const [tempInviteToken, setTempInviteToken] = useState(() => registrationToken(page));
   const [tempInviteState, setTempInviteState] = useState({ status: "idle", data: null, error: "" });
@@ -1008,7 +1008,7 @@ function App() {
   const adminCollectionPage = ['admin-list', 'admin-home', 'admin-review', 'admin-mock-papers', 'admin-results', 'admin-final-ids'].includes(page);
   const applicationEndpoint = adminPage ? (adminCollectionPage ? '/api/admin/applications' : '') : '/api/applications/mine';
   const authUserId = authProfile?.id;
-  const loadKey = JSON.stringify([authUserId, applicationEndpoint, applicationRetry]);
+  const loadKey = JSON.stringify([authUserId, applicationEndpoint, applicationRevision]);
   const loadStatus = applicationLoad?.key === loadKey ? applicationLoad.status : "loading";
 
   const refreshApplicationData = useCallback(async (signal) => {
@@ -1309,7 +1309,8 @@ function App() {
   const activeEditableApplication = publicEditApplication?.id === activeApplicationId
     ? publicEditApplication
     : applications.find((item) => item.id === activeApplicationId);
-  const visibleApplications = persona === "coordinator" || persona === "admin"
+  // The account API already scopes records by owner. Persona filters belong to the demo only.
+  const visibleApplications = BACKEND_ENABLED || persona === "coordinator" || persona === "admin"
     ? applications
     : persona === "guest"
       ? applications.filter((item) => item.owner === "guest")
@@ -1318,7 +1319,7 @@ function App() {
   const requiresRegistrationLogin = BACKEND_ENABLED && !authProfile && page === "apply-heat" && Boolean(tempInviteToken);
 
   useEffect(() => {
-    const syncRoute = () => {
+    const syncRoute = (event) => {
       const route = routeFromLocation();
       const canonicalPath = routeUrlFor(route.page, route.applicationId);
       const currentPath = window.location.pathname;
@@ -1329,6 +1330,7 @@ function App() {
         window.history.replaceState(null, "", `${canonicalPath}${window.location.search}`);
       }
       setAdminPortalPath(isAdminPortalPath() || route.page.startsWith('admin-'));
+      if (event?.type === "popstate" && route.page === "applications") setApplicationRevision(value => value + 1);
       setPage(route.page);
       setTempInviteToken(registrationToken(route.page));
       setActiveApplicationId(route.applicationId || "");
@@ -1381,6 +1383,7 @@ function App() {
     setSelectedAdminCompetitionId(resolvedPage === "admin-round" ? competitionId : "");
     if (applicationId !== undefined) setActiveApplicationId(applicationId || "");
     else if (resolvedPage === "edit-verify") setActiveApplicationId("");
+    if (resolvedPage === "applications") setApplicationRevision(value => value + 1);
     setPage(resolvedPage);
     setMenuOpen(false);
     const isAdminTarget = resolvedPage.startsWith("admin-");
@@ -2441,7 +2444,7 @@ function App() {
       || (page === "application-detail" && !adminEditApplication)
       || (page === "edit-application" && !activeEditableApplication);
     if (BACKEND_ENABLED && authUserId && needsAccountData && loadStatus === "error") {
-      return <PublicLoadError message="ไม่สามารถโหลดข้อมูลใบสมัครได้" onRetry={() => setApplicationRetry(value => value + 1)} />;
+      return <PublicLoadError message="ไม่สามารถโหลดข้อมูลใบสมัครได้" onRetry={() => setApplicationRevision(value => value + 1)} />;
     }
     switch (page) {
       case "privacy":

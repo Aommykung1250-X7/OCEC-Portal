@@ -70,17 +70,17 @@ export async function closeFixtures() {
   pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 }
 
-export async function createReviewFixture({ mimeType = 'image/png', source = 'self', roundId = 'bbb-heat-2569', schoolName = 'Review School' } = {}) {
+export async function createReviewFixture({ ownerId, mimeType = 'image/png', source = 'self', roundId = 'bbb-heat-2569', schoolName = 'Review School' } = {}) {
   const suffix = randomBytes(5).toString('hex');
   const firstName = nameFixture(`Review${suffix}`);
-  const owner = await pool.query(`INSERT INTO users(google_sub,email,display_name)
-    VALUES($1,$2,'Review Owner') RETURNING id`, [`review-${suffix}`, `review-owner-${suffix}@example.test`]);
+  const owner = ownerId ? await pool.query('SELECT id,email FROM users WHERE id=$1', [ownerId]) : await pool.query(`INSERT INTO users(google_sub,email,display_name)
+    VALUES($1,$2,'Review Owner') RETURNING id,email`, [`review-${suffix}`, `review-owner-${suffix}@example.test`]);
   const applicant = await pool.query(`INSERT INTO applicants(first_name_en,last_name_en,date_of_birth,school_name,contact_email,contact_phone)
     VALUES($1,'Student','2017-01-01',$2,$3,'0812345678') RETURNING id`, [firstName, schoolName, `review-${suffix}@example.test`]);
   let schoolBatchId = null;
   if (source === 'school') {
     const batch = await pool.query(`INSERT INTO school_batches(coordinator_user_id,coordinator_email,school_name,source,total_satang,status)
-      VALUES($1,$2,$3,'manual',75500,'pending') RETURNING id`, [owner.rows[0].id, `review-owner-${suffix}@example.test`, schoolName]);
+      VALUES($1,$2,$3,'manual',75500,'pending') RETURNING id`, [owner.rows[0].id, owner.rows[0].email, schoolName]);
     schoolBatchId = batch.rows[0].id;
   }
   const application = await pool.query(`INSERT INTO applications(applicant_id,owner_user_id,school_batch_id,source,status,registration_total_satang,submitted_at)
