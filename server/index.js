@@ -931,35 +931,42 @@ export function buildApp({
   }, async (request, reply) => reply.code(201).send({
     batch: await submitSchoolBatch(request.body, request.user.id, request.user.email, request.headers['idempotency-key']),
   }));
-  app.patch('/api/applications/:id/profile', { preHandler: requireUser, schema: {
-    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
-    body: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
-      templatePublicationOptOut: { type: 'boolean', const: false },
+  const editProfileSchema = { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
+      templatePublicationOptOut: { type: 'boolean' },
+      certificateSchoolName: { type: 'string', maxLength: 255 },
       firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
       firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
       schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'registration-email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
       address: { type: 'object', additionalProperties: { type: 'string', maxLength: 255 }, maxProperties: 20 },
-    } },
-  } }, async (request) => ({ application: await updateOwnedApplicationProfile(request.params.id, request.body, request.user.id) }));
+    } };
+  const editIdentitySchema = { type: 'object', additionalProperties: false, required: ['accessToken'], properties: {
+    accessToken: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+  } };
+  app.patch('/api/applications/:id/profile', { preHandler: requireUser,
+    schema: { params: idParams, body: editProfileSchema },
+  }, async (request) => ({ application: await updateOwnedApplicationProfile(request.params.id, request.body, request.user.id) }));
   app.patch('/api/public/applications/:id/profile', { onRequest: sensitiveNoStore, preHandler: publicLookupRateLimit('edit-save', 120, 30), schema: {
-    params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+    params: idParams,
     body: { type: 'object', additionalProperties: false, required: ['identity','profile'], properties: {
-      identity: { type: 'object', additionalProperties: false, required: ['accessToken'], properties: {
-        accessToken: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-      } },
-      profile: { type: 'object', additionalProperties: false, required: ['firstNameEn','middleNameEn','lastNameEn','schoolName','contactEmail','contactPhone','address'], properties: {
-        templatePublicationOptOut: { type: 'boolean', const: false },
-        firstNameEn: { type: 'string', minLength: 1, maxLength: 120 }, middleNameEn: { type: 'string', maxLength: 120 }, lastNameEn: { type: 'string', minLength: 1, maxLength: 120 },
-        firstNameTh: { type: 'string', maxLength: 120 }, lastNameTh: { type: 'string', maxLength: 120 },
-        schoolName: { type: 'string', minLength: 1, maxLength: 255 }, contactEmail: { type: 'string', format: 'registration-email' }, contactPhone: { type: 'string', minLength: 8, maxLength: 30 },
-        address: { type: 'object', additionalProperties: { type: 'string', maxLength: 255 }, maxProperties: 20 },
-      } },
+      identity: editIdentitySchema, profile: editProfileSchema,
     } },
   } }, async (request) => {
     const { identity, profile } = request.body;
     const { application, ...updated } = await updatePublicApplicationProfile(request.params.id, profile, identity);
     return { updated, application };
   });
+
+  const publicPhotoLimit = publicLookupRateLimit('edit-photo', 120, 12);
+  app.post('/api/public/applications/:id/certificate-photo', {
+    onRequest: largeEditHooks, preHandler: publicPhotoLimit,
+    schema: { params: idParams, body: { type: 'object', additionalProperties: false, required: ['identity', 'photo'],
+      properties: { identity: editIdentitySchema, photo: certificatePhotoSchema } } },
+  }, request => uploadCertificatePhoto(request.params.id, request.body.photo, null, null, false, request.body.identity));
+  app.delete('/api/public/applications/:id/certificate-photo', {
+    onRequest: sensitiveNoStore, preHandler: publicPhotoLimit,
+    schema: { params: idParams, body: { type: 'object', additionalProperties: false, required: ['identity'],
+      properties: { identity: editIdentitySchema } } },
+  }, request => removeCertificatePhoto(request.params.id, null, null, false, request.body.identity));
 
   app.get('/api/admin/registration-queue/:id', {
     onRequest: sensitiveNoStore, preHandler: requireAdmin, schema: { params: idParams },

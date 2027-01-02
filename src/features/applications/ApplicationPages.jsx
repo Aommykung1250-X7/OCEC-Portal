@@ -4,6 +4,8 @@ import { formatGregorianCompetitionYear, getCompetitionDisplayMeta, formatCompet
 import { FinalBookingSummary } from './FinalBookingSummary.jsx';
 import { useState } from "react";
 import { Button, Field, Icon, PageHeading, StatusBadge } from "../../components/ui/index.jsx";
+import { FORM_SCHOOLS } from "../../schoolCatalog.js";
+import { SchoolField } from "./SchoolField.jsx";
 import { FinalShirtSection } from "./FinalShirtSection.jsx";
 import { formatThaiDate } from "../../examUtils.js";
 import { getApplicationHeatResultState } from "../../application-results.js";
@@ -249,11 +251,21 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
 }
 
 export function EditApplicationPage({ application, onSave, onSaveCertificatePhoto, navigate, examCatalog, publicAccess = false, publicCredentials = null }) {
-  const [form, setForm] = useState(() => getApplicantEditValues(application));
-  const [withdrawOptOut, setWithdrawOptOut] = useState(false);
+  const [form, setForm] = useState(() => {
+    const values = getApplicantEditValues(application);
+    const custom = values.school && (values.school === application.studentInformation?.certificateSchoolName || !FORM_SCHOOLS.includes(values.school));
+    return {
+      ...values,
+      school: custom ? "Other" : values.school,
+      certificateSchoolName: custom ? values.school : "",
+      templatePublicationOptOut: Boolean(application.templatePublicationOptOut),
+    };
+  });
+  const school = form.school === "Other" ? form.certificateSchoolName.trim() : form.school.trim();
   const [attempted, setAttempted] = useState(false);
   const issues = englishNameErrors(form);
-  if (!form.school.trim()) issues.school = "กรุณากรอกชื่อโรงเรียน";
+  if (!form.school) issues.school = "กรุณาเลือกโรงเรียน";
+  if (form.school === "Other" && !school) issues.certificateSchoolName = "กรุณากรอกชื่อโรงเรียนภาษาอังกฤษ";
   if (!isRegistrationEmail(form.email.trim())) issues.email = "กรุณากรอกอีเมลติดต่อให้ถูกต้อง";
   if (form.phone.replace(/\D/g, "").length < 4) issues.phone = "กรุณากรอกหมายเลขโทรศัพท์อย่างน้อย 4 หลัก";
   const [error, setError] = useState("");
@@ -274,17 +286,14 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
         ? "ยังไม่ได้กำหนดวันปิดรับการแก้ไขสำหรับรอบนี้"
         : "พ้นกำหนดแก้ไขข้อมูลแล้ว";
 
-  const publicationPreference = application.templatePublicationOptOut === true && (
+  const publicationPreference = (
     <div className="grid gap-2">
       <label className="flex items-start gap-3">
-        <input type="checkbox" className="mt-1 size-5 shrink-0" checked={!withdrawOptOut}
-          disabled={!editable || saving} onChange={(event) => {
-            setWithdrawOptOut(!event.target.checked);
-            setSaved(false);
-          }} />
+        <input type="checkbox" className="mt-1 size-5 shrink-0" checked={form.templatePublicationOptOut}
+          disabled={!editable || saving} onChange={(event) => updateField("templatePublicationOptOut", event.target.checked)} />
         ไม่ประสงค์ให้เผยแพร่เทมเพลตแสดงความยินดีบนช่องทางสาธารณะ
       </label>
-      <small>ยกเลิกเครื่องหมายแล้วบันทึกได้โดยไม่ต้องอัปโหลดรูปใหม่</small>
+      <small>เปลี่ยนตัวเลือกนี้แล้วกดบันทึกการแก้ไขได้โดยไม่ต้องอัปโหลดรูปใหม่</small>
     </div>
   );
 
@@ -298,7 +307,9 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
       return;
     }
     const nameParts = { firstName: form.firstName.trim(), middleName: form.middleName?.trim() || "", lastName: form.lastName.trim() };
-    const studentInformation = { ...application.studentInformation, ...form, ...nameParts, school: form.school.trim(), email: form.email.trim(), phone: form.phone.trim() };
+    const { templatePublicationOptOut, ...student } = form;
+    const studentInformation = { ...application.studentInformation, ...student, ...nameParts, school,
+      certificateSchoolName: form.school === "Other" ? school : "", email: form.email.trim(), phone: form.phone.trim() };
     setSaving(true);
     setError("");
     setSaved(false);
@@ -306,12 +317,12 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
       const result = await onSave(application.id, {
         candidate: [nameParts.firstName, nameParts.middleName, nameParts.lastName].filter(Boolean).join(" "),
         nameParts,
-        school: form.school.trim(),
+        school,
         contactEmail: form.email.trim(),
         phone: form.phone.trim(),
         phoneLast4: form.phone.replace(/\D/g, "").slice(-4),
         studentInformation,
-        ...(application.templatePublicationOptOut && withdrawOptOut ? { templatePublicationOptOut: false } : {}),
+        ...(templatePublicationOptOut !== Boolean(application.templatePublicationOptOut) ? { templatePublicationOptOut } : {}),
       }, publicCredentials);
       if (result?.error) setError(result.error);
       else if (result?.ok) setSaved(true);
@@ -411,9 +422,15 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
               >
                 <input value={form.thaiLastName} disabled={inputsDisabled} onChange={field("thaiLastName")} placeholder="นามสกุลภาษาไทย" />
               </Field>
-              <Field error={attempted && issues.school} className="pc-service-field pc-edit-field-full" label="โรงเรียน" required>
-                <input value={form.school} disabled={inputsDisabled} onChange={field("school")} />
-              </Field>
+              <SchoolField className="pc-service-field pc-edit-field-full" error={attempted && issues.school}
+                value={form.school} disabled={inputsDisabled} onChange={value => updateField("school", value)} />
+              {form.school === "Other" && (
+                <Field className="pc-service-field pc-edit-field-full" label="School Name in English / ชื่อโรงเรียน" required
+                  error={attempted && issues.certificateSchoolName} hint="ระบุชื่อโรงเรียนเป็นภาษาอังกฤษสำหรับแสดงบนเกียรติบัตร">
+                  <input value={form.certificateSchoolName} placeholder="ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ" maxLength={255}
+                    disabled={inputsDisabled} onChange={field("certificateSchoolName")} />
+                </Field>
+              )}
             </div>
           </section>
 
@@ -470,6 +487,19 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
             </div>
           </section>
 
+          {onSaveCertificatePhoto ? (
+            <CertificatePhotoSection application={application}
+              availability={getCertificatePhotoAvailability(application, examCatalog)}
+              onSave={(photo) => onSaveCertificatePhoto(application.id, photo, publicCredentials)}>
+              {publicationPreference}
+            </CertificatePhotoSection>
+          ) : (
+            <section className="surface grid gap-3 p-4">
+              <h3>รูปนักเรียน</h3>
+              {publicationPreference}
+            </section>
+          )}
+
           <section className="pc-results-card pc-edit-section pc-edit-locked-card">
             <div className="pc-service-section-head">
               <span className="pc-service-section-icon is-muted"><Icon name="lock" size={18} /></span>
@@ -519,19 +549,6 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
               </div>
             </div>
           </section>
-
-          {!publicAccess && onSaveCertificatePhoto ? (
-            <CertificatePhotoSection application={application}
-              availability={getCertificatePhotoAvailability(application, examCatalog)}
-              onSave={(photo) => onSaveCertificatePhoto(application.id, photo)}>
-              {publicationPreference}
-            </CertificatePhotoSection>
-          ) : publicationPreference && (
-            <section className="surface grid gap-3 p-4">
-              <h3>รูปนักเรียน</h3>
-              {publicationPreference}
-            </section>
-          )}
 
           {error ? (
             <div className="pc-results-error pc-service-alert" role="alert">
@@ -724,6 +741,7 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
 
 function CertificatePhotoSection({ application, availability, onSave, children }) {
   const photo = application.certificatePhoto;
+  const hasPhoto = Boolean(photo?.url || application.hasCertificatePhoto);
   const isFinal = ["FINAL","FINAL_X"].includes(getApplicationRoundType(application));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -762,8 +780,14 @@ function CertificatePhotoSection({ application, availability, onSave, children }
   return (
     <section className="surface certificate-photo-section">
       <div className="certificate-photo-copy"><span className="certificate-photo-icon"><Icon name="image" /></span><div><p className="eyebrow">{isFinal ? "รูปที่ส่งพร้อมใบสมัคร Final / Final X" : "ช่วงแก้ไขข้อมูลใบสมัคร"}</p><h2>{isFinal ? "รูปสำหรับจัดทำเกียรติบัตร" : "รูปนักเรียน (ไม่บังคับ)"}</h2><p>{isFinal ? "เปลี่ยนรูปได้เมื่อใบสมัครได้รับอนุมัติและยังอยู่ในช่วงแก้ไขข้อมูล" : HEAT_PHOTO_DESCRIPTION}</p><small>รองรับ JPG, PNG หรือ WebP · ไม่เกิน 10 MB · จัดเก็บใน Google Drive</small></div></div>
-      {photo?.url ? <>
-        <div className="certificate-photo-preview"><img src={photo.url} alt={`รูปนักเรียนของ ${application.candidate}`} /><span><strong>{photo.name}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canRemove ? <Button type="button" variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={() => onSave(null)}>ลบรูป</Button> : null}</div>
+      {hasPhoto ? <>
+        <div className="certificate-photo-preview">{photo?.url && <img src={photo.url} alt={`รูปนักเรียนของ ${application.candidate}`} />}<span><strong>{photo?.name || "รูปนักเรียน"}</strong><small>อัปโหลดแล้ว{availability.canUpload ? (isFinal ? " · เลือกเปลี่ยนรูปได้" : " · เลือกเปลี่ยนหรือลบรูปได้") : ""}</small></span>{availability.canUpload ? <label className="button button-outline certificate-photo-change"><Icon name="upload" size={16} /><span>{busy ? "กำลังอัปโหลด…" : "เปลี่ยนรูปภาพ"}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label> : null}{availability.canRemove ? <Button type="button" variant="text" icon="close" className="certificate-photo-remove" disabled={busy} onClick={async () => {
+          setBusy(true);
+          setError("");
+          try { await onSave(null); }
+          catch (removeError) { setError(removeError?.message || "ลบรูปนักเรียนไม่สำเร็จ"); }
+          finally { setBusy(false); }
+        }}>ลบรูป</Button> : null}</div>
         {!availability.canUpload ? <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถแก้ไขรูปได้</strong><p>{availabilityMessage}</p></div></div> : null}
       </> : availability.canUpload ? <label className="file-drop file-drop-inline certificate-photo-upload"><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /><span className="file-drop-icon"><Icon name="upload" /></span><span className="file-drop-copy"><strong>{busy ? "กำลังอัปโหลดรูปภาพ…" : (isFinal ? "เพิ่มรูปภาพสำหรับเกียรติบัตร" : "เพิ่มรูปนักเรียน (ไม่บังคับ)")}</strong><small>รูปจะถูกจัดเก็บในโฟลเดอร์ Google Drive ตามรายการสอบและรอบ</small></span><span className="file-select-label">เลือกไฟล์</span></label> : <div className="notice notice-amber"><Icon name="lock" /><div><strong>ไม่สามารถอัปโหลดรูปได้</strong><p>{availabilityMessage}</p></div></div>}
       {error ? <p className="inline-error certificate-photo-error" role="alert"><Icon name="info" size={15} />{error}</p> : null}

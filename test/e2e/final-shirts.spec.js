@@ -130,7 +130,8 @@ test('owner can withdraw template opt-out in the photo section without uploading
   await expect(page.locator('.pc-edit-saved-notice')).toBeVisible();
   await page.reload();
   await expect(page.locator('.certificate-photo-section')).toBeVisible();
-  await expect(preference).toHaveCount(0);
+  await expect(preference).toBeVisible();
+  await expect(preference).not.toBeChecked();
 });
 
 test('failed shirt writes show an error and can be retried without claiming success', async ({ page }) => {

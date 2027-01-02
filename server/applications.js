@@ -10,7 +10,7 @@ import { isCivilDate } from '../shared/civilDate.js';
 import { normalizeIdentityText as normalize, registrationIdentity } from '../shared/registrationIdentity.js';
 import { notifyApplicationSubmitted } from './applicationReviewEvents.js';
 import { deleteRegistrationDraft } from './registrationDrafts.js';
-import { applicationEditWindow, assertApplicationAccess, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
+import { applicationEditWindow, assertApplicationAccess, loadApplicationAccessContext, ACCOUNT_APPLICATION_ACCESS_SQL } from './applicationAccess.js';
 import { ensureFinalXInvitations } from './finalEligibility.js';
 import { deleteGoogleDriveFile, downloadGoogleDriveFile, EMAIL_BRAND, uploadGoogleDriveFile } from './googleWorkspace.js';
 import { encryptQueuedEmailText, enqueueIntegrationJob } from './integrationQueue.js';
@@ -1665,20 +1665,22 @@ export async function updateAdminApplication(applicationId, input, adminUserId) 
   }
 }
 
+async function requirePublicEditGrant(client, applicationId, version, identity) {
+  const grant = await client.query(`SELECT 1 FROM public_edit_access
+    WHERE application_id=$1 AND token_hash=$2 AND application_version=$3 AND expires_at>clock_timestamp()`,
+  [applicationId, hashToken(identity.accessToken || ''), version]);
+  if (!grant.rowCount) throw invalid('สิทธิ์แก้ไขหมดอายุหรือข้อมูลมีการเปลี่ยนแปลง กรุณายืนยันตัวตนใหม่', 403);
+}
+
 async function updateApplicationProfile(applicationId, input, { ownerId = null, publicIdentity = null } = {}) {
   return transaction(async (client) => {
     const found = await client.query(`SELECT a.id AS application_id,a.applicant_id,a.owner_user_id,a.school_batch_id,a.template_publication_opt_out,a.status,a.version,
-      ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,ap.date_of_birth,ap.school_name,ap.contact_email,ap.contact_phone,ap.address
+      ap.first_name_en,ap.middle_name_en,ap.last_name_en,ap.first_name_th,ap.last_name_th,ap.date_of_birth,ap.certificate_school_name,ap.school_name,ap.contact_email,ap.contact_phone,ap.address
       FROM applications a JOIN applicants ap ON ap.id=a.applicant_id WHERE a.id=$1 AND a.deleted_at IS NULL FOR UPDATE OF a,ap`, [applicationId]);
     if (!found.rowCount) throw invalid('Application not found', 404);
     const target = found.rows[0];
     if (ownerId && target.owner_user_id !== ownerId) throw invalid('You do not have permission to edit this application', 403);
-    if (publicIdentity) {
-      const grant = await client.query(`SELECT 1 FROM public_edit_access
-        WHERE application_id=$1 AND token_hash=$2 AND application_version=$3 AND expires_at>clock_timestamp()`,
-      [applicationId, hashToken(publicIdentity.accessToken || ''), target.version]);
-      if (!grant.rowCount) throw invalid('สิทธิ์แก้ไขหมดอายุหรือข้อมูลมีการเปลี่ยนแปลง กรุณายืนยันตัวตนใหม่', 403);
-    }
+    if (publicIdentity) await requirePublicEditGrant(client, applicationId, target.version, publicIdentity);
     async function withPublicView(updated) {
       if (!publicIdentity) return updated;
       const [app] = await queryApplications({ applicationId, client });
@@ -1717,8 +1719,18 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
       ['นามสกุลภาษาไทย', target.last_name_th || '', next.thaiLastName], ['โรงเรียน', target.school_name, next.schoolName],
       ['อีเมลติดต่อ', target.contact_email, next.contactEmail], ['เบอร์โทรศัพท์', target.contact_phone, next.contactPhone],
     ].filter(([, before, after]) => String(before ?? '') !== String(after ?? ''));
-    const withdrawOptOut = input.templatePublicationOptOut === false && target.template_publication_opt_out === true;
-    if (withdrawOptOut) targetChanges.push(['งดเผยแพร่เทมเพลต', 'งดเผยแพร่', 'ไม่ได้เลือก']);
+    const optOut = input.templatePublicationOptOut ?? target.template_publication_opt_out;
+    if (optOut !== target.template_publication_opt_out) {
+      const label = value => value ? 'งดเผยแพร่' : 'ไม่ได้เลือก';
+      targetChanges.push(['งดเผยแพร่เทมเพลต', label(target.template_publication_opt_out), label(optOut)]);
+    }
+    const certificateSchool = input.certificateSchoolName === undefined
+      ? (next.schoolName === target.school_name ? target.certificate_school_name : null)
+      : input.certificateSchoolName.trim() || null;
+    if (certificateSchool && certificateSchool !== next.schoolName) throw invalid('ชื่อโรงเรียนสำหรับเกียรติบัตรไม่ตรงกับใบสมัคร');
+    if (certificateSchool !== target.certificate_school_name) {
+      targetChanges.push(['โรงเรียนบนเกียรติบัตร', target.certificate_school_name, certificateSchool]);
+    }
     const previousTargetAddress = normalizeAddressObject(target.address);
     if (!isDeepStrictEqual(previousTargetAddress, next.address)) {
       targetChanges.push(['ที่อยู่', JSON.stringify(previousTargetAddress), JSON.stringify(next.address)]);
@@ -1726,10 +1738,10 @@ async function updateApplicationProfile(applicationId, input, { ownerId = null, 
     if (!targetChanges.length) return withPublicView({ id: applicationId, status: 'approved', editDeadline: deadline.edit_deadline });
 
     await client.query(`UPDATE applicants SET first_name_en=$1,middle_name_en=$2,last_name_en=$3,first_name_th=$4,last_name_th=$5,school_name=$6,
-      contact_email=$7,contact_phone=$8,address=$9::jsonb WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id]);
+      contact_email=$7,contact_phone=$8,address=$9::jsonb,certificate_school_name=$11 WHERE id=$10`, [next.firstName, next.middleName, next.lastName, next.thaiFirstName, next.thaiLastName, next.schoolName, next.contactEmail, next.contactPhone, JSON.stringify(next.address), target.applicant_id, certificateSchool]);
     const updated = await client.query(`UPDATE applications SET version=version+1,
-      template_publication_opt_out=CASE WHEN $2 THEN false ELSE template_publication_opt_out END
-      WHERE id=$1 RETURNING version`, [applicationId, withdrawOptOut]);
+      template_publication_opt_out=$2
+      WHERE id=$1 RETURNING version`, [applicationId, optOut]);
     if (publicIdentity) await client.query('UPDATE public_edit_access SET application_version=$2 WHERE application_id=$1', [applicationId, updated.rows[0].version]);
     for (const duplicateUpdate of duplicateUpdates) {
       await client.query('UPDATE application_items SET duplicate_key=$1 WHERE id=$2', [duplicateUpdate.key, duplicateUpdate.itemId]);
@@ -1767,17 +1779,12 @@ export async function parseCertificatePhoto(photo) {
   return { buffer, mimeType, extension, fileName: `${baseName}.${extension}`, sha256: createHash('sha256').update(buffer).digest('hex') };
 }
 
-async function getPhotoUploadContext(applicationId, userId, _userEmail, isAdmin) {
-  const application = await assertApplicationAccess(getPool(), applicationId, { id: userId, is_admin: isAdmin }, {
-    action: 'photo',
-    notFoundMessage: 'ไม่พบใบสมัคร',
-    forbiddenMessage: 'ไม่มีสิทธิ์จัดการภาพของใบสมัครนี้',
-  });
+async function getPhotoUploadContext(applicationId, userId, isAdmin, publicIdentity) {
+  const application = await assertCertificatePhotoPermission(getPool(), applicationId, userId, isAdmin, publicIdentity, false);
   const items = await getPool().query(`SELECT ai.id AS application_item_id,ai.exam_number,r.id AS round_id,r.year,r.round_type,
       c.short_name,c.name AS competition_name
     FROM application_items ai JOIN exam_rounds r ON r.id=ai.exam_round_id JOIN competitions c ON c.id=r.competition_id
     WHERE ai.application_id=$1 ORDER BY ai.id`, [applicationId]);
-  assertCertificatePhotoState(application.status, await applicationEditWindow(getPool(), applicationId));
   return { application, items: items.rows };
 }
 
@@ -1786,14 +1793,20 @@ function assertCertificatePhotoState(status, eligibility) {
   if (!eligibility.editable) throw invalid('สามารถจัดการรูปนักเรียนได้เฉพาะในช่วงแก้ไขข้อมูลใบสมัครเท่านั้น', 409);
 }
 
-async function assertCertificatePhotoPermission(db, applicationId, userId, _userEmail, isAdmin) {
-  const application = await assertApplicationAccess(db, applicationId, { id: userId, is_admin: isAdmin }, {
-    action: 'photo',
-    forUpdate: true,
-    notFoundMessage: 'ไม่พบใบสมัคร',
-    forbiddenMessage: 'ไม่มีสิทธิ์จัดการภาพของใบสมัครนี้',
-  });
+async function assertCertificatePhotoPermission(db, applicationId, userId, isAdmin, publicIdentity, forUpdate = true) {
+  let application;
+  if (publicIdentity) {
+    application = await loadApplicationAccessContext(db, applicationId, { forUpdate });
+    if (!application) throw invalid('ไม่พบใบสมัคร', 404);
+    await requirePublicEditGrant(db, applicationId, application.version, publicIdentity);
+  } else {
+    application = await assertApplicationAccess(db, applicationId, { id: userId, is_admin: isAdmin }, {
+      action: 'photo', forUpdate, notFoundMessage: 'ไม่พบใบสมัคร',
+      forbiddenMessage: 'ไม่มีสิทธิ์จัดการภาพของใบสมัครนี้',
+    });
+  }
   assertCertificatePhotoState(application.status, await applicationEditWindow(db, applicationId));
+  return application;
 }
 
 function certificatePhotoFileName(application, item, mimeType, existingFileName = '') {
@@ -1840,9 +1853,9 @@ async function uploadInitialCertificatePhoto(client, applicationId, photo, userI
   }
 }
 
-export async function uploadCertificatePhoto(applicationId, photoInput, userId, userEmail, isAdmin = false) {
+export async function uploadCertificatePhoto(applicationId, photoInput, userId, _userEmail, isAdmin = false, publicIdentity = null) {
   const photo = await parseCertificatePhoto(photoInput);
-  const { application, items } = await getPhotoUploadContext(applicationId, userId, userEmail, isAdmin);
+  const { application, items } = await getPhotoUploadContext(applicationId, userId, isAdmin, publicIdentity);
   const uploads = [];
   try {
     for (const item of items) {
@@ -1859,7 +1872,7 @@ export async function uploadCertificatePhoto(applicationId, photoInput, userId, 
       uploads.push({ ...item, driveFileId: driveFile.id, fileName });
     }
     const oldFileIds = await transaction(async (client) => {
-      await assertCertificatePhotoPermission(client, applicationId, userId, userEmail, isAdmin);
+      await assertCertificatePhotoPermission(client, applicationId, userId, isAdmin, publicIdentity);
       const prior = await client.query('SELECT application_item_id,drive_file_id FROM certificate_photos WHERE application_item_id=ANY($1::uuid[]) FOR UPDATE', [items.map((item) => item.application_item_id)]);
       for (const upload of uploads) await client.query(`INSERT INTO certificate_photos(application_item_id,drive_file_id,file_name,uploaded_by,mime_type,sha256,file_size,uploaded_at,updated_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,now(),now()) ON CONFLICT(application_item_id) DO UPDATE SET
@@ -1878,11 +1891,11 @@ export async function uploadCertificatePhoto(applicationId, photoInput, userId, 
   }
 }
 
-export async function removeCertificatePhoto(applicationId, userId, userEmail, isAdmin = false) {
-  const { items } = await getPhotoUploadContext(applicationId,userId,userEmail,isAdmin);
+export async function removeCertificatePhoto(applicationId, userId, _userEmail, isAdmin = false, publicIdentity = null) {
+  const { items } = await getPhotoUploadContext(applicationId, userId, isAdmin, publicIdentity);
   if(items.some(item=>['FINAL','FINAL_X'].includes(item.round_type)))throw invalid('รูปเกียรติบัตรรอบ Final เป็นข้อมูลบังคับ กรุณาเปลี่ยนรูปแทนการลบ',409);
   const removed = await transaction(async (client) => {
-    await assertCertificatePhotoPermission(client, applicationId, userId, userEmail, isAdmin);
+    await assertCertificatePhotoPermission(client, applicationId, userId, isAdmin, publicIdentity);
     const existing = await client.query('SELECT cp.application_item_id,cp.drive_file_id FROM certificate_photos cp JOIN application_items ai ON ai.id=cp.application_item_id WHERE ai.application_id=$1 FOR UPDATE OF cp', [applicationId]);
     await client.query('DELETE FROM certificate_photos cp USING application_items ai WHERE cp.application_item_id=ai.id AND ai.application_id=$1', [applicationId]);
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
@@ -2309,6 +2322,7 @@ function publicEditApplication(application) {
     status: application.status,
     canEdit: application.canEdit,
     templatePublicationOptOut: application.templatePublicationOptOut,
+    hasCertificatePhoto: Boolean(application.certificatePhoto),
     editDeadline: application.editDeadline,
     candidate: application.candidate,
     nameParts: application.nameParts,
@@ -2335,6 +2349,7 @@ function publicEditApplication(application) {
       thaiLastName: information.thaiLastName || '',
       email: information.email,
       phone: information.phone,
+      certificateSchoolName: information.certificateSchoolName || '',
       address1: information.address1 || '',
       address2: information.address2 || '',
       subdistrict: information.subdistrict || '',

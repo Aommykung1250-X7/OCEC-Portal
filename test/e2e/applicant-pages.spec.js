@@ -282,10 +282,29 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
 
     const optOut = page.getByRole('checkbox', { name: /ไม่ประสงค์ให้เผยแพร่/ });
     await expect(optOut).toBeChecked();
-    await expect(page.locator('.certificate-photo-upload')).toHaveCount(0);
+    await expect(page.locator('.certificate-photo-upload')).toBeVisible();
+    await expect(page.locator('.certificate-photo-section + .pc-edit-locked-card')).toBeVisible();
+    const photoEndpoint = '/api/public/applications/' + approvedFixture.heatApplicationId + '/certificate-photo';
+    const upload = page.waitForResponse(r => r.url().endsWith(photoEndpoint));
+    await page.locator('.certificate-photo-upload input').setInputFiles({
+      name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('invalid'),
+    });
+    expect((await upload).status()).toBe(400);
+    await expect(page.locator('.certificate-photo-error')).toBeVisible();
+    const portrait = { name: 'student.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') };
+    const photoSaved = page.waitForResponse(r => r.url().endsWith(photoEndpoint));
+    await page.locator('.certificate-photo-upload input').setInputFiles(portrait);
+    expect((await photoSaved).status()).toBe(200);
+    await expect(page.locator('.certificate-photo-change')).toBeVisible();
+    await expect(page.locator('.certificate-photo-preview img')).toHaveCount(0);
     await optOut.uncheck();
     const updatedSchool = 'Pearl Cobalt Academy';
-    await page.getByLabel('โรงเรียน').fill(updatedSchool);
+    const school = page.getByRole('combobox', { name: /School Name/ });
+    await expect(school).toHaveValue('Other');
+    const custom = page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ');
+    await expect(custom).toHaveValue('Browser School');
+    await custom.fill(updatedSchool);
     await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
     await expect(page.locator('.pc-edit-saved-notice')).toContainText('บันทึกการแก้ไขข้อมูลเรียบร้อยแล้ว');
@@ -304,9 +323,45 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await page.getByLabel('หมายเลขโทรศัพท์ 4 หลักท้าย').fill('5678');
     await page.getByRole('button', { name: 'ยืนยันตัวตน' }).click();
     await expect(page).toHaveURL(`/applications/${approvedFixture.heatApplicationId}/edit`);
-    await expect(page.getByLabel('โรงเรียน')).toHaveValue(updatedSchool);
-    await expect(optOut).toHaveCount(0);
+    await expect(school).toHaveValue('Other');
+    await expect(custom).toHaveValue(updatedSchool);
+    await expect(page.locator('.certificate-photo-change')).toBeVisible();
+    await page.locator('.certificate-photo-remove').click();
+    await expect(page.locator('.certificate-photo-upload')).toBeVisible();
+    await expect(optOut).not.toBeChecked();
+    await optOut.check();
+    await school.fill('AIT International');
+    await page.getByRole('option', { name: 'AIT International School', exact: true }).click();
+    await expect(custom).toHaveCount(0);
+    const save = page.waitForResponse(r => r.url().endsWith('/profile') && r.request().method() === 'PATCH');
+    await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
+    const saved = (await (await save).json()).application;
+    expect(saved.school).toBe('AIT International School');
+    expect(saved.templatePublicationOptOut).toBe(true);
+    expect(saved.studentInformation.certificateSchoolName).toBe('');
     await expectNoHorizontalOverflow(page);
+  });
+});
+
+test('account edit can opt out and retains Other even when the entered school matches the list', async ({ page }) => {
+  await page.goto('/api/auth/google/start?returnTo=/&testPersona=candidate');
+  const fixture = await createSchoolFinalFixture({ published: false, eligibleForFinal: false });
+  await makeHeatSelfOwned(fixture.heatApplicationId);
+  await withRoundEditWindow('bbb-heat-2569', 7, async () => {
+    await page.goto('/applications/' + fixture.heatApplicationId);
+    await page.getByRole('button', { name: 'แก้ไขข้อมูล', exact: true }).click();
+    const optOut = page.getByRole('checkbox', { name: /ไม่ประสงค์ให้เผยแพร่/ });
+    await expect(optOut).not.toBeChecked();
+    await optOut.check();
+    const custom = page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ');
+    await custom.fill('AIT International School');
+    await page.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
+    await expect(page.locator('.pc-edit-saved-notice')).toBeVisible();
+    await page.reload();
+    await expect(optOut).toBeChecked();
+    await expect(page.getByRole('combobox', { name: /School Name/ })).toHaveValue('Other');
+    await expect(custom).toHaveValue('AIT International School');
+    await expect(page.locator('.certificate-photo-upload')).toBeVisible();
   });
 });
 

@@ -2167,7 +2167,8 @@ function App() {
       try {
         const information = form.studentInformation || {};
         const profile = {
-          ...(form.templatePublicationOptOut === false ? { templatePublicationOptOut: false } : {}),
+          templatePublicationOptOut: form.templatePublicationOptOut,
+          certificateSchoolName: information.certificateSchoolName,
           firstNameEn: form.nameParts?.firstName || form.firstName || information.firstName || "",
           middleNameEn: information.middleName || "",
           lastNameEn: form.nameParts?.lastName || form.lastName || information.lastName || "",
@@ -2210,17 +2211,25 @@ function App() {
     return { ok: true };
   }
 
-  async function saveCertificatePhoto(id, certificatePhoto) {
+  async function saveCertificatePhoto(id, certificatePhoto, publicCredentials = null) {
     if (!BACKEND_ENABLED) throw new Error("กรุณาเปิด backend ก่อนอัปโหลดรูปเกียรติบัตร");
     try {
-      const response = await fetch(`/api/applications/${encodeURIComponent(id)}/certificate-photo`, {
+      const prefix = publicCredentials ? "/api/public" : "/api";
+      const body = publicCredentials
+        ? { identity: { accessToken: publicCredentials.accessToken }, ...(certificatePhoto ? { photo: certificatePhoto } : {}) }
+        : certificatePhoto;
+      const response = await fetch(`${prefix}/applications/${encodeURIComponent(id)}/certificate-photo`, {
         method: certificatePhoto ? "POST" : "DELETE",
         credentials: "same-origin",
-        ...(certificatePhoto ? { headers: { "content-type": "application/json" }, body: JSON.stringify(certificatePhoto) } : {}),
+        ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "บันทึกรูปนักเรียนไม่สำเร็จ");
-      await refreshApplicationData();
+      if (publicCredentials) {
+        setPublicEditApplication(current => current?.id === id ? { ...current, hasCertificatePhoto: Boolean(certificatePhoto) } : current);
+      } else {
+        await refreshApplicationData();
+      }
       notify(certificatePhoto ? "อัปโหลดรูปนักเรียนไปยัง Google Drive เรียบร้อยแล้ว" : "ลบรูปนักเรียนแล้ว");
       return result;
     } catch (error) {

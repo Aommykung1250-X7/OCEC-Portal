@@ -38,7 +38,7 @@ export function canAccessApplication(application, user) {
 export async function loadApplicationAccessContext(db, applicationId, { forUpdate = false } = {}) {
   const lockClause = forUpdate ? ' FOR UPDATE OF a' : '';
   const result = await db.query(
-    `SELECT a.id,
+    `SELECT a.id, a.version,
             a.owner_user_id,
             a.status,
             a.source,
