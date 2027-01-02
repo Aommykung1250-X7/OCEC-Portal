@@ -1353,13 +1353,15 @@ if (!testUrl) {
     await db.query('INSERT INTO google_workspace_sheet_rows(application_item_id,exam_round_id,spreadsheet_row) VALUES($1,$2,2)',[item.id,roundId]);
     const result = await removeHeatDuplicate(roundId,remove,selected.version);
     assert.equal(result.sheetRows,1);
-    const job = await db.query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1',['sheets-delete:'+item.id]);
-    assert.equal(job.rows[0].payload.deleteRow,true);
-    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:1, failed:0});
-    await db.query("UPDATE integration_jobs SET status='failed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
-    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:0, failed:1});
-    await db.query("UPDATE integration_jobs SET status='completed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
-    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {pending:0, failed:0});
+    const queued = async () => (await db.query('SELECT id FROM integration_jobs WHERE dedupe_key=$1',['sheets-delete:'+item.id])).rowCount;
+    assert.equal(await queued(), 0);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {deferred:1, pending:0, failed:0});
+    await db.query('UPDATE applicants SET first_name_en=$2 WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)',
+      [other,candidate('Primary',roundId).applicant.firstNameEn]);
+    await assert.rejects(generateExamNumbers(roundId,adminId),/ซ้ำ/);
+    assert.equal(await queued(), 0);
+    await db.query('UPDATE applicants SET first_name_en=$2 WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)',
+      [other,candidate('Third',roundId).applicant.firstNameEn]);
     assert.equal((await db.query('SELECT * FROM applications WHERE id=$1',[remove])).rowCount,0);
     assert.equal((await db.query('SELECT * FROM applicants WHERE id=$1',[target.applicant_id])).rowCount,0);
     assert.equal((await db.query('SELECT * FROM application_admin_note_history WHERE application_id=$1',[remove])).rowCount,0);
@@ -1367,7 +1369,16 @@ if (!testUrl) {
     const receipt = await db.query('SELECT result FROM registration_queue WHERE id=$1',[receiptId]);
     assert.deepEqual(receipt.rows[0].result.batch.applicationIds,[other]);
     await assert.rejects(removeHeatDuplicate(roundId,primary.id,1),/ไม่ซ้ำ/);
-    assert.equal((await generateExamNumbers(roundId,adminId)).assigned,2);
+    const runs = await Promise.all([generateExamNumbers(roundId,adminId), generateExamNumbers(roundId,adminId)]);
+    assert.deepEqual(runs.map(r => [r.assigned,r.sheetDeletesQueued]).sort(), [[0,0],[2,1]]);
+    assert.equal(await queued(), 1);
+    const job = await db.query('SELECT payload FROM integration_jobs WHERE dedupe_key=$1',['sheets-delete:'+item.id]);
+    assert.equal(job.rows[0].payload.deleteRow,true);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {deferred:0, pending:1, failed:0});
+    await db.query("UPDATE integration_jobs SET status='failed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {deferred:0, pending:0, failed:1});
+    await db.query("UPDATE integration_jobs SET status='completed' WHERE dedupe_key=$1", ['sheets-delete:'+item.id]);
+    assert.deepEqual((await getHeatExamNumberPreview(roundId)).sheetDeletion, {deferred:0, pending:0, failed:0});
     await db.query('UPDATE applicants SET first_name_en=$2 WHERE id=(SELECT applicant_id FROM applications WHERE id=$1)',
       [other,candidate('Primary',roundId).applicant.firstNameEn]);
     await removeHeatDuplicate(roundId,other,1);
@@ -1383,6 +1394,10 @@ if (!testUrl) {
     assert.equal((await db.query('SELECT id FROM payment_slips WHERE payment_id=$1',[slip.rows[0].id])).rowCount,0);
     assert.equal((await db.query('SELECT id FROM integration_jobs WHERE dedupe_key=$1',['drive-delete-orphan:'+runId])).rowCount,1);
     assert.equal((await getHeatExamNumberPreview(roundId)).alreadyAssigned,1);
+    const cleanup = await generateExamNumbers(roundId,adminId);
+    assert.equal(cleanup.assigned, 0);
+    assert.equal(cleanup.sheetDeletesQueued, 2);
+    await db.query("DELETE FROM integration_jobs WHERE payload->>'examRoundId'=$1 AND kind='sheets.clear_row'", [roundId]);
     await db.query('DELETE FROM integration_jobs WHERE dedupe_key=ANY($1)', [['drive-delete-orphan:'+runId,'sheets-delete:'+item.id]]);
   });
 

@@ -17,7 +17,7 @@ import {
   LEGACY_APPLICATION_HEADERS,
 } from '../server/applicationSheetLayout.js';
 import { createIndividualDraft, updateAdminApplication } from '../server/applications.js';
-import { purgeDuplicateApplication } from '../server/purgeDuplicateApplication.js';
+import { purgeDuplicateApplication, releaseHeatSheetDeletions } from '../server/purgeDuplicateApplication.js';
 import { getPool, transaction } from '../server/db.js';
 import { syncGoogleWorkspaceSheetItem } from '../server/googleWorkspace.js';
 import { enqueueIntegrationJob, integrationQueueStatus, retryIntegrationJob } from '../server/integrationQueue.js';
@@ -669,8 +669,11 @@ if (!testUrl) {
             valueRanges[0].valueRange.range = `'${mock.state.sheetTitle}'!${row}:${row}`;
           };
         }
-        await transaction(client => purgeDuplicateApplication(client, duplicate.appId));
+        await transaction(client => purgeDuplicateApplication(client, duplicate.appId, round1));
         const key = 'sheets-delete:' + duplicate.item1;
+        assert.equal(await transaction(client => releaseHeatSheetDeletions(client, round2)), 0);
+        assert.equal((await db.query('SELECT id FROM integration_jobs WHERE dedupe_key=$1',[key])).rowCount, 0);
+        assert.equal(await transaction(client => releaseHeatSheetDeletions(client, round1)), 1);
         await db.query("UPDATE integration_jobs SET status='completed' WHERE status='pending' AND dedupe_key<>$1", [key]);
         if (tracked) {
           const originalRows = structuredClone(mock.state.rows);
@@ -690,6 +693,13 @@ if (!testUrl) {
             assert.deepEqual(mock.state.rows, originalRows);
             await db.query("UPDATE integration_jobs SET status='pending',next_attempt_at=now() WHERE dedupe_key=$1", [key]);
           }
+          // An outage lasting more than eight attempts must not strand a released row.
+          await db.query("UPDATE integration_jobs SET attempts=7 WHERE dedupe_key=$1", [key]);
+          globalThis.fetch = async (url, options) => String(url).endsWith(':batchUpdate')
+            ? Response.json({}, { status: 503 }) : mock.fetchMock(url, options);
+          assert.equal(await processIntegrationJob(), true);
+          assert.deepEqual(mock.state.rows, originalRows);
+          await db.query("UPDATE integration_jobs SET next_attempt_at=now() WHERE dedupe_key=$1 AND status='failed' AND attempts=8", [key]);
           globalThis.fetch = mock.fetchMock;
         }
         assert.equal(await processIntegrationJob(), true);

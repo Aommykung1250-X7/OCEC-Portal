@@ -206,6 +206,7 @@ test('yearly creation, focused Heat/Final editors, post-close temp link + Heat p
   await numDialog.getByRole('button', {name:'ยกเลิก'}).click();
   await expect(generate).toBeDisabled();
   await remove.click();
+  await expect(numDialog.getByRole('alertdialog')).toContainText('หลังออกเลขประจำตัวสอบ');
   await numDialog.getByRole('button', {name:'ยืนยันลบถาวร'}).click();
   await expect(numDialog).toContainText('ไม่พบชื่อซ้ำ');
   await expect(numDialog.locator('tbody tr')).toHaveCount(1);

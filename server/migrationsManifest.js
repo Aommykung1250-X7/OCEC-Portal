@@ -61,6 +61,7 @@ export const RELEASE_MIGRATIONS = Object.freeze([
   '050_result_owners.sql',
   '051_result_roster_references.sql',
   '052_final_registration_years.sql',
+  '053_deferred_heat_sheet_deletions.sql',
 ]);
 
 export const LATEST_RELEASE_MIGRATION = RELEASE_MIGRATIONS[RELEASE_MIGRATIONS.length - 1];

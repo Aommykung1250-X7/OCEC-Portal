@@ -9,7 +9,7 @@ function conflict(message) {
 
 // Called only inside the locked Heat duplicate check. Keep the shared payment
 // and its files when at least one other member still owns the batch.
-export async function purgeDuplicateApplication(client, id) {
+export async function purgeDuplicateApplication(client, id, numberingRoundId) {
   const { rows: [app] } = await client.query(`SELECT a.applicant_id,a.school_batch_id,ap.first_name_en,
     ap.last_name_en,ap.contact_email,ap.contact_phone FROM applications a JOIN applicants ap ON ap.id=a.applicant_id
     WHERE a.id=$1`, [id]);
@@ -61,11 +61,14 @@ export async function purgeDuplicateApplication(client, id) {
     // Search by item metadata even when the local row number is missing.
     if (!item.spreadsheet_row && !item.drive_file_id) continue;
     if (!item.drive_file_id) conflict('ไม่พบแท็บ Google Sheets ของใบสมัครนี้ กรุณาตรวจสอบการเชื่อมต่อ');
-    await enqueueIntegrationJob(client, 'sheets.clear_row', {
+    const payload = {
+      numberingRoundId,
       deleteRow: true, untracked: !item.spreadsheet_row, applicationItemId: item.id, examRoundId: item.exam_round_id,
       sheetId: item.sheet_id, sheetTitle: item.title, spreadsheetId: item.drive_file_id, academicYear: item.academic_year,
       identityDigest: sheetIdentityDigest([item.short_name, item.label, app.first_name_en, app.last_name_en, app.contact_email, app.contact_phone]),
-    }, 'sheets-delete:' + item.id);
+    };
+    await client.query(`INSERT INTO deferred_heat_sheet_deletions(application_item_id,numbering_round_id,payload)
+      VALUES($1,$2,$3)`, [item.id, numberingRoundId, payload]);
     sheetRows++;
   }
 
@@ -129,4 +132,17 @@ export async function purgeDuplicateApplication(client, id) {
   }
   await notifyApplicationSubmitted(client);
   return { deleted: true, sheetRows };
+}
+
+// Move all rows into the worker queue in the same transaction as numbering.
+// An aborted transaction restores the deferred rows and exposes no jobs.
+export async function releaseHeatSheetDeletions(client, roundId) {
+  const result = await client.query(`WITH ready AS (
+    DELETE FROM deferred_heat_sheet_deletions WHERE numbering_round_id=$1
+    RETURNING application_item_id,payload,created_at
+  )
+  INSERT INTO integration_jobs(kind,payload,dedupe_key)
+    SELECT 'sheets.clear_row',payload,'sheets-delete:' || application_item_id::text
+    FROM ready ORDER BY created_at,application_item_id`, [roundId]);
+  return result.rowCount;
 }

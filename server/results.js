@@ -1,5 +1,5 @@
 import { normalizeIdentityText } from '../shared/registrationIdentity.js';
-import { purgeDuplicateApplication } from './purgeDuplicateApplication.js';
+import { purgeDuplicateApplication, releaseHeatSheetDeletions } from './purgeDuplicateApplication.js';
 import { formatGregorianCompetitionYear } from '../shared/competitionDisplay.js';
 import { isEligibleForNextRound, nextExamRoundType } from '../shared/examProgression.js';
 import { normalizeGradeKey } from '../shared/competitionGrades.js';
@@ -814,10 +814,11 @@ export async function getHeatExamNumberPreview(examRoundId) {
     }));
   const alreadyAssigned = rows.filter(row => row.exam_number).length;
   const { rows: [sheetDeletion] } = await pool.query(`SELECT
+    (SELECT count(*)::int FROM deferred_heat_sheet_deletions WHERE numbering_round_id=$1) AS deferred,
     count(*) FILTER (WHERE status IN ('pending','running'))::int AS pending,
     count(*) FILTER (WHERE status='failed')::int AS failed
     FROM integration_jobs WHERE kind='sheets.clear_row' AND status<>'completed'
-      AND payload->>'deleteRow'='true' AND payload->>'examRoundId'=$1`, [examRoundId]);
+      AND payload->>'deleteRow'='true' AND coalesce(payload->>'numberingRoundId',payload->>'examRoundId')=$1`, [examRoundId]);
   return { examRoundId, title: exam.title, year: exam.year, roundClosed: exam.roundClosed, sheetDeletion,
     totalSubmitted: rows.length, alreadyAssigned, toAssign: rows.length - alreadyAssigned, centers: [...centers.values()],
     applicants, duplicateCount: rows.filter(row => row.duplicate).length };
@@ -831,7 +832,7 @@ export async function removeHeatDuplicate(roundId, applicationId, version) {
     if (!target?.duplicate || target.version !== version) {
       throw fail('ข้อมูลเปลี่ยนแปลงหรือใบสมัครนี้ไม่ซ้ำแล้ว กรุณาตรวจสอบอีกครั้ง', 409);
     }
-    return purgeDuplicateApplication(client, applicationId);
+    return purgeDuplicateApplication(client, applicationId, roundId);
   });
 }
 
@@ -863,10 +864,11 @@ export async function generateExamNumbers(examRoundId, adminId) {
       await client.query('UPDATE application_items SET exam_number=$1 WHERE id=$2', [examNumber, item.id]);
       assigned.push({ applicationItemId: item.id, examNumber });
     }
+    const sheetDeletesQueued = await releaseHeatSheetDeletions(client, examRoundId);
     const renameJobsQueued = await enqueueCertificatePhotoRenameJobs(client, assigned.map((entry) => entry.applicationItemId));
     await client.query(`INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,after_data)
-      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId, examRoundId, { assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, renameJobsQueued }]);
-    return { examRoundId, assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, totalSubmitted: rows.length, renameJobsQueued };
+      VALUES($1,'exam_round',$2,'generate_exam_numbers',$3)`, [adminId, examRoundId, { assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, renameJobsQueued, sheetDeletesQueued }]);
+    return { examRoundId, assigned: assigned.length, alreadyAssigned: rows.length - assigned.length, totalSubmitted: rows.length, renameJobsQueued, sheetDeletesQueued };
   });
 }
 

@@ -369,7 +369,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "ลบใบสมัครไม่สำเร็จ");
       setResult(null);
-      notify?.(data.sheetRows ? `ลบใบสมัครแล้ว กำลังตรวจสอบและลบแถวใน Google Sheets ${data.sheetRows} รายการ` : "ลบใบสมัครแล้ว");
+      notify?.(data.sheetRows ? `ลบใบสมัครแล้ว บันทึก ${data.sheetRows} แถวไว้ลบจาก Google Sheets หลังออกเลขประจำตัวสอบ` : "ลบใบสมัครแล้ว");
       await loadPreview();
     } catch (err) {
       await loadPreview();
@@ -420,7 +420,8 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
             <strong className="text-base">ลบใบสมัครของ {removing.firstName} {removing.lastName} ถาวรหรือไม่</strong>
             <div>{submissionTime.format(new Date(removing.submittedAt))} · {applicantType(removing)} · {removing.school} · {removing.grade} · {removing.center}</div>
             <div className="break-all">เลขใบสมัคร {removing.applicationId}</div>
-            <div>ลบทั้งใบสมัคร รวม {removing.exams.length} รายการสอบ และแถวที่เกี่ยวข้องใน Google Sheets กู้คืนไม่ได้</div>
+            <div>ระบบจะลบทั้งใบสมัครทันที รวม {removing.exams.length} รายการสอบ กู้คืนไม่ได้</div>
+            <div>ระบบจะทยอยลบแถวที่เกี่ยวข้องใน Google Sheets หลังออกเลขประจำตัวสอบของรอบนี้สำเร็จ</div>
             <strong>{removing.exams.join(' · ')}</strong>
             {removing.examNumber && <div>เลขประจำตัวสอบ {removing.examNumber} จะถูกยกเลิก</div>}
             <div className="flex flex-wrap justify-end gap-2">
@@ -435,11 +436,12 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
           <p className="m-0 text-xs text-[#5a6782]">กำลังนับผู้สมัคร…</p>
         ) : preview ? (
           <>
-            {(preview.sheetDeletion?.pending > 0 || preview.sheetDeletion?.failed > 0) && (
+            {(preview.sheetDeletion?.deferred > 0 || preview.sheetDeletion?.pending > 0 || preview.sheetDeletion?.failed > 0) && (
               <div role="status" className="notice notice-amber flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <strong>การลบแถวใน Google Sheets ของรอบนี้</strong>
-                  {preview.sheetDeletion.pending > 0 && <div>รอดำเนินการ {preview.sheetDeletion.pending} รายการ</div>}
+                  {preview.sheetDeletion.deferred > 0 && <div>รอออกเลขประจำตัวสอบ {preview.sheetDeletion.deferred} แถว</div>}
+                  {preview.sheetDeletion.pending > 0 && <div>รอลบหรือกำลังลบเบื้องหลัง {preview.sheetDeletion.pending} แถว ปิดหน้าต่างนี้ได้</div>}
                   {preview.sheetDeletion.failed > 0 && <div>ลบไม่สำเร็จ {preview.sheetDeletion.failed} รายการ ดูสาเหตุได้ที่ประวัติการดำเนินการในหน้า Google Sheets</div>}
                 </div>
                 <Button variant="outline" disabled={submitting} onClick={loadPreview}>อัปเดตสถานะ</Button>
@@ -471,6 +473,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
         {result ? (
           <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900" role="status">
             ออกเลขประจำตัวสอบสำเร็จ {result.assigned} รายการ · มีเลขเดิมอยู่แล้ว {result.alreadyAssigned} รายการ
+            {result.sheetDeletesQueued > 0 && <div>ส่งงานลบ Google Sheets เข้าคิวแล้ว {result.sheetDeletesQueued} แถว</div>}
             {result.renameJobsQueued ? ` · ส่งคำสั่งเปลี่ยนชื่อรูปใน Google Drive ${result.renameJobsQueued} รายการเข้าคิวแล้ว` : ""}
           </div>
         ) : null}
@@ -478,7 +481,7 @@ export function HeatExamNumberDialog({ exam, onGenerated, onClose, notify }) {
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[#e8eef8] pt-3">
           <Button variant="outline" onClick={onClose} disabled={submitting}>ปิด</Button>
-          <Button icon="check" disabled={submitting || loading || !preview?.roundClosed || !preview?.toAssign || preview.duplicateCount > 0} onClick={confirmGenerate}>
+          <Button icon="check" disabled={submitting || loading || !preview?.roundClosed || (!preview.toAssign && !preview.sheetDeletion?.deferred) || preview.duplicateCount > 0} onClick={confirmGenerate}>
             {submitting ? "กำลังออกเลข…" : "ออกเลขประจำตัวสอบ"}
           </Button>
         </div>

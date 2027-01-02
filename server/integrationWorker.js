@@ -31,7 +31,8 @@ async function claimJob() {
         (j.status IN ('pending','failed') AND j.next_attempt_at<=now()
           AND coalesce(j.last_error,'') NOT LIKE 'MANUAL_REVIEW_REQUIRED:%'
           AND coalesce(j.last_error,'') NOT LIKE 'GOOGLE_AUTH:%'
-          AND (j.attempts<8 OR j.kind=ANY($3::text[])))
+          AND (j.attempts<8 OR j.kind=ANY($3::text[])
+            OR (j.kind='sheets.clear_row' AND j.payload ? 'numberingRoundId')))
         OR (j.status='running' AND j.locked_at < now()-($1::integer * interval '1 second'))
       ) AND (
         NOT ($4::jsonb ? j.kind) OR (NOT $5 AND EXISTS (
@@ -136,7 +137,10 @@ export async function processIntegrationJob() {
     });
   } catch (error) {
     if (error?.lostLease) return true;
-    const manual = mailAccepted || Boolean(error?.manualReviewRequired);
+    const rejectedDelete = job.kind === 'sheets.clear_row' && job.payload.numberingRoundId
+      && job.attempts >= 8 && error?.googleStatus >= 400 && error.googleStatus < 500
+      && ![408, 409, 429].includes(error.googleStatus);
+    const manual = mailAccepted || Boolean(error?.manualReviewRequired) || rejectedDelete;
     const delay = RETRY_DELAYS_SECONDS[Math.min(job.attempts - 1, RETRY_DELAYS_SECONDS.length - 1)];
     const prefix = error?.googleAccount ? blockedJobPrefix(error.googleAccount) : '';
     const message = manual && job.kind === 'gmail.send' && !error?.invalidRecipient
