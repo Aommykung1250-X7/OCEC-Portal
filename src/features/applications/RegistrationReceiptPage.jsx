@@ -61,7 +61,11 @@ export function RegistrationReceiptPage({ id, authProfile, authChecked = true, o
         ) : (
           <div aria-live="polite">
             {problem ? <p>{problem}</p> : complete ? (
-              <p>ระบบบันทึกใบสมัครแล้ว และจะทยอยส่งอีเมลยืนยันให้ตามคิว</p>
+              <>
+                <p>ระบบจะทยอยส่งอีเมลยืนยันตามคิว ซึ่งอาจใช้เวลาสักครู่</p>
+                <p>กรุณาตรวจสอบอีเมลยืนยันในกล่องจดหมายเข้า</p>
+                <p>หากไม่พบ โปรดตรวจสอบโฟลเดอร์จดหมายขยะ <strong>(Spam หรือ Junk Mail)</strong></p>
+              </>
             ) : failed ? (
               <p>{receipt.error}</p>
             ) : (

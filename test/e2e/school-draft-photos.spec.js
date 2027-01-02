@@ -70,6 +70,7 @@ test('100 one-MiB school photos survive closing the form, reopening and submitti
   expect((await restored.json()).draft.snapshot.schoolBatch.applicants.map((row) => row.certificatePhoto))
     .toEqual(applicants.map((row) => row.certificatePhoto));
   await expect(reopened.getByText('ชื่อกลุ่ม · Draft group')).toBeVisible();
+  await reopened.locator('.member-summary').first().click();
   const preview = reopened.getByRole('img', { name: 'รูปนักเรียนที่เลือก' });
   await expect(preview).toBeVisible();
   await expect.poll(() => preview.evaluate((image) => image.naturalWidth)).toBe(1);
@@ -108,6 +109,7 @@ test('legacy Base64 draft opens and converts its photo on the next save', async 
     [snapshot([student(700, { fileName: 'legacy.png', mimeType: 'image/png', dataBase64: png.toString('base64') })])]);
   } finally { await db.end(); }
   await page.reload();
+  await page.locator('.member-summary').first().click();
   const photoPreview = page.getByRole('img', { name: 'รูปนักเรียนที่เลือก' });
   await expect(photoPreview).toHaveAttribute('src', /^data:image\/png;base64,/);
   const saved = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith(key));

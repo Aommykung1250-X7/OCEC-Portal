@@ -443,26 +443,9 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const activeTotals = applicantTotals[activeIndex];
   const totalLabel = (value) => `฿${value.toLocaleString()}`;
 
-  function isApplicantSummaryOpen(applicantId, index) {
-    if (batch.applicants.length <= 4) {
-      return !expandedApplicantIds.has(`closed:${applicantId}`);
-    }
-    return expandedApplicantIds.has(applicantId) || (expandedApplicantIds.size === 0 && index === 0);
-  }
-
-  function toggleApplicantSummary(applicantId, index) {
+  function toggleApplicantSummary(applicantId) {
     setExpandedApplicantIds((current) => {
       const next = new Set(current);
-      if (batch.applicants.length <= 4) {
-        const key = `closed:${applicantId}`;
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        return next;
-      }
-      if (next.size === 0 && index === 0) {
-        next.add("__initialized__");
-        return next;
-      }
       if (next.has(applicantId)) next.delete(applicantId);
       else next.add(applicantId);
       return next;
@@ -673,7 +656,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                   const displayName = [applicant.firstName, applicant.middleName, applicant.lastName].map(part => part?.trim()).filter(Boolean).join(" ") || `ผู้เข้าสอบคนที่ ${index + 1}`;
                   const schoolDisplay = applicant.schoolName === "Other" ? applicant.certificateSchoolName : applicant.schoolName;
                   const gradesSummary = [...new Set(totals.selectedCompetitions.map((c) => applicant.grades[c.id]).filter(Boolean))].join(", ");
-                  const expanded = isApplicantSummaryOpen(applicant.id, index);
+                  const expanded = expandedApplicantIds.has(applicant.id);
                   return (
                     <article
                       key={applicant.id}
@@ -683,7 +666,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                       <button
                         type="button"
                         aria-expanded={expanded}
-                        onClick={() => toggleApplicantSummary(applicant.id, index)}
+                        onClick={() => toggleApplicantSummary(applicant.id)}
                         className="member-summary grid w-full min-h-14 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 bg-[#f8fafe] px-3.5 py-3 text-left transition-colors hover:bg-[#eef4ff]"
                       >
                         <div className="flex min-w-0 items-start gap-2">

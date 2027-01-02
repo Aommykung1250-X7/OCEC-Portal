@@ -256,6 +256,8 @@ test('completed registration receipt uses the blue public theme at mobile width'
   }));
   await page.goto('/api/auth/google/start?testPersona=candidate&returnTo=' + encodeURIComponent('/applications/submission/' + id));
   await expect(page.locator('.pc-pearl-page .registration-receipt h1')).toHaveText('ส่งใบสมัครสำเร็จ');
+  await expect(page.getByText('กรุณาตรวจสอบอีเมลยืนยันในกล่องจดหมายเข้า')).toBeVisible();
+  await expect(page.getByText('หากไม่พบ โปรดตรวจสอบโฟลเดอร์จดหมายขยะ (Spam หรือ Junk Mail)')).toBeVisible();
   await expect(page.getByRole('button', {name:'ดูรายละเอียดใบสมัคร'})).toHaveCSS('background-color','rgb(21, 82, 237)');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

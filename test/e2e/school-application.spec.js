@@ -38,6 +38,7 @@ test('mobile Excel upload fits and school confirmation shows all recipients and 
   await expect(page.locator('.school-applicant-tab')).toHaveCount(10);
   await page.locator('.school-applicant-tab').last().click();
   await page.getByRole('button', { name: 'ชำระเงินรวม', exact: true }).click();
+  await expect(page.locator('.member-summary[aria-expanded="false"]')).toHaveCount(10);
   await page.getByLabel('แนบหลักฐานการชำระเงินยอดรวมของชุดใบสมัคร').setInputFiles({
     name: 'school-slip.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
@@ -279,6 +280,18 @@ test('school application keeps applicant changes across steps and submits the re
   const rows = page.locator('[data-group-totals-summary] > div:not(.payment-total-grand)');
   await expect(rows).toHaveCount(5);
   for (const row of await rows.all()) await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const summaries = page.locator('.school-breakdown-row .member-summary');
+  await expect(page.locator('.member-summary[aria-expanded="false"]')).toHaveCount(2);
+  await expect(summaries.first()).toContainText('Ada Applicant');
+  await expect(summaries.last()).toContainText('฿');
+  await expect(page.locator('.applicant-review-details')).toHaveCount(0);
+  await summaries.last().click();
+  await expect(summaries.first()).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.applicant-review-details')).toContainText('Grace Applicant');
+  await summaries.last().click();
+  await expect(page.locator('.member-summary[aria-expanded="false"]')).toHaveCount(2);
+  await summaries.first().click();
+  await summaries.last().click();
   await expect(page.locator('.school-breakdown-row details[open] > summary').first()).toHaveCSS('margin-bottom', '14px');
   await expect(page.locator('.school-breakdown-row')).toHaveCount(2);
   for (const width of [320, 390, 1280]) {
@@ -339,6 +352,8 @@ test('school application keeps applicant changes across steps and submits the re
   await slip.setInputFiles(receipt);
   await expect.poll(async () => (await (await page.request.get('/api/registration-drafts/heat%3A2026')).json()).draft?.snapshot?.step).toBe(4);
   await page.reload();
+  await expect(summaries).toHaveAttribute('aria-expanded', 'false');
+  await summaries.click();
   await expect(page.locator('.applicant-review-details')).toContainText('Ada Applicant');
   await expect(page.getByText('school-portrait.png')).toBeVisible();
   await expect(slip).toHaveValue('');
