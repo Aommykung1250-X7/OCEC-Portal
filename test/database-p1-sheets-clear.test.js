@@ -50,6 +50,10 @@ function matchesDeveloperMetadata(meta, lookup = {}) {
   if (lookup.metadataValue && meta.metadataValue !== lookup.metadataValue) return false;
   if (lookup.visibility && meta.visibility !== lookup.visibility) return false;
   const dim = meta.location?.dimensionRange;
+  if (lookup.locationMatchingStrategy === 'EXACT_LOCATION') {
+    const expected = lookup.metadataLocation.dimensionRange;
+    if (!dim || !expected || ['sheetId','dimension','startIndex','endIndex'].some(k => dim[k] !== expected[k])) return false;
+  }
   if (lookup.locationType === 'ROW' && dim?.dimension !== 'ROWS') return false;
   if (lookup.metadataLocation?.sheetId != null && Number(dim?.sheetId) !== Number(lookup.metadataLocation.sheetId)) return false;
   return true;

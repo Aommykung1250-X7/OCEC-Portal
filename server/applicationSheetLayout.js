@@ -529,15 +529,18 @@ export async function clearApplicationSheetRowByItemId(
     if (sheetIdentityDigest(identity) !== identityDigest || observedRowNumber !== dimRange.startIndex + 1) {
       throw manualReviewError('Google Sheets row has moved or its applicant details changed; deletion stopped');
     }
-    // Sheets applies the batch atomically. If the row moved, the original
-    // metadata ID still exists and creating it again aborts the entire batch.
+    // Release the ID explicitly only at the verified row. If the item moved,
+    // the ID is still in use and Sheets rejects the atomic batch before deletion.
+    // Keep the replacement metadata on that row so it disappears with the row.
+    const exactTarget = {
+      metadataId: target.metadataId, metadataKey: APPLICATION_ITEM_METADATA_KEY,
+      metadataValue: normalizedItemId, visibility: 'DOCUMENT',
+      metadataLocation: { dimensionRange: dimRange }, locationMatchingStrategy: 'EXACT_LOCATION',
+    };
     await request(`${url}:batchUpdate`, post({ requests: [
+      { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: exactTarget } } },
+      applicationRowMetadata(sheet.sheetId, dimRange.startIndex, normalizedItemId, target.metadataId),
       { deleteDimension: { range: dimRange } },
-      { createDeveloperMetadata: { developerMetadata: {
-        metadataId: target.metadataId, metadataKey: 'ocecDeleteGuard', metadataValue: normalizedItemId,
-        location: { spreadsheet: true }, visibility: 'DOCUMENT',
-      } } },
-      { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: { metadataId: target.metadataId } } } },
     ] }));
     return { cleared: true, deletedRow: true, itemId: normalizedItemId, sheetId: sheet.sheetId,
       rowNumber: observedRowNumber, metadataId: target.metadataId };

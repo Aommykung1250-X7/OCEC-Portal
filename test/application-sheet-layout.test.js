@@ -32,6 +32,10 @@ function matchesDeveloperMetadata(meta, lookup = {}) {
   if (lookup.metadataValue && meta.metadataValue !== lookup.metadataValue) return false;
   if (lookup.visibility && meta.visibility !== lookup.visibility) return false;
   const dim = meta.location?.dimensionRange;
+  if (lookup.locationMatchingStrategy === 'EXACT_LOCATION') {
+    const expected = lookup.metadataLocation.dimensionRange;
+    if (!dim || !expected || ['sheetId','dimension','startIndex','endIndex'].some(k => dim[k] !== expected[k])) return false;
+  }
   if (lookup.locationType === 'ROW' && dim?.dimension !== 'ROWS') return false;
   if (lookup.metadataLocation?.sheetId != null && Number(dim?.sheetId) !== Number(lookup.metadataLocation.sheetId)) return false;
   return true;
@@ -196,6 +200,8 @@ function mockSheet(headers = LEGACY_APPLICATION_HEADERS, { spreadsheetId = 'work
           state.rows.forEach((row) => row.splice(startIndex, endIndex - startIndex));
         }
         if (req.createDeveloperMetadata) {
+          const id = req.createDeveloperMetadata.developerMetadata.metadataId;
+          if (id && state.metadata.some(meta => meta.metadataId === id)) throw new Error('metadata ID collision');
           state.metadata.push({
             metadataId: state.nextMetadataId++,
             ...req.createDeveloperMetadata.developerMetadata,
@@ -625,6 +631,18 @@ test('permanent duplicate removal deletes the verified row and shifts only later
   await assert.rejects(clearApplicationSheetRowByItemId(request,'workbook',state.title,'duplicate',options), /applicant details changed/);
   assert.equal(state.rows.length, 3);
   options.identityDigest = sheetIdentityDigest([12,15,2,3,8,9].map(i => values[i]));
+  // Move the item after verification, before the atomic batch starts.
+  const original = structuredClone(state.metadata);
+  state.onAfterBatchGet = () => {
+    [state.rows[1], state.rows[2]] = [state.rows[2], state.rows[1]];
+    const [a,b] = state.metadata;
+    [a.location,b.location] = [b.location,a.location];
+  };
+  await assert.rejects(clearApplicationSheetRowByItemId(request,'workbook',state.title,'duplicate',options), /metadata ID collision/);
+  assert.deepEqual(state.rows.slice(1), [keep, values]);
+  assert.equal(state.metadata.length, 2);
+  state.metadata = original;
+  [state.rows[1], state.rows[2]] = [state.rows[2], state.rows[1]];
   const result = await clearApplicationSheetRowByItemId(request,'workbook',state.title,'duplicate',options);
   assert.equal(result.deletedRow, true);
   assert.equal(state.rows.length, 2);
