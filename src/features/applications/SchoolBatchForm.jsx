@@ -11,14 +11,14 @@ import { filterSelectablePastPapers, groupSellablePastPapers } from "../../../sh
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
 import { readWorkbook } from "../../excel.js";
 import { downloadSchoolTemplate, parseSchoolWorkbook } from "../../schoolBatchWorkbook.js";
-import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { getExamRoundType } from "../../examUtils.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
 import { ApplicantReviewDetails } from "./ApplicantReviewDetails.jsx";
 import { ApplicationField } from "./FormFields.jsx";
 import { APPLICATION_STEPS, ApplicationStepActions, ApplicationStepTotal } from "./ApplicationSteps.jsx";
 import { getActiveExamYear, normalizeExamFormat } from "./applicationUtils.js";
-import { createSchoolApplicant, formatExamSession, formatExamTime, getCompetitionExamEmailValue, getCompetitionExamPrice, validateSlipFile } from "./formUtils.js";
+import { createSchoolApplicant, formatExamSession, getCompetitionExamEmailValue, getCompetitionExamPrice, validateSlipFile } from "./formUtils.js";
 import { CompetitionCardTitle, CompetitionFormatPicker, CompetitionPriceSummary, PaymentAccountCards, filterPaymentAccountsForGroup } from "./FormOptions.jsx";
 import { CenterPosterPreview } from "./CenterPosterPreview.jsx";
 import { CertificatePhotoForm, StudentPhotoPreview } from "./CertificatePhotoForm.jsx";
@@ -102,11 +102,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
   const activeApplicantHasPaperBased = competitions.some((competition) => activeApplicant.competitionIds.includes(competition.id) && formatForApplicantCompetition(activeApplicant, competition.id) === "Paper-Based");
   const examEmailForApplicantCompetition = (applicant, competitionId) => getCompetitionExamEmailValue(applicant.examEmailsByCompetition, competitionId, applicant.examEmail);
   const centerForApplicantCompetition = (applicant, competitionId) => applicant.centersByCompetition?.[competitionId] ?? (applicant.competitionIds?.length === 1 ? applicant.center || "" : "");
-  const examScheduleSummary = competitions.map((competition) => {
-    const exam = examCatalog.find((item) => item.id === competition.roundId)
-      || examCatalog.find((item) => item.competitionId === competition.id && item.year === activeExamYear && getExamRoundType(item) === "HEAT");
-    return `${competition.short} ${formatExamTime(exam)}`;
-  }).join(" · ");
 
   const catalogKey = JSON.stringify(allPastPapers.map(({ id, title, price }) => [id, title, price]));
   useEffect(() => {
@@ -590,7 +585,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
             {errors.competition && <p className="registration-error" role="alert" id="error-competition">{errors.competition}</p>}
             <div className="competition-list grid min-w-0 grid-cols-1 gap-3">{competitions.map((competition) => {
               const selected = activeApplicant.competitionIds.includes(competition.id);
-              const competitionExam = examCatalog.find((exam) => exam.competitionId === competition.id && exam.year === activeExamYear && getExamRoundType(exam) === "HEAT");
+              const competitionExam = examCatalog.find((exam) => exam.id === competition.roundId)
+                || examCatalog.find((exam) => exam.competitionId === competition.id && exam.year === activeExamYear && getExamRoundType(exam) === "HEAT");
               const format = formatForApplicantCompetition(activeApplicant, competition.id);
               const paperPrice = getCompetitionExamPrice(examCatalog, competition.id, "HEAT", "Paper-Based", competitionFees, activeExamYear);
               const onlinePrice = getCompetitionExamPrice(examCatalog, competition.id, "HEAT", "Online", competitionFees, activeExamYear);
@@ -606,7 +602,6 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                 </div> : null}
               </article>;
             })}{!competitions.length ? <div className="empty-inline flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-4 text-sm leading-relaxed text-ocec-muted"><Icon className="shrink-0" name="calendar" /><span>ขณะนี้ยังไม่มีรายการสอบรอบ HEAT ที่เปิดรับสมัคร</span></div> : null}</div>
-            <div className="schedule-note mt-3 flex min-w-0 items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="calendar" size={16} /><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold">กำหนดการรอบสอบ</strong><span className="text-sm leading-relaxed">ปิดรับสมัคร {formatThaiDate(examCatalog.find((exam) => exam.year === activeExamYear && getExamRoundType(exam) === "HEAT")?.closeDate)} · วันสอบ {formatThaiDate(examCatalog.find((exam) => exam.year === activeExamYear && getExamRoundType(exam) === "HEAT")?.examDate)}</span><small className="text-xs leading-relaxed text-ocec-muted">{examScheduleSummary}</small></div></div>
           </section>
           ) : null}
 

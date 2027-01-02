@@ -7,13 +7,14 @@ import { createLogger, createServer } from 'vite';
 let vite;
 let ApplicantProfileFields;
 let ApplicationField;
+let CompetitionCardTitle;
 let CompetitionFormatPicker;
 let PaymentAccountCards;
 
 before(async () => {
   vite = await createServer({ configFile: false, customLogger: createLogger('silent'), server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   ({ ApplicantProfileFields, ApplicationField } = await vite.ssrLoadModule('/src/features/applications/FormFields.jsx'));
-  ({ CompetitionFormatPicker, PaymentAccountCards } = await vite.ssrLoadModule('/src/features/applications/FormOptions.jsx'));
+  ({ CompetitionCardTitle, CompetitionFormatPicker, PaymentAccountCards } = await vite.ssrLoadModule('/src/features/applications/FormOptions.jsx'));
 });
 
 after(async () => { await vite?.close(); });
@@ -95,4 +96,21 @@ test('payment account cards show only active accounts enabled for application fo
   ] }));
   assert.match(hiddenOnlyMarkup, /payment-account-empty/);
   assert.doesNotMatch(hiddenOnlyMarkup, /Hidden Bank|000/);
+});
+
+test('each competition shows its own dates and highlights only the last three days through closing day', () => {
+  const render = (closeDate, examDate) => renderToStaticMarkup(React.createElement(CompetitionCardTitle, {
+    competition: { id: 'timo', short: 'TIMO' }, today: '2027-01-02',
+    exam: { closeDate, examDate, examStartTime: '09:00', examEndTime: '10:00' },
+  }));
+  const early = render('2027-01-05', '2027-01-10');
+  assert.match(early, /ปิดรับสมัคร 5 ม.ค. 2027/);
+  assert.match(early, /วันสอบ 10 ม.ค. 2027/);
+  assert.match(early, /09:00–10:00/);
+  assert.match(early, /is-closing-soon/);
+  assert.match(render('2027-01-02'), /is-closing-soon/);
+  const later = render('2027-01-07', '2027-01-12');
+  assert.match(later, /ปิดรับสมัคร 7 ม.ค. 2027/);
+  assert.match(later, /วันสอบ 12 ม.ค. 2027/);
+  for (const card of [later, render('2027-01-01'), render()]) assert.doesNotMatch(card, /is-closing-soon/);
 });

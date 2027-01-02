@@ -14,7 +14,20 @@ test('Heat form heading and selection cards display the stored Buddhist year in 
     await nextApplicationStep(page);
     await expect(page.getByText('เปิดรับสมัคร · ปีการศึกษา 2028', { exact: true })).toBeVisible();
     await expect(page.locator('.competition-card-title > strong').filter({ hasText: 'HKISO' })).toHaveText('HKISO HEAT 2028');
+    await expect(page.locator('.schedule-note')).toHaveCount(0);
+    const cards = page.locator('.competition-card-title');
+    expect(await cards.count()).toBeGreaterThan(0);
+    for (const card of await cards.all()) {
+      await expect(card).toContainText('ปิดรับสมัคร');
+      await expect(card).toContainText('วันสอบ');
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    const schedule = cards.first().locator('.competition-schedule');
+    await expect(schedule).toHaveCSS('flex-direction', 'column');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(schedule).toHaveCSS('flex-direction', 'row');
+    const rows = await schedule.locator('small').evaluateAll(items => items.map(item => item.offsetTop));
+    expect(rows[0]).toBe(rows[1]);
   });
 });
 
@@ -82,6 +95,10 @@ test('applicant can complete and submit a Heat application from the migrated for
   await nextApplicationStep(page);
   await expect(page.getByRole('heading', { name: 'สรุปใบสมัคร', exact: true })).toBeVisible();
   await expect(page.getByText(/^[A-Z]+ HEAT 2026 · PRIMARY/)).toBeVisible();
+  const fees = page.locator('.payment-total-grid > div:not(.payment-total-grand)');
+  await expect(fees).toHaveCount(2);
+  for (const fee of await fees.all()) await expect(fee).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('.payment-total-grand')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const bank = page.locator('.bank-payment-card').first();
   const catalog = await (await page.request.get('/api/catalog')).json();
   const paymentAccount = catalog.paymentAccounts.find((item) => item.active && item.showInHeatForm);

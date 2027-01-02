@@ -8,7 +8,7 @@ import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
 import { REGISTRATION_PHONE_MAX_LENGTH, registrationPhoneDigits } from "../../../shared/registrationPhone.js";
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "../../centers.js";
-import { formatThaiDate, getExamRoundType } from "../../examUtils.js";
+import { getExamRoundType } from "../../examUtils.js";
 import { getFormCompetitions } from "../../applicationCatalog.js";
 import { formatCompetitionRoundTitle, formatGregorianCompetitionYear } from "../../competitionDisplay.js";
 import { Button, CivilDateInput, Icon, PageHeading } from "../../components/ui/index.jsx";
@@ -276,7 +276,6 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
   const pastPapersTotal = selectedPastPapers.reduce((sum, paper) => sum + paper.price, 0);
   const registrationFee = selectedCompetitions.reduce((sum, competition) => sum + priceForCompetition(competition), 0);
   const guestFeesTotal=isFinal?selectedCompetitions.reduce((sum,competition)=>sum+guestFeeFor(competition),0):0;
-  const scheduleExam = (examCatalog || []).find((exam) => exam.year === examYear && getExamRoundType(exam) === examRoundType);
   const totalPayment = pastPapersTotal + registrationFee;
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   async function selectSlip(file) {
@@ -589,7 +588,16 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               })}
               {!competitions.length ? <div className="empty-inline flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-ocec-border bg-ocec-background p-4 text-sm leading-relaxed text-ocec-muted"><Icon className="shrink-0" name="calendar" /><span>ขณะนี้ยังไม่มีรายการสอบรอบนี้ที่เปิดรับสมัคร</span></div> : null}
             </div>
-            <div className="schedule-note mt-3 flex min-w-0 items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-ocec-brand"><Icon className="mt-0.5 shrink-0" name="calendar" size={16} /><div className="flex min-w-0 flex-col gap-1"><strong className="text-sm font-semibold">{isFinal ? `การสมัครรอบ ${finalLabel}` : "กำหนดการรอบสอบ"}</strong><span className="text-sm leading-relaxed">{isFinal ? `ใบสมัครรอบ ${finalLabel} แยกจากรอบ ${sourceLabel} และต้องแนบหลักฐานการชำระเงินใหม่` : `ปิดรับสมัคร ${formatThaiDate(scheduleExam?.closeDate)} · วันสอบ ${formatThaiDate(scheduleExam?.examDate)}`}</span><small className="text-xs leading-relaxed text-ocec-muted">{isFinal ? `โปรดตรวจสอบรายการสอบและระดับชั้นจากรอบ ${sourceLabel} ก่อนส่งใบสมัคร` : "โปรดตรวจสอบเวลาเข้าสอบในรายละเอียดของแต่ละรายการ"}</small></div></div>
+            {isFinal && (
+              <div className="schedule-note mt-3 flex min-w-0 items-start gap-2.5 rounded-xl border border-ocec-border bg-ocec-brand-soft p-3 text-ocec-brand">
+                <Icon className="mt-0.5 shrink-0" name="calendar" size={16} />
+                <div className="flex min-w-0 flex-col gap-1">
+                  <strong className="text-sm font-semibold">การสมัครรอบ {finalLabel}</strong>
+                  <span className="text-sm leading-relaxed">ใบสมัครรอบ {finalLabel} แยกจากรอบ {sourceLabel} และต้องแนบหลักฐานการชำระเงินใหม่</span>
+                  <small className="text-xs leading-relaxed text-ocec-muted">โปรดตรวจสอบรายการสอบและระดับชั้นจากรอบ {sourceLabel} ก่อนส่งใบสมัคร</small>
+                </div>
+              </div>
+            )}
             {selectionError ? <p className="inline-error selection-error mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700" role="alert"><Icon className="mt-0.5 shrink-0" name="info" size={16} />{selectionError}</p> : null}
           </section>
           ) : null}

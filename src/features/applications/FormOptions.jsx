@@ -1,15 +1,30 @@
 import { Button, Icon } from "../../components/ui/index.jsx";
 import { formatCompetitionRoundTitle, getCompetitionDisplayMeta } from "../../competitionDisplay.js";
-import { formatExamSession } from "./formUtils.js";
+import { getBangkokTodayISO } from "../../../shared/roundLifecycle.js";
+import { formatShortThaiDate, registrationDaysLeft } from "../home/homeUtils.js";
+import { formatExamTime } from "./formUtils.js";
 
-export function CompetitionCardTitle({ competition, exam }) {
+export function CompetitionCardTitle({ competition, exam, today = getBangkokTodayISO() }) {
   const { short, name } = getCompetitionDisplayMeta(exam, competition);
   const title = formatCompetitionRoundTitle(short, exam);
+  const closeDate = formatShortThaiDate(exam?.closeDate);
+  const examDate = formatShortThaiDate(exam?.examDate);
+  const daysLeft = registrationDaysLeft(exam?.closeDate, today);
+  const closingSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 3;
   return (
     <span className="competition-card-title">
       <strong>{title}</strong>
       {name !== short ? <small className="competition-card-full-name">{name}</small> : null}
-      <small className="competition-session"><Icon name="clock" size={12} className="max-sm:hidden" />สอบ {formatExamSession(exam)}</small>
+      <span className="competition-schedule">
+        <small className={closingSoon ? "is-closing-soon" : ""}>
+          <Icon name="calendar" size={14} />
+          <span>ปิดรับสมัคร {closeDate || "ยังไม่กำหนด"}</span>
+        </small>
+        <small className="competition-session">
+          <Icon name="clock" size={14} />
+          <span>วันสอบ {examDate || "ยังไม่กำหนด"} · <span className="whitespace-nowrap">{formatExamTime(exam)}</span></span>
+        </small>
+      </span>
     </span>
   );
 }
