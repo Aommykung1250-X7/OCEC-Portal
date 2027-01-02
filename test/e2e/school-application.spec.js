@@ -394,7 +394,11 @@ test('mobile individual school search keeps Other first and only accepts selecte
   const input = page.getByRole('combobox', { name: /^School Name \/ โรงเรียน/ });
   const list = page.getByRole('listbox', { name: 'รายชื่อโรงเรียน' });
   const options = list.getByRole('option');
-  await input.click();
+  const arrow = page.locator('.school-picker > svg');
+  await expect(arrow).toBeVisible();
+  await expect(input).toHaveCSS('background-image', 'none');
+  const boxInput = await input.boundingBox();
+  await input.click({ position: { x: boxInput.width - 22, y: boxInput.height / 2 } });
   await expect(options).toHaveCount(334);
   await expect(options.first()).toHaveText(/^Other/);
   await input.fill('NaNtAyA');

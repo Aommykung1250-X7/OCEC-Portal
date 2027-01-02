@@ -301,6 +301,8 @@ test('status cards, keyboard search, identity verification, grouped edit form, a
     await optOut.uncheck();
     const updatedSchool = 'Pearl Cobalt Academy';
     const school = page.getByRole('combobox', { name: /School Name/ });
+    await expect(page.locator('.school-picker > svg')).toBeVisible();
+    await expect(school).toHaveCSS('padding-right', '44px');
     await expect(school).toHaveValue('Other');
     const custom = page.getByPlaceholder('ระบุชื่อโรงเรียนเป็นภาษาอังกฤษ');
     await expect(custom).toHaveValue('Browser School');

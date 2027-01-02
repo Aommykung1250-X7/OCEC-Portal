@@ -294,7 +294,7 @@
     &:focus { border-color: var(--action); box-shadow: 0 0 0 4px #1556dc1a; outline: none; }
     &[aria-invalid="true"] { border-color: #c5334b; }
   }
-  .application-field > select, .school-picker > input {
+  .application-field > select {
     appearance: none;
     padding-right: 36px;
     text-overflow: ellipsis;

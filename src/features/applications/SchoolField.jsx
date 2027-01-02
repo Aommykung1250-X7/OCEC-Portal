@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { ApplicationField } from "./FormFields.jsx";
 
@@ -46,7 +47,7 @@ export function SchoolField({ error, value, onChange, disabled = false, classNam
     <ApplicationField className={className} error={error} label="School Name / โรงเรียน" required
       hint="พิมพ์ชื่อโรงเรียนเพื่อค้นหา หากไม่พบ ให้เลือก Other แล้วกรอกชื่อภาษาอังกฤษในช่องถัดไป">
       <div className="school-picker relative min-w-0">
-        <input role="combobox" disabled={disabled} required autoComplete="off" placeholder="พิมพ์เพื่อค้นหาโรงเรียน"
+        <input role="combobox" className="pr-[44px]! text-ellipsis" disabled={disabled} required autoComplete="off" placeholder="พิมพ์เพื่อค้นหาโรงเรียน"
           aria-expanded={open} aria-controls={open ? id : undefined} aria-autocomplete="list"
           aria-activedescendant={open && active >= 0 ? id + "-" + active : undefined}
           value={query ?? value ?? ""}
@@ -61,6 +62,8 @@ export function SchoolField({ error, value, onChange, disabled = false, classNam
             // A search string must never be submitted as a school or leave a stale selection.
             if (value) onChange("");
           }} />
+        <ChevronDown size={20} aria-hidden="true"
+          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ocec-brand" />
         {open && (
           <div className="absolute inset-x-0 top-full z-50 mt-1 rounded-xl border border-[#bfd0e6] bg-white p-1 shadow-lg"
             onMouseDown={event => event.preventDefault()}>
