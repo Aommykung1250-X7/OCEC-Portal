@@ -55,7 +55,6 @@ export function CatalogOptions({
 }) {
   const selectedHeatAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInHeatForm);
   const selectedFinalAccount = (paymentAccounts || []).find((account) => account.active !== false && account.showInFinalForm);
-  const paymentCategoryLabel = (category) => category === "president" ? "บัญชีประธาน" : "บัญชีอื่น";
   const resultYears = Array.isArray(publicVisibility?.resultsYears) ? publicVisibility.resultsYears : [];
   const statusYears = Array.isArray(publicVisibility?.statusYears) ? publicVisibility.statusYears : [];
   const availableYearOptions = [...new Set([
@@ -129,7 +128,7 @@ export function CatalogOptions({
               const inactive = account.active === false;
               return (
                 <article className={`admin-payment-account-row grid gap-3 rounded-[11px] border border-[#e2e8f4] bg-white p-3.5${inactive ? " opacity-60" : ""}`} key={account.id}>
-                  <div className="admin-payment-account-fields grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="admin-payment-account-fields grid min-w-0 grid-cols-1 gap-2.5 md:grid-cols-3">
                     <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
                       <span>ธนาคาร</span>
                       <input className={CONTROL_CLASS} value={account.bankName || ""} onChange={(event) => updatePaymentAccount(account.id, "bankName", event.target.value)} aria-label={`ธนาคาร ${account.bankName}`} placeholder="ชื่อธนาคาร" />
@@ -141,13 +140,6 @@ export function CatalogOptions({
                     <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
                       <span>เลขที่บัญชี</span>
                       <input className={CONTROL_CLASS} value={account.accountNumber || ""} onChange={(event) => updatePaymentAccount(account.id, "accountNumber", event.target.value)} aria-label={`เลขที่บัญชี ${account.accountNumber}`} placeholder="เลขที่บัญชี" />
-                    </label>
-                    <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
-                      <span>ประเภทบัญชี</span>
-                      <select className={CONTROL_CLASS} value={account.category === "president" ? "president" : "other"} onChange={(event) => updatePaymentAccount(account.id, "category", event.target.value)} aria-label={`ประเภทบัญชี ${account.accountName}`}>
-                        <option value="president">บัญชีประธาน</option>
-                        <option value="other">บัญชีอื่น</option>
-                      </select>
                     </label>
                   </div>
                   <div className="admin-payment-account-actions flex flex-wrap items-center justify-between gap-2 border-t border-[#eef2f8] pt-2.5">
@@ -176,7 +168,6 @@ export function CatalogOptions({
                       </label>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="rounded-full bg-[#eef3fc] px-2.5 py-1 text-[11px] font-semibold text-[#1d39a8]">{paymentCategoryLabel(account.category)}</span>
                       <Button variant="outline" className="min-h-9 px-3 text-xs" onClick={() => togglePaymentAccountActive(account.id)}>{inactive ? "เปิดใช้งาน" : "ปิดใช้งาน"}</Button>
                       <Button variant="text" icon="close" ariaLabel={`ลบบัญชี ${account.accountName}`} onClick={() => removePaymentAccount(account.id)}>ลบ</Button>
                     </div>
@@ -192,7 +183,7 @@ export function CatalogOptions({
             onSubmit={(event) => { event.preventDefault(); addPaymentAccount(); }}
           >
             <strong className="text-xs font-semibold text-[#1d39a8]">เพิ่มบัญชีรับโอนเงินใหม่</strong>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
               <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
                 <span>ธนาคาร</span>
                 <input className={CONTROL_CLASS} value={newPaymentAccount.bankName} onChange={(event) => setNewPaymentAccount((current) => ({ ...current, bankName: event.target.value }))} placeholder="เช่น Kasikorn Bank" aria-label="ชื่อธนาคารใหม่" />
@@ -204,13 +195,6 @@ export function CatalogOptions({
               <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
                 <span>เลขที่บัญชี</span>
                 <input className={CONTROL_CLASS} value={newPaymentAccount.accountNumber} onChange={(event) => setNewPaymentAccount((current) => ({ ...current, accountNumber: event.target.value }))} placeholder="เลขที่บัญชี" aria-label="เลขที่บัญชีใหม่" />
-              </label>
-              <label className="grid min-w-0 gap-1 text-[11px] font-semibold text-[#5a6782]">
-                <span>ประเภทบัญชี</span>
-                <select className={CONTROL_CLASS} value={newPaymentAccount.category} onChange={(event) => setNewPaymentAccount((current) => ({ ...current, category: event.target.value }))} aria-label="ประเภทบัญชีใหม่">
-                  <option value="president">บัญชีประธาน</option>
-                  <option value="other">บัญชีอื่น</option>
-                </select>
               </label>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">

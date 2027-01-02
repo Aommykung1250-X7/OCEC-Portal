@@ -117,7 +117,7 @@ export function AdminRoundPage({
   const [newCenterCode, setNewCenterCode] = useState("");
   const [newCenterName, setNewCenterName] = useState("");
   const [newCompetition, setNewCompetition] = useState({ short: "", name: "" });
-  const [newPaymentAccount, setNewPaymentAccount] = useState({ bankName: "", accountName: "", accountNumber: "", category: "other", showInHeatForm: false, showInFinalForm: false });
+  const [newPaymentAccount, setNewPaymentAccount] = useState({ bankName: "", accountName: "", accountNumber: "", showInHeatForm: false, showInFinalForm: false });
 
   // Yearly creation modal state
   const [yearlyModalOpen, setYearlyModalOpen] = useState(false);
@@ -362,14 +362,14 @@ export function AdminRoundPage({
         bankName,
         accountName,
         accountNumber,
-        category: newPaymentAccount.category === "president" ? "president" : "other",
+        category: "other", // Required by the existing payment account API.
         showInHeatForm: useHeat,
         showInFinalForm: useFinal,
         showInForm: Boolean(useHeat || useFinal),
         active: true,
       },
     ]);
-    setNewPaymentAccount({ bankName: "", accountName: "", accountNumber: "", category: "other", showInHeatForm: false, showInFinalForm: false });
+    setNewPaymentAccount({ bankName: "", accountName: "", accountNumber: "", showInHeatForm: false, showInFinalForm: false });
   }
   function togglePaymentAccountActive(id) {
     setPaymentAccounts((current) => current.map((account) => {

@@ -79,6 +79,8 @@ test('admin can cancel or permanently delete an unused center', async ({ page })
 test('payment account selection saves only the chosen account and survives reload', async ({ page }) => {
   await formOptionsPage(page);
   let section = await openAccordion(page, 'บัญชีรับชำระเงิน');
+  await expect(section.getByLabel(/ประเภทบัญชี/)).toHaveCount(0);
+  await expect(section.getByText(/บัญชีประธาน|บัญชีอื่น/)).toHaveCount(0);
   const initialCount = await section.getByRole('radio', { name: 'แสดงในฟอร์ม Heat' }).count();
   await section.getByLabel('ชื่อธนาคารใหม่').fill('Browser Bank');
   await section.getByLabel('ชื่อบัญชีใหม่').fill('Portal Test Account');

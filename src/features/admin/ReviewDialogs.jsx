@@ -4,7 +4,6 @@ import { Button, Icon } from "../../components/ui/index.jsx";
 
 export function DemoTransferSlip({ application, amount, className = "" }) {
   const displayAmount = Number(amount || 0).toLocaleString("th-TH");
-  const recipient = application.paymentAccountType === "president" ? "บัญชีประธาน" : "บัญชีอื่น";
   return (
     <svg className={`review-slip-demo-image block object-contain ${className || "h-auto w-full max-w-[440px]"}`} viewBox="0 0 440 640" role="img" aria-label={`ภาพหลักฐานการชำระเงินตัวอย่าง ยอด ${displayAmount} บาท`} xmlns="http://www.w3.org/2000/svg">
       <rect width="440" height="640" rx="18" fill="#edf0f8" />
@@ -20,7 +19,7 @@ export function DemoTransferSlip({ application, amount, className = "" }) {
       <text x="54" y="263" fill="#8692a3" fontFamily="Kanit, sans-serif" fontSize="11">จาก</text>
       <text x="54" y="286" fill="#34465f" fontFamily="Kanit, sans-serif" fontSize="14" fontWeight="600">{application.candidate || "ผู้สมัคร"}</text>
       <text x="54" y="327" fill="#8692a3" fontFamily="Kanit, sans-serif" fontSize="11">ไปยัง</text>
-      <text x="54" y="350" fill="#34465f" fontFamily="Kanit, sans-serif" fontSize="14" fontWeight="600">OCEC Thailand · {recipient}</text>
+      <text x="54" y="350" fill="#34465f" fontFamily="Kanit, sans-serif" fontSize="14" fontWeight="600">OCEC Thailand</text>
       <text x="54" y="391" fill="#8692a3" fontFamily="Kanit, sans-serif" fontSize="11">วันและเวลา</text>
       <text x="54" y="414" fill="#34465f" fontFamily="Kanit, sans-serif" fontSize="13" fontWeight="600">{application.transferDateTime || "ยังไม่มีข้อมูลเวลาโอน"}</text>
       <line x1="52" y1="448" x2="388" y2="448" stroke="#e9ecf2" />
