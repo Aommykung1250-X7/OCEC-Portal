@@ -12,7 +12,7 @@ const object = (properties) => ({ type: 'object', additionalProperties: false, p
 const studentFields = {
   ...Object.fromEntries([
     'firstName', 'middleName', 'lastName', 'thaiFirstName', 'thaiLastName', 'gender', 'dateOfBirth',
-    'schoolName', 'certificateSchoolName', 'email', 'examEmail', 'address1', 'address2', 'city',
+    'schoolName', 'certificateSchoolName', 'email', 'examEmail', 'address1', 'address2', 'subdistrict', 'city',
     'province', 'postalCode', 'phone', 'format', 'center',
   ].map((field) => [field, fieldText])),
   examEmailsByCompetition: fieldMap, grades: fieldMap, formats: fieldMap, centersByCompetition: fieldMap,

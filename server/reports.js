@@ -113,7 +113,7 @@ export function buildRows(applications, options, awards = new Map()) {
         templatePublicationOptOut: app.templatePublicationOptOut == null
           ? 'ไม่มีข้อมูล'
           : app.templatePublicationOptOut ? 'งดเผยแพร่' : 'ไม่ได้เลือก',
-        address: [info.address1, info.address2, info.city, info.province, info.postalCode]
+        address: [info.address1, info.address2, info.subdistrict, info.city, info.province, info.postalCode]
           .filter(Boolean)
           .join(', '),
         submitted: timestamp(app.submitted),

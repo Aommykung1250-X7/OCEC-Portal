@@ -111,6 +111,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
     examEmailsByCompetition: Object.fromEntries((prefill?.competitions || []).filter((competition) => getApplicationCompetitionFormat(prefill, competition) === "Online").map((competition) => [competition.id, getApplicationCompetitionExamEmail(prefill, competition)])),
     address1: prefill?.studentInformation?.address1 || "",
     address2: prefill?.studentInformation?.address2 || "",
+    subdistrict: prefill?.studentInformation?.subdistrict || "",
     city: prefill?.studentInformation?.city || "",
     province: prefill?.studentInformation?.province || "",
     postalCode: prefill?.studentInformation?.postalCode || "",
@@ -537,6 +538,7 @@ export function ApplicationFormPage({ kind, prefill, applicationMode, allowedRou
               <div className="address-subzone-grid grid grid-cols-1 gap-3 md:grid-cols-2">
                 <ApplicationField error={errors.address1} label="Address Line 1 / ที่อยู่" required><input autoComplete="address-line1" value={form.address1} onChange={(event) => update("address1", event.target.value)} placeholder="บ้านเลขที่ ถนน" required /></ApplicationField>
                 <ApplicationField label="Address Line 2 / ที่อยู่เพิ่มเติม"><input autoComplete="address-line2" value={form.address2} onChange={(event) => update("address2", event.target.value)} placeholder="อาคาร หมู่บ้าน (หากมี)" /></ApplicationField>
+                <ApplicationField label="Subdistrict / ตำบลหรือแขวง"><input autoComplete="address-level3" value={form.subdistrict ?? ""} onChange={(event) => update("subdistrict", event.target.value)} /></ApplicationField>
                 <ApplicationField error={errors.city} label="District / City / เขตหรืออำเภอ" required><input autoComplete="address-level2" value={form.city} onChange={(event) => update("city", event.target.value)} required /></ApplicationField>
                 <ApplicationField error={errors.province} label="Province / จังหวัด" required><input autoComplete="address-level1" value={form.province} onChange={(event) => update("province", event.target.value)} required /></ApplicationField>
                 <ApplicationField error={errors.postalCode} label="Postal Code / รหัสไปรษณีย์" required><input autoComplete="postal-code" inputMode="numeric" maxLength={10} value={form.postalCode} onChange={(event) => update("postalCode", event.target.value.replace(/[^\d-]/g, ""))} required /></ApplicationField>

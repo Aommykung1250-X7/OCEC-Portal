@@ -442,7 +442,7 @@ function AdminApplicationEditPage({ application, onSave, navigate, competitionFe
         nonRefundableAdjustment, additionalFee: additionalDue, additionalSlipFileName: additionalSlip?.name || "",
         adminEditPayload: {
           profile: { firstNameEn: firstName.trim(), middleNameEn: profile.middleName?.trim() || "", lastNameEn: lastName.trim(), firstNameTh: profile.thaiFirstName.trim(), lastNameTh: profile.thaiLastName.trim(), schoolName: school.trim(), contactEmail: email.trim(), contactPhone: phone.trim(),
-            address: { address1: profile.address1, address2: profile.address2, city: profile.city, province: profile.province, postalCode: profile.postalCode } },
+            address: { address1: profile.address1, address2: profile.address2, subdistrict: profile.subdistrict, city: profile.city, province: profile.province, postalCode: profile.postalCode } },
           items: updatedCompetitions.map((item) => ({ applicationItemId: item.applicationItemId, roundId: item.roundId, gradeId: item.gradeId,
             format: item.format === "Online" ? "online" : "paper", centerId: item.centerId, examEmail: item.examEmail,...(item.packageCode?{packageCode:item.packageCode,shirtSize:item.shirtSize,guests:item.guests || []}:{}) })),
           ...(paymentSlip ? { paymentSlip } : {}),
@@ -1525,7 +1525,7 @@ function App() {
     const next = { ...current, ...updates };
     const displayCompetitions = (application) => (application.competitions || []).map((item) => `${item.short || item.name} (${item.grade || "ไม่ระบุชั้น"} · ${getApplicationCompetitionFormat(application, item) === "Online" ? `Online Exam · ${getApplicationCompetitionExamEmail(application, item) || "ไม่มีอีเมล"}` : "Paper-Based"} · ${getApplicationCompetitionCenter(application, item) || "—"})`).join(", ") || "ไม่มีรายการ";
     const normalizeAddress = (information = {}) => Object.fromEntries(
-      ["address1", "address2", "city", "province", "postalCode"]
+      ["address1", "address2", "subdistrict", "city", "province", "postalCode"]
         .map((key) => [key, String(information?.[key] ?? "").trim()])
         .filter(([, value]) => value),
     );
@@ -2060,6 +2060,7 @@ function App() {
               address: {
                 address1: information.address1 || applicant.address1 || "",
                 address2: information.address2 || applicant.address2 || "",
+                subdistrict: information.subdistrict || applicant.subdistrict || "",
                 city: information.city || applicant.city || "",
                 province: information.province || applicant.province || "",
                 postalCode: information.postalCode || applicant.postalCode || "",
@@ -2172,7 +2173,7 @@ function App() {
           schoolName: form.school || information.school || "",
           contactEmail: form.contactEmail || information.email || "",
           contactPhone: form.phone || information.phone || "",
-          address: { address1: information.address1 || "", address2: information.address2 || "", city: information.city || "", province: information.province || "", postalCode: information.postalCode || "" },
+          address: { address1: information.address1 || "", address2: information.address2 || "", subdistrict: information.subdistrict || "", city: information.city || "", province: information.province || "", postalCode: information.postalCode || "" },
         };
         const response = await fetch(publicAccess ? `/api/public/applications/${encodeURIComponent(id)}/profile` : `/api/applications/${encodeURIComponent(id)}/profile`, {
           method: 'PATCH', credentials: 'same-origin', headers: { 'content-type': 'application/json' },

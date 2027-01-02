@@ -2337,6 +2337,7 @@ function publicEditApplication(application) {
       phone: information.phone,
       address1: information.address1 || '',
       address2: information.address2 || '',
+      subdistrict: information.subdistrict || '',
       city: information.city || '',
       province: information.province || '',
       postalCode: information.postalCode || '',

@@ -455,6 +455,9 @@ export function EditApplicationPage({ application, onSave, onSaveCertificatePhot
               <Field className="pc-service-field pc-edit-field-full" label="อาคาร / ซอย / รายละเอียดเพิ่มเติม">
                 <input value={form.address2} disabled={inputsDisabled} onChange={field("address2")} placeholder="หากมี" />
               </Field>
+              <Field className="pc-service-field" label="ตำบล / แขวง">
+                <input autoComplete="address-level3" value={form.subdistrict ?? ""} disabled={inputsDisabled} onChange={field("subdistrict")} />
+              </Field>
               <Field className="pc-service-field" label="เขต / อำเภอ">
                 <input value={form.city} disabled={inputsDisabled} onChange={field("city")} />
               </Field>
@@ -621,7 +624,7 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
   const pendingNotice = application.status === "pending" ? (
     <div className="pc-service-notice is-warning notice notice-amber mb-0"><Icon name="clock" size={18} /><div><strong>สถานะ: บันทึกใบสมัคร</strong><p>เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้</p></div></div>
   ) : null;
-  const applicantAddress = [studentInformation.address1, studentInformation.address2, studentInformation.city, studentInformation.province, studentInformation.postalCode].filter(Boolean).join(", ");
+  const applicantAddress = [studentInformation.address1, studentInformation.address2, studentInformation.subdistrict, studentInformation.city, studentInformation.province, studentInformation.postalCode].filter(Boolean).join(", ");
   const resultSummary = applicationResults.length
     ? applicationResults.map((result) => `${result.competitionTitle} ${EXAM_ROUND_LABELS[result.roundType] || result.roundType}: ${result.award || (result.result === "pass" ? "ผ่าน" : "ไม่ผ่าน")}`).join(" · ")
     : "ยังไม่มีการประกาศผล";

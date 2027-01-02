@@ -155,6 +155,7 @@ export function getApplicantEditValues(application) {
     phone,
     address1: studentInformation.address1 || "",
     address2: studentInformation.address2 || "",
+    subdistrict: studentInformation.subdistrict || "",
     city: studentInformation.city || "",
     province: studentInformation.province || "",
     postalCode: studentInformation.postalCode || "",

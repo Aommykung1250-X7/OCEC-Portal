@@ -46,6 +46,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(phone).toHaveValue('0812345678');
   await page.getByLabel('Address Line 1 / ที่อยู่').fill('99 ถนนสุขุมวิท');
   await page.getByLabel('Address Line 2 / ที่อยู่เพิ่มเติม').fill('อาคารทดสอบ');
+  await page.getByLabel('Subdistrict / ตำบลหรือแขวง').fill('คลองเตยเหนือ');
   await page.getByLabel('District / City / เขตหรืออำเภอ').fill('วัฒนา');
   await page.getByLabel('Province / จังหวัด').fill('กรุงเทพมหานคร');
   await page.getByLabel('Postal Code / รหัสไปรษณีย์').fill('10110');
@@ -105,7 +106,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(review.locator('dd')).toHaveText([
     'Tailwind Applicant', 'ผู้สมัคร ทดสอบ', 'ชาย', '15/01/2012', 'Bangkok Patana School',
     'tailwind-applicant@example.test', '0812345678', '99 ถนนสุขุมวิท', 'อาคารทดสอบ',
-    'วัฒนา', 'กรุงเทพมหานคร', '10110',
+    'คลองเตยเหนือ', 'วัฒนา', 'กรุงเทพมหานคร', '10110',
   ]);
 
   await page.locator('input[type="file"][aria-label="แนบหลักฐานการชำระเงิน"]').setInputFiles({
@@ -210,6 +211,7 @@ test('applicant can complete and submit a Heat application from the migrated for
   await expect(page.getByRole('heading', { name: 'รายละเอียดใบสมัคร' })).toBeVisible();
   await expect(page.getByText('ส่งใบสมัครแล้ว')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tailwind Applicant' })).toBeVisible();
+  await expect(page.getByText('คลองเตยเหนือ, วัฒนา')).toBeVisible();
   const draft = await page.request.get('/api/registration-drafts/heat%3A2026');
   expect(await draft.json()).toEqual({ draft: null });
 });

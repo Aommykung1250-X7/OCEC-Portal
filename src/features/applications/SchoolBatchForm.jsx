@@ -73,8 +73,8 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
 
   function copyPreviousAddress() {
     if (!canCopyAddress) return;
-    const { address1, address2 = "", city, province, postalCode } = previous;
-    updateActiveFields({ address1, address2, city, province, postalCode });
+    const { address1, address2 = "", subdistrict = "", city, province, postalCode } = previous;
+    updateActiveFields({ address1, address2, subdistrict, city, province, postalCode });
   }
 
   function updateActiveFields(fields) {
@@ -572,6 +572,7 @@ export function SchoolBatchForm({ kind, prefill, batch, setBatch, onSubmit, draf
                   <div className="address-subzone-grid grid grid-cols-1 gap-3 md:grid-cols-2">
                     <ApplicationField error={errors.address1} label="Address Line 1 / ที่อยู่" required><input autoComplete="address-line1" value={activeApplicant.address1} onChange={(event) => updateApplicant(activeApplicant.id, "address1", event.target.value)} placeholder="บ้านเลขที่ ถนน" /></ApplicationField>
                     <ApplicationField label="Address Line 2 / ที่อยู่เพิ่มเติม"><input autoComplete="address-line2" value={activeApplicant.address2} onChange={(event) => updateApplicant(activeApplicant.id, "address2", event.target.value)} placeholder="อาคาร หมู่บ้าน (ถ้ามี)" /></ApplicationField>
+                    <ApplicationField label="Subdistrict / ตำบลหรือแขวง"><input autoComplete="address-level3" value={activeApplicant.subdistrict ?? ""} onChange={(event) => updateApplicant(activeApplicant.id, "subdistrict", event.target.value)} /></ApplicationField>
                     <ApplicationField error={errors.city} label="District / City / เขตหรืออำเภอ" required><input autoComplete="address-level2" value={activeApplicant.city} onChange={(event) => updateApplicant(activeApplicant.id, "city", event.target.value)} /></ApplicationField>
                     <ApplicationField error={errors.province} label="Province / จังหวัด" required><input autoComplete="address-level1" value={activeApplicant.province} onChange={(event) => updateApplicant(activeApplicant.id, "province", event.target.value)} /></ApplicationField>
                     <ApplicationField error={errors.postalCode} label="Postal Code / รหัสไปรษณีย์" required><input autoComplete="postal-code" inputMode="numeric" maxLength={10} value={activeApplicant.postalCode} onChange={(event) => updateApplicant(activeApplicant.id, "postalCode", event.target.value.replace(/[^\d-]/g, ""))} /></ApplicationField>

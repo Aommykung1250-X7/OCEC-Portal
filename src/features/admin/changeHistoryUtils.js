@@ -1,8 +1,9 @@
-const ADDRESS_FIELD_ORDER = ['address1', 'address2', 'city', 'province', 'postalCode'];
+const ADDRESS_FIELD_ORDER = ['address1', 'address2', 'subdistrict', 'city', 'province', 'postalCode'];
 
 const ADDRESS_FIELD_LABELS = {
   address1: 'บ้านเลขที่ / ถนน',
   address2: 'ที่อยู่เพิ่มเติม',
+  subdistrict: 'ตำบล / แขวง',
   city: 'เขต / อำเภอ',
   province: 'จังหวัด',
   postalCode: 'รหัสไปรษณีย์',

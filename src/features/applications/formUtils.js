@@ -100,6 +100,7 @@ export function createSchoolApplicant(id, prefill) {
     examEmailsByCompetition: {},
     address1: "",
     address2: "",
+    subdistrict: "",
     city: "",
     province: "",
     postalCode: "",

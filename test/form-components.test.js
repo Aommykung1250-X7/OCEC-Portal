@@ -41,8 +41,9 @@ test('application field exposes an accessible inline validation state', () => {
 });
 
 test('shared applicant fields render values and optional Thai name fields from props', () => {
-  const values = { firstName: 'Ada', lastName: 'Lovelace', thaiFirstName: 'เอดา', thaiLastName: 'เลิฟเลซ', school: 'Analytical School', email: 'ada@example.test', phone: '0812345678', address1: '1 Example Road', address2: '', city: 'Bangkok', province: 'Bangkok', postalCode: '10100' };
+  const values = { firstName: 'Ada', lastName: 'Lovelace', thaiFirstName: 'เอดา', thaiLastName: 'เลิฟเลซ', school: 'Analytical School', email: 'ada@example.test', phone: '0812345678', address1: '1 Example Road', address2: '', subdistrict: 'Khlong Toei Nuea', city: 'Bangkok', province: 'Bangkok', postalCode: '10100' };
   const markup = renderToStaticMarkup(React.createElement(ApplicantProfileFields, { values, onChange() {}, showThaiNames: true, disabled: true }));
+  assert.match(markup, /value="Khlong Toei Nuea"/);
   assert.match(markup, /value="Ada"/);
   assert.match(markup, /value="เอดา"/);
   assert.match(markup, /disabled=""/);

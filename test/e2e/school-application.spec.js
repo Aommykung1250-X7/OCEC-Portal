@@ -113,8 +113,8 @@ test('group address copies only the preceding complete address and remains edita
   const copy = page.getByRole('button', { name: 'ใช้ที่อยู่เดียวกับคนก่อนหน้า' });
   const tabs = page.locator('.school-applicant-tab');
   const fields = page.locator('.address-subzone input');
-  const address = ['12 Main Road', 'Building A', 'Bang Rak', 'Bangkok', '10500'];
-  await expect(fields).toHaveCount(5);
+  const address = ['12 Main Road', 'Building A', 'Silom', 'Bang Rak', 'Bangkok', '10500'];
+  await expect(fields).toHaveCount(6);
   await expect(copy).toHaveCount(0);
   await add.click();
   await expect(copy).toBeDisabled();
@@ -590,7 +590,7 @@ test('downloaded group template imports without address or center and keeps lead
   await expect(page.getByLabel('Phone Number / หมายเลขโทรศัพท์')).toHaveValue('0812345678');
   await nextApplicationStep(page);
   await expect(page.getByLabel('Address Line 1 / ที่อยู่')).toBeFocused();
-  for (const [index, value] of ['12 Example', '', 'City', 'Bangkok', '10110'].entries()) {
+  for (const [index, value] of ['12 Example', '', 'Subdistrict', 'City', 'Bangkok', '10110'].entries()) {
     await page.locator('.address-subzone input').nth(index).fill(value);
   }
   await nextApplicationStep(page);

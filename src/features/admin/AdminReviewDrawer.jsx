@@ -275,7 +275,7 @@ export function AdminReviewDrawer({
         timeZone: 'Asia/Bangkok',
       }).format(submittedDate)} น.`
     : String(selected?.submitted || 'ไม่ระบุ');
-  const addressText = ['address1', 'address2', 'city', 'province', 'postalCode']
+  const addressText = ['address1', 'address2', 'subdistrict', 'city', 'province', 'postalCode']
     .map((key) => selected?.studentInformation?.[key])
     .filter(Boolean)
     .join(' ');

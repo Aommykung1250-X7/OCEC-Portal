@@ -18,6 +18,7 @@ export function ApplicantReviewDetails({ applicant }) {
     ["หมายเลขโทรศัพท์", applicant.phone],
     ["ที่อยู่", applicant.address1],
     ["ที่อยู่เพิ่มเติม", applicant.address2],
+    ["ตำบลหรือแขวง", applicant.subdistrict],
     ["เขตหรืออำเภอ", applicant.city],
     ["จังหวัด", applicant.province],
     ["รหัสไปรษณีย์", applicant.postalCode],
