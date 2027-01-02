@@ -152,7 +152,12 @@ test('results roster preset roundtrips approved numbered entries with no persona
   const [sheet]=await read(await reportFile(rows,options));
   const mapped=mapSheet('roster',sheet.data,suggestColumnMapping('roster',sheet.data[0]));
   assert.deepEqual(mapped.errors,[]);
-  assert.equal(mapped.rows[0].itemId,itemId);
+  assert.ok(!sheet.data[0].includes('รหัสรายการสมัคร'));
+  assert.equal(mapped.rows[0].itemId,undefined);
+  const oldSheet = sheet.data.map((row,i) => [...row, i ? itemId : 'รหัสรายการสมัคร']);
+  const mapping = suggestColumnMapping('roster',oldSheet[0]);
+  assert.ok(!mapping.itemId);
+  assert.equal(mapSheet('roster',oldSheet,{...mapping,itemId:'รหัสรายการสมัคร'}).rows[0].itemId,undefined);
   assert.equal(mapped.rows[0].no,'001');
   assert.ok(!options.columns.includes('phone') && !options.columns.includes('email'));
 });

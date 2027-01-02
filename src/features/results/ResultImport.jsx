@@ -12,7 +12,6 @@ import {
 } from './resultDraftApi.js';
 
 const ROSTER_FIELDS = [
-  { key: 'itemId', label: 'รหัสรายการสมัคร (ใช้เชื่อมบัญชี ถ้ามี)', required: false },
   { key: 'no', label: 'เลขประจำตัวสอบ', required: true },
   { key: 'name', label: 'ชื่อ-นามสกุล', required: true },
   { key: 'school', label: 'โรงเรียน', required: true },
@@ -49,7 +48,7 @@ function applyTemplateOverSuggested(headers, suggested, templateMapping) {
   const headerSet = new Set(headers);
   const merged = { ...suggested };
   for (const [field, col] of Object.entries(templateMapping)) {
-    if (col && headerSet.has(col)) merged[field] = col;
+    if (field !== 'itemId' && col && headerSet.has(col)) merged[field] = col;
   }
   return merged;
 }

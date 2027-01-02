@@ -12,7 +12,6 @@ import { nextExamRoundType } from '../shared/examProgression.js';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_CENTER_CATALOG, ONLINE_CENTER_CODE, getCommonCenters, isOnlineCenter } from "./centers.js";
 import { downloadWorkbook, readWorkbook, worksheetRows } from "./excel.js";
-import { getApplicationHeatResultState } from "./application-results.js";
 import { getApplicationExamRound, getFormCompetitions } from "./applicationCatalog.js";
 import { forgetRegistrationUploads, postQueuedRegistration, prepareFileSubmission } from "./stagedFileSubmission.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
@@ -47,6 +46,7 @@ import { CompetitionFormatPicker, PaymentAccountCards } from "./features/applica
 import { DEMO_PAST_PAPER_SALE_SETTINGS, DEMO_PAST_PAPERS, DEFAULT_GRADE_CATALOG, FORM_COMPETITIONS } from "./features/applications/formCatalog.js";
 import { getCompetitionExamEmailValue, getCompetitionExamPrice, validateSlipFile, readFileAsDataUrl } from "./features/applications/formUtils.js";
 import { EditMethodPage, EditVerifyPage, StatusLookupPage } from "./features/applications/StatusPages.jsx";
+import { usePublishedTargets } from "./features/results/usePublishedTargets.js";
 import { PublicResultsPage } from "./features/results/ResultsPages.jsx";
 import { AdminResultsWorkspace } from "./features/results/AdminResultsWorkspace.jsx";
 import {
@@ -1254,6 +1254,9 @@ function App() {
     }));
   });
   const publishedHeatResults = demoPublishedResultRows.filter((row) => row.roundType === "HEAT" || (row.competitionId === "bbb" && row.roundType === "FINAL"));
+  const { publishedTargets } = usePublishedTargets(BACKEND_ENABLED && Boolean(authUserId) && (page === "applications" || page === "application-detail"));
+  const publicDemoRows = BACKEND_ENABLED ? [] : demoPublishedResultRows.filter((row) => (publicVisibility?.resultsYears || []).includes(formatGregorianCompetitionYear(row.year)));
+  const publicRoundIds = new Set((BACKEND_ENABLED ? publishedTargets || [] : publicDemoRows).map(row => row.targetId).filter(Boolean));
   const ownedResultRows = ownedResultState?.ownerId === authUserId && ownedResultState?.id === (page === 'applications' ? 'mine' : activeApplicationId) ? ownedResultState?.results || [] : [];
   const resultPublished = BACKEND_ENABLED ? progressionResultsPublished : publishedHeatResults.length > 0;
   const effectiveExamCatalog = getFinalRegistrationCatalog(examCatalog, applications, publishedHeatResults, calendarDay);
@@ -2543,7 +2546,7 @@ function App() {
             </div>
           );
         }
-        return <ApplicationsPage applications={visibleApplications} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} />;
+        return <ApplicationsPage applications={visibleApplications} navigate={navigate} publicRoundIds={publicRoundIds} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} />;
       case "school-application-group":
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading"))) {
           return <SchoolGroupSkeleton />;
@@ -2559,7 +2562,7 @@ function App() {
         if (BACKEND_ENABLED && (!authChecked || (authProfile && loadStatus === "loading" && !adminEditApplication))) {
           return <ApplicationDetailSkeleton />;
         }
-        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
+        return <ApplicationDetailPage application={adminEditApplication} schoolApplicants={detailSchoolApplicants} navigate={navigate} publicRoundIds={publicRoundIds} resultRows={BACKEND_ENABLED ? ownedResultRows : demoPublishedResultRows} examCatalog={effectiveExamCatalog} today={calendarDay} authProfile={authProfile} hasFinalApplication={applications.some((item) => item.kind === "Final" && item.sourceHeatId === activeApplicationId)} onSaveCertificatePhoto={saveCertificatePhoto} finalShirtImages={finalShirtImages} onSaveShirtSizes={saveShirtSizes} />;
       case "lookup-choice":
       case "check-status":
         return (
@@ -2622,7 +2625,7 @@ function App() {
       case "results":
         return (
           <PublicResultsPage
-            resultRows={BACKEND_ENABLED ? demoPublishedResultRows : demoPublishedResultRows.filter((row) => (publicVisibility?.resultsYears || []).includes(formatGregorianCompetitionYear(row.year)))}
+            resultRows={BACKEND_ENABLED ? demoPublishedResultRows : publicDemoRows}
             navigate={navigate}
             examCatalog={effectiveExamCatalog}
             competitionCatalog={competitionCatalog}

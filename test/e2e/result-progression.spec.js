@@ -100,8 +100,8 @@ test('Exam-day grade change keeps HEAT app untouched, walk-in claims FINAL once 
   await writeFile(
     heatRoster,
     [
-      'เลขประจำตัวสอบ,ชื่อ-นามสกุล,โรงเรียน,ระดับชั้น,รูปแบบสอบ,รหัสรายการสมัคร',
-      `00599,Nong Changed,Alpha School,PRIMARY 5,online,${heatItemId}`,
+      'เลขประจำตัวสอบ,ชื่อ-นามสกุล,โรงเรียน,ระดับชั้น,รูปแบบสอบ',
+      '00599,Nong Changed,Alpha School,PRIMARY 5,online',
       '00600,Walkin Star,Beta School,PRIMARY 6,online',
     ].join('\n'),
     'utf8',
@@ -147,8 +147,24 @@ test('Exam-day grade change keeps HEAT app untouched, walk-in claims FINAL once 
     await adminPage.goto(`/api/auth/google/start?returnTo=${encodeURIComponent('/portal-admin/results')}&testPersona=admin`);
     await publishViaUi(heatId, heatRoster, heatAwards);
 
-    // Matched roster reference auto-binds the self registration. Walk-in still needs verification.
-    await expect(adminPage.locator('tr', { hasText: '00599' })).toContainText('candidate@ocec.test');
+    const changed = adminPage.locator('tr', { hasText: '00599' });
+    await expect(changed).toContainText('ยังไม่ผูกบัญชี');
+    await candPage.goto('/api/auth/google/start?returnTo=/applications&testPersona=candidate');
+    const card = candPage.locator('.application-card', {hasText:'Nong Changed'});
+    await expect(card).toContainText('ประกาศผลแล้ว');
+    await expect(card).not.toContainText('ผ่านการสอบรอบ HEAT');
+    await card.getByRole('link',{name:'ตรวจผลที่นี่'}).click();
+    await expect(candPage.locator('.pc-results-select-wrap select')).toHaveValue(heatId);
+
+    // Explicit binding still protects an existing owner's FINAL right.
+    await changed.getByRole('button', { name: 'ผูกบัญชี' }).click();
+    const bind = adminPage.getByRole('dialog', { name: 'ผูกบัญชีเจ้าของผลสอบ' });
+    await bind.locator('#owner-user-search').fill('candidate@ocec.test');
+    await bind.locator('#owner-user-select').selectOption(await bind.locator('option',{hasText:'candidate@ocec.test'}).getAttribute('value'));
+    await bind.locator('#owner-app-item').fill(heatItemId);
+    await bind.locator('#owner-bind-reason').fill('ตรวจสอบใบสมัครเดิมแล้ว');
+    await bind.getByRole('button', { name: 'ยืนยันผูกบัญชีเจ้าของผลสอบ' }).click();
+    await expect(changed).toContainText('candidate@ocec.test');
 
     await adminPage.locator('tr', { hasText: '00600' }).getByRole('button', { name: 'ผูกบัญชี' }).click();
     const bindDialog2 = adminPage.getByRole('dialog', { name: 'ผูกบัญชีเจ้าของผลสอบ' });

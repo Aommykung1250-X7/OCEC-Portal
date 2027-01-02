@@ -287,7 +287,7 @@ export function ResultSummary({
         </div>
       </section>
 
-      <p className="res-banner is-info">เมื่อประกาศ จะเชื่อมบัญชีรายบุคคลใหม่ {summaryData.autoOwners || 0} คน และเปิดให้ยืนยันแบบกลุ่ม {summaryData.schoolChecks || 0} คน แถวที่ไม่มีรหัสหรือยืนยันตัวตนไม่ได้ยังประกาศได้ ให้ตรวจเจ้าของในประวัติผลสอบ</p>
+      <p className="res-banner is-info">เมื่อเผยแพร่ผลในหน้าตรวจผลสอบ ผู้สมัครรายบุคคลจะเห็นปุ่ม “ตรวจผลที่นี่” ในหน้าใบสมัครของฉัน</p>
       {continuityIssues.length > 0 ? (
         <section className="res-card" data-testid="continuity-conflicts-panel">
           <div className="res-card-head">

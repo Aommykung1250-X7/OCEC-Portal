@@ -1321,3 +1321,18 @@ tbody tr:hover { background: #fcfdff; }
 .admin-save-feedback .button { margin-left: auto; }
 
 .civil-date-field > .civil-date-input { flex: 1 1 0; min-width: 0; max-width: 100%; }
+
+.application-result-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #e7efff;
+  color: #17479a;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.application-result-link:hover, .application-result-link:focus-visible { background: #d5e4ff; text-decoration: underline; }

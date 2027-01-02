@@ -24,7 +24,6 @@ const STATUS_TOKEN_MAP = new Map([
 ]);
 
 const HEADER_ALIASES = Object.freeze({
-  itemId: ['รหัสรายการสมัคร','application item id','reference id'],
   no: ['candidate no', 'candidate no.', 'exam no', 'exam no.', 'exam number', 'student id', 'id', 'เลขประจำตัวสอบ', 'เลขสอบ', 'รหัสผู้เข้าสอบ'],
   name: ['candidate name', 'full name', 'student name', 'name', 'ชื่อ-นามสกุล', 'ชื่อสกุล', 'ชื่อผู้เข้าสอบ', 'ชื่อผู้สมัคร'],
   firstName: ['first name', 'firstname', 'first name (en)', 'english first name', 'ชื่อ', 'ชื่อจริง', 'ชื่อ (อังกฤษ)'],
@@ -103,7 +102,7 @@ export function suggestColumnMapping(side, headers = []) {
   const normalizedHeaders = headers.map((h) => ({ raw: cleanCellText(h), key: cleanCellText(h).toLowerCase() }));
   const fields = side === 'awards'
     ? ['no', 'name', 'firstName', 'middleName', 'lastName', 'school', 'grade', 'award', 'format', 'center']
-    : ['no', 'name', 'firstName', 'middleName', 'lastName', 'school', 'grade', 'format', 'center', 'itemId'];
+    : ['no', 'name', 'firstName', 'middleName', 'lastName', 'school', 'grade', 'format', 'center'];
 
   for (const field of fields) {
     const aliases = (HEADER_ALIASES[field] || []).map((a) => cleanCellText(a).toLowerCase());
@@ -187,7 +186,6 @@ export function mapSheet(side, cells, mapping = {}, options = {}) {
   const gradeCol = resolveColumn('grade', true);
   const awardCol = side === 'awards' ? resolveColumn('award', true) : -1;
   const formatCol = resolveColumn('format', false);
-  const itemCol = side === 'roster' ? resolveColumn('itemId', false) : -1;
   const centerCol = resolveColumn('center', false);
 
   const preview = cells.slice(1, 6).map((row) => (Array.isArray(row) ? row.map(cleanCellText) : []));
@@ -262,7 +260,6 @@ export function mapSheet(side, cells, mapping = {}, options = {}) {
       grade,
     };
     if (format) entry.format = format;
-    if (itemCol >= 0 && cleanCellText(rawRow[itemCol])) entry.itemId = cleanCellText(rawRow[itemCol]);
     if (center) entry.center = center;
     if (side === 'awards') entry.award = award;
     rows.push(entry);

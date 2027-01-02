@@ -8,7 +8,7 @@ import { FORM_SCHOOLS } from "../../schoolCatalog.js";
 import { SchoolField } from "./SchoolField.jsx";
 import { FinalShirtSection } from "./FinalShirtSection.jsx";
 import { formatThaiDate } from "../../examUtils.js";
-import { getApplicationHeatResultState } from "../../application-results.js";
+import { getApplicationResultState } from "../../application-results.js";
 import {
   EXAM_ROUND_LABELS,
   HEAT_PHOTO_DESCRIPTION,
@@ -35,7 +35,13 @@ function applicationTitle(application) {
 }
 function groupTitle(group) { return applicationTitle({year:group.year,competitions:[group.competition]}); }
 
-function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [], today, authProfile, hasFinalApplication = false }) {
+function ResultLookupLink({ competition }) {
+  return <a className="application-result-link" href={`/results?examRoundId=${encodeURIComponent(competition.roundId)}`}>
+    ตรวจผลที่นี่ <Icon name="arrow" size={13} />
+  </a>;
+}
+
+function ApplicationCard({ application, publicRoundIds, onOpen, resultRows = [], examCatalog = [], today, authProfile, hasFinalApplication = false }) {
   const examItems = (application.competitions || []).map(item => {
     const roundType = item.roundType || getApplicationRoundType(application);
     const round = examCatalog.find(exam => exam.id === item.roundId)
@@ -47,10 +53,10 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
     const end = round?.examEndTime || item.examEndTime;
     return {key:item.applicationItemId || item.id,title,date,time:start ? [start.slice(0,5),end?.slice(0,5)].filter(Boolean).join("–") + " น." : "ยังไม่กำหนดเวลา"};
   });
-  const resultState = getApplicationHeatResultState(application, resultRows, today);
+  const resultState = getApplicationResultState(application, resultRows, today, publicRoundIds);
   const resultStageLabel = resultState?.status === "waiting"
-    ? "รอประกาศผลการสอบ"
-    : resultState?.status === "published" ? "ประกาศผลสอบ" : "";
+    ? (resultState.items.some(item => item.canLookup) ? "ประกาศผลบางรายการแล้ว" : "รอประกาศผลการสอบ")
+    : resultState?.status === "published" ? "ประกาศผลแล้ว" : "";
   return (
     <article className={"application-card"}>
       <div className="application-card-header flex flex-wrap items-start gap-2.5">
@@ -79,12 +85,15 @@ function ApplicationCard({ application, onOpen, resultRows = [], examCatalog = [
         </div>
       </div>
       {resultStageLabel ? <div className="grid gap-[7px] -mt-0.5 mb-[13px]" aria-label="ผลการสอบแยกรายการ">
-        {resultState.items.map(({ competition, result, status }) => {
+        {resultState.items.map(({ competition, result, status, canLookup }) => {
           const outcome = result ? (typeof result.eligibleForFinal === "boolean" ? result.eligibleForFinal : result.result ? result.result === "pass" : isFinalEligibleAward(result.award, competition.id)) : null;
           const competitionName = competition.short || competition.name || competition.id;
           return <div className="application-card-result-row flex min-w-0 items-center justify-between gap-x-3 gap-y-2 rounded-[9px] border border-[#e9edf3] bg-[#fbfcfe] px-2.5 py-[9px] max-[600px]:flex-col max-[600px]:items-start" key={competition.applicationItemId || competition.id}>
             <strong>{competitionName}{competition.grade ? ` · ${competition.grade}` : ""}</strong>
-            {result ? <span className="flex min-w-0 flex-wrap items-center justify-end gap-[5px] max-[600px]:justify-start"><span className="application-result-published">ประกาศผลสอบ</span><span className={`application-result-outcome ${outcome ? "is-passed" : "is-not-passed"}`}>{outcome ? "ผ่านการสอบรอบ HEAT" : "ไม่ผ่านการสอบรอบ HEAT"}</span></span>
+            {canLookup ? <span className="flex flex-wrap items-center gap-2">
+              {resultState.status !== "published" && <span className="application-result-published">ประกาศผลแล้ว</span>}
+              <ResultLookupLink competition={competition} />
+            </span> : result ? <span className="flex min-w-0 flex-wrap items-center justify-end gap-[5px] max-[600px]:justify-start"><span className="application-result-published">ประกาศผลสอบ</span><span className={`application-result-outcome ${outcome ? "is-passed" : "is-not-passed"}`}>{outcome ? "ผ่านการสอบรอบ HEAT" : "ไม่ผ่านการสอบรอบ HEAT"}</span></span>
               : status === "waiting" ? <span className="application-result-outcome is-waiting">รอประกาศผลการสอบ</span>
                 : <span className="application-result-upcoming">ยังไม่ถึงกำหนดสอบ</span>}
           </div>;
@@ -180,7 +189,7 @@ export function SchoolApplicationGroupPage({ applications, groupKey, navigate })
   );
 }
 
-export function ApplicationsPage({ applications, navigate, resultRows = [], examCatalog = [], today, authProfile }) {
+export function ApplicationsPage({ applications, publicRoundIds, navigate, resultRows = [], examCatalog = [], today, authProfile }) {
   const [filter, setFilter] = useState("ทั้งหมด");
   const filters = ["ทั้งหมด", "บันทึกใบสมัคร", "อนุมัติแล้ว"];
   const matchesFilter = (application) => filter === "ทั้งหมด" || (filter === "บันทึกใบสมัคร" ? application.status === "pending" : application.status === "confirmed");
@@ -230,6 +239,7 @@ export function ApplicationsPage({ applications, navigate, resultRows = [], exam
               key={application.id}
               application={application}
               onOpen={() => navigate("application-detail", application.id)}
+              publicRoundIds={publicRoundIds}
               resultRows={resultRows}
               examCatalog={examCatalog}
               today={today}
@@ -616,7 +626,7 @@ const schoolEmailStatus = {
   running: "กำลังส่ง",
 };
 
-export function ApplicationDetailPage({ application, schoolApplicants = [], navigate, resultRows = [], examCatalog, today, authProfile, hasFinalApplication = false, onSaveCertificatePhoto, finalShirtImages, onSaveShirtSizes }) {
+export function ApplicationDetailPage({ application, publicRoundIds, schoolApplicants = [], navigate, resultRows = [], examCatalog, today, authProfile, hasFinalApplication = false, onSaveCertificatePhoto, finalShirtImages, onSaveShirtSizes }) {
   if (!application) {
     return (
       <div className="pc-results-wrap pc-service-wrap pc-app-detail-page">
@@ -642,9 +652,11 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
     <div className="pc-service-notice is-warning notice notice-amber mb-0"><Icon name="clock" size={18} /><div><strong>สถานะ: บันทึกใบสมัคร</strong><p>เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน คุณสามารถตรวจสอบสถานะได้ แต่ยังไม่สามารถแก้ไขข้อมูลได้</p></div></div>
   ) : null;
   const applicantAddress = [studentInformation.address1, studentInformation.address2, studentInformation.subdistrict, studentInformation.city, studentInformation.province, studentInformation.postalCode].filter(Boolean).join(", ");
+  const lookupItems = getApplicationResultState(application, resultRows, today, publicRoundIds)?.items.filter(item => item.canLookup) || [];
+  const hasPublishedResults = applicationResults.length > 0 || lookupItems.length > 0;
   const resultSummary = applicationResults.length
     ? applicationResults.map((result) => `${result.competitionTitle} ${EXAM_ROUND_LABELS[result.roundType] || result.roundType}: ${result.award || (result.result === "pass" ? "ผ่าน" : "ไม่ผ่าน")}`).join(" · ")
-    : "ยังไม่มีการประกาศผล";
+    : lookupItems.length ? lookupItems.map(({competition}) => competition.short || competition.name).join(", ") + " ประกาศผลแล้ว" : "ยังไม่มีการประกาศผล";
   return (
     <div className="pc-results-wrap pc-service-wrap pc-app-detail-page">
       <div className="pc-results-container">
@@ -690,7 +702,11 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
                 <div><span>หมายเลขโทรศัพท์</span><strong>{getApplicationPhone(application)}</strong></div>
                 <div><span>ที่อยู่</span><strong>{applicantAddress || "ไม่มีข้อมูลที่อยู่"}</strong></div>
                 <div><span>วันที่ส่งใบสมัคร</span><strong>{submittedLabel}</strong></div>
-                <div><span>สถานะผลสอบ</span><strong>{resultSummary}</strong></div>
+                <div><span>สถานะผลสอบ</span><strong>{resultSummary}</strong>
+                  {lookupItems.map(({competition}) => <div key={competition.applicationItemId || competition.roundId}>
+                    {lookupItems.length > 1 && (competition.short || competition.name)} <ResultLookupLink competition={competition} />
+                  </div>)}
+                </div>
               </div>
               <div className="detail-competition-list">{(application.competitions || []).map((competition) => { const online = getApplicationCompetitionFormat(application, competition) === "Online"; const examEmail = getApplicationCompetitionExamEmail(application, competition); return <div className="detail-competition-item" key={competition.id}><strong>{competition.short || competition.name}</strong><span>{competition.grade || "ไม่ระบุระดับชั้น"}</span><span>{online ? "Online Exam" : "Paper-Based"}</span><small>{getApplicationCompetitionCenter(application, competition) || "—"}</small>{online ? <small>อีเมลเข้าสอบ: {examEmail || "ยังไม่ได้ระบุ"}</small> : null}</div>; })}</div>
             </section>
@@ -713,7 +729,7 @@ export function ApplicationDetailPage({ application, schoolApplicants = [], navi
             <div className="timeline grid gap-0 my-5 mb-[15px] max-[960px]:grid-cols-3 max-[960px]:gap-2 max-[960px]:mb-2.5 max-[600px]:grid-cols-1">
               <div className="timeline-item timeline-done relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px]"><span><Icon name="check" size={13} /></span><div className="flex flex-col gap-[3px] pt-px"><strong>ส่งใบสมัครแล้ว</strong><small>{submittedLabel}</small></div></div>
               <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (application.status === "confirmed" ? "timeline-done" : "timeline-current")}><span>{application.status === "confirmed" ? <Icon name="check" size={13} /> : "2"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>{application.status === "confirmed" ? "ผู้สมัครตรวจสอบและยืนยันข้อมูลแล้ว" : "บันทึกใบสมัครแล้ว · รอตรวจข้อมูลและหลักฐาน"}</strong><small>{application.status === "confirmed" ? "ตรวจสอบเรียบร้อย" : "เจ้าหน้าที่กำลังตรวจสอบข้อมูลและหลักฐานการชำระเงิน"}</small></div></div>
-              <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (applicationResults.length ? "timeline-done" : "")}><span>{applicationResults.length ? <Icon name="check" size={13} /> : "3"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>ประกาศผลสอบ</strong><small>{applicationResults.length ? resultSummary : "รอประกาศผลการสอบ"}</small></div></div>
+              <div className={"timeline-item relative flex min-h-[54px] items-start gap-[9px] max-[960px]:min-h-[45px] " + (hasPublishedResults ? "timeline-done" : "")}><span>{hasPublishedResults ? <Icon name="check" size={13} /> : "3"}</span><div className="flex flex-col gap-[3px] pt-px"><strong>ประกาศผลสอบ</strong><small>{hasPublishedResults ? resultSummary : "รอประกาศผลการสอบ"}</small></div></div>
             </div>
             <div className="timeline-contact flex items-start gap-[7px] rounded-[10px] border border-[#e2e8f4] bg-[#f6f8fc] p-3 text-xs leading-[1.55] text-[#455675]">
               <Icon name="mail" size={16} className="shrink-0" />
